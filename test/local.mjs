@@ -1,0 +1,464 @@
+// Kiem thu tren may, khong can Cloudflare: gia lap D1 bang node:sqlite va goi thang router.
+//   node test/local.mjs          -> Groq gia lap: phan quyen, vong doi khao sat, tra loi, AI, admin
+//   node test/local.mjs --real   -> Groq that (doc GROQ_API_KEY tu ../.env): 10 cau x 30 nguoi
+import { DatabaseSync } from "node:sqlite";
+import { readFileSync } from "node:fs";
+import assert from "node:assert/strict";
+import { handle } from "../src/app.js";
+
+const REAL = process.argv.includes("--real");
+const ADMIN_EMAIL = "admin@test.vn";
+
+// ------------------------------------------------------------- D1 gia lap ----
+class Stmt {
+  constructor(db, sql, params = []) { this.db = db; this.sql = sql; this.params = params; }
+  bind(...p) { return new Stmt(this.db, this.sql, p.map(v => (v === undefined ? null : v))); }
+  async first(col) { const r = this.db.prepare(this.sql).get(...this.params); return r ? (col ? r[col] : { ...r }) : null; }
+  async all() { return { results: this.db.prepare(this.sql).all(...this.params).map(r => ({ ...r })) }; }
+  async run() { const i = this.db.prepare(this.sql).run(...this.params); return { meta: { changes: i.changes, last_row_id: Number(i.lastInsertRowid) } }; }
+}
+class D1 {
+  constructor() { this.db = new DatabaseSync(":memory:"); }
+  prepare(sql) { return new Stmt(this.db, sql); }
+  async batch(stmts) {
+    this.db.exec("BEGIN");
+    try { const out = []; for (const s of stmts) out.push(await s.run()); this.db.exec("COMMIT"); return out; }
+    catch (e) { this.db.exec("ROLLBACK"); throw e; }
+  }
+}
+
+// ------------------------------------------------------------ Groq gia lap ----
+const MOCK_URL = "https://mock.groq.test/openai/v1";
+const mock = { suggestCalls: 0, prompts: [], google: {} };
+const GOOGLE_CID = "cid-test.apps.googleusercontent.com";
+const fakeJwt = (payload) => ["e30", Buffer.from(JSON.stringify(payload)).toString("base64url"), "sig"].join(".");
+const realFetch = globalThis.fetch;
+
+function fakeResult(props) {
+  if (props.questions) {
+    return { title: "Khảo sát căng tin", description: "Giúp cải thiện căng tin.", topic: "gan_ket", questions: [
+      { question: "Bạn là sinh viên năm mấy?", type: "single_choice", options: ["Năm 1", "Năm 2", "Năm 1"], scale_min_label: "", scale_max_label: "" },
+      { question: "Mức hài lòng chung?", type: "scale", options: ["x"], scale_min_label: "Rất không hài lòng", scale_max_label: "Rất hài lòng" },
+      { question: "Chọn món", type: "dropdown", options: ["Cơm"], scale_min_label: "", scale_max_label: "" },
+      { question: "Bạn muốn cải thiện gì?", type: "open_text", options: [], scale_min_label: "", scale_max_label: "" }] };
+  }
+  if (props.themes) {
+    return { themes: [{ name: "Giá cả", description: "Giá cao", sentiment: "tieu_cuc", ids: [0, 99] },
+      { name: "Vệ sinh", description: "Bàn bẩn", sentiment: "tieu_cuc", ids: [1] }] };
+  }
+  const hr = props.retention_risk ? { retention_risk: { level: "cao", reason: "eNPS âm", evidence: ["q6", "zzz"] },
+    quick_actions: [{ text: "Gặp riêng nhóm năm 2", evidence: ["q1"] }, { text: "", evidence: [] }] } : {};
+  return { ...hr, summary: "Tóm tắt.", limitations: "Mẫu nhỏ",
+    highlights: [{ text: "Giá là vấn đề", evidence: ["C1", "[q2]", "C99"] }, { text: "Không bằng chứng", evidence: ["zzz"] }],
+    issues: [{ text: "thấp", severity: "thap", evidence: ["C2"] }, { text: "cao", severity: "cao", evidence: ["c1"] }],
+    positives: [], notable: [], recommendations: [{ text: "Giảm giá", evidence: [] }] };
+}
+
+function mockFetch(url, init = {}) {
+  url = String(url);
+  if (url === "https://oauth2.googleapis.com/token") {
+    const f = new URLSearchParams(init.body);
+    const prof = mock.google[f.get("code")];
+    const ok = prof && f.get("client_secret") === "secret-test" && f.get("code_verifier")?.length > 20 && f.get("redirect_uri") === "https://khaosat.test/api/auth/google/callback";
+    if (!ok) return Promise.resolve(new Response(JSON.stringify({ error: "invalid_grant" }), { status: 400 }));
+    return Promise.resolve(new Response(JSON.stringify({ id_token: fakeJwt({ iss: "https://accounts.google.com", aud: GOOGLE_CID,
+      exp: Math.floor(Date.now() / 1000) + 3600, email_verified: true, ...prof }) })));
+  }
+  if (!url.startsWith(MOCK_URL)) return realFetch(url, init);
+  const reply = (obj, status = 200, headers = {}) => Promise.resolve(new Response(JSON.stringify(obj), { status, headers }));
+  if (url.endsWith("/models")) return reply({ data: [{ id: "openai/gpt-oss-120b" }] });
+  const body = JSON.parse(init.body);
+  const schema = body.response_format.json_schema.schema;
+  mock.prompts.push(body.messages.map(m => m.content).join("\n"));
+  if (schema.properties.questions && ++mock.suggestCalls === 1) {
+    return reply({ error: { message: "Rate limit reached (TPM). Please try again in 1.1s." } }, 429);
+  }
+  return reply({ choices: [{ message: { content: JSON.stringify(fakeResult(schema.properties)) } }], usage: { total_tokens: 1000 } }, 200,
+    { "x-ratelimit-remaining-tokens": "7000", "x-ratelimit-reset-tokens": "7.5s", "x-ratelimit-limit-tokens": "8000" });
+}
+
+// ------------------------------------------------------------- tro giup ----
+const env = { DB: new D1(), ADMIN_EMAIL, APP_SECRET: "test-secret", GOOGLE_CLIENT_ID: GOOGLE_CID, GOOGLE_CLIENT_SECRET: "secret-test" };
+if (REAL) {
+  env.GROQ_API_KEY = /^GROQ_API_KEY=(.+)$/m.exec(readFileSync(new URL("../../.env", import.meta.url), "utf8"))?.[1]?.trim();
+  if (!env.GROQ_API_KEY) throw new Error("Không thấy GROQ_API_KEY trong ../.env");
+} else {
+  env.GROQ_API_KEY = "gsk_test";
+  env.GROQ_URL = MOCK_URL;
+  globalThis.fetch = mockFetch;
+}
+
+class Client {
+  constructor(ip) { this.ip = ip; this.jar = {}; }
+  async call(method, path, body, { contentType = "application/json", raw = false } = {}) {
+    const headers = { "cf-connecting-ip": this.ip };
+    const cookie = Object.entries(this.jar).map(([k, v]) => `${k}=${v}`).join("; ");
+    if (cookie) headers.cookie = cookie;
+    if (body !== undefined) headers["content-type"] = contentType;
+    const res = await handle(new Request("https://khaosat.test" + path, {
+      method, headers, body: body === undefined ? undefined : JSON.stringify(body) }), env);
+    for (const c of res.headers.getSetCookie()) {
+      const [kv] = c.split(";"); const i = kv.indexOf("=");
+      if (/Max-Age=0/.test(c)) delete this.jar[kv.slice(0, i)]; else this.jar[kv.slice(0, i)] = kv.slice(i + 1);
+    }
+    if (res.status === 302) return { status: 302, location: res.headers.get("location"), headers: res.headers };
+    // raw: doc byte, giu ky tu BOM o dau (res.text() tu bo BOM)
+    const data = raw ? new TextDecoder("utf-8", { ignoreBOM: true }).decode(await res.arrayBuffer()) : await res.json();
+    return { status: res.status, data, headers: res.headers };
+  }
+  get(p, o) { return this.call("GET", p, undefined, o); }
+  post(p, b = {}) { return this.call("POST", p, b); }
+  put(p, b) { return this.call("PUT", p, b); }
+  // Giong trinh duyet: server bao "wait" thi cho roi goi lai
+  async ai(path, body, log) {
+    for (let waited = 0; ;) {
+      const r = await this.post(path, body);
+      if (!r.data.wait) return r;
+      log?.(`   … chờ giới hạn ${r.data.label} ${r.data.wait} giây`);
+      waited += r.data.wait;
+      assert.ok(waited < 300, "chờ quá lâu");
+      await new Promise(ok => setTimeout(ok, r.data.wait * 1000));
+    }
+  }
+}
+
+// Dang nhap Google qua server that, Google gia lap. Tra ve dia chi server chuyen huong toi sau cung.
+let codeNo = 0;
+async function googleLogin(c, profile, { next = "/dashboard", state } = {}) {
+  const start = await c.get(`/api/auth/google/start?next=${encodeURIComponent(next)}`);
+  assert.equal(start.status, 302);
+  const u = new URL(start.location);
+  assert.equal(u.origin + u.pathname, "https://accounts.google.com/o/oauth2/v2/auth");
+  assert.equal(u.searchParams.get("scope"), "openid email profile"); assert.equal(u.searchParams.get("code_challenge_method"), "S256");
+  const code = `code${++codeNo}`;
+  if (profile) mock.google[code] = profile;
+  const cb = await c.get(`/api/auth/google/callback?code=${code}&state=${state ?? u.searchParams.get("state")}`);
+  assert.equal(cb.status, 302);
+  return cb.location;
+}
+
+async function register(name, email, ip, password = "matkhau123") {
+  const c = new Client(ip);
+  const r = await c.post("/api/register", { name, email, password, accept_terms: true });
+  assert.equal(r.status, 200, JSON.stringify(r.data));
+  return c;
+}
+
+const ok = (msg) => console.log("  ✓", msg);
+const expect = async (p, status, msg) => { const r = await p; assert.equal(r.status, status, `${msg}: ${JSON.stringify(r.data)}`); return r; };
+
+const QUESTIONS = [
+  { id: "q1", question: "Bạn là sinh viên năm mấy?", type: "single_choice", options: ["Năm 1", "Năm 2"], required: true },
+  { id: "q2", question: "Mức hài lòng chung?", type: "scale", scale: ["Rất tệ", "Rất tốt"], required: true },
+  { id: "q3", question: "Bạn hay ăn món gì?", type: "multiple_choice", options: ["Cơm", "Phở", "Bánh mì"] },
+  { id: "q4", question: "Khu vực", type: "dropdown", options: ["A", "B", "C"] },
+  { id: "q5", question: "Chấm sao chất lượng", type: "rating" },
+  { id: "q6", question: "Bạn có giới thiệu căng tin cho bạn bè?", type: "nps" },
+  { id: "q7", question: "Bạn muốn cải thiện gì?", type: "open_text" },
+];
+
+// ------------------------------------------------------------- kiem thu ----
+async function mainTests() {
+  console.log("== Kiểm thử với Groq giả lập");
+  const anon = new Client("10.0.0.9");
+
+  // ---------- Tai khoan ----------
+  const alice = await register("Alice Nguyễn", "Alice@Test.vn", "10.0.0.1");
+  const bob = await register("Bob Trần", "bob@test.vn", "10.0.0.2");
+  const carol = await register("Carol Lê", "carol@test.vn", "10.0.0.3");
+  const admin = await register("Quản trị", ADMIN_EMAIL, "10.0.0.4");
+  assert.equal((await admin.get("/api/me")).data.user.is_admin, false, "admin đăng nhập bằng mật khẩu → chưa có quyền admin");
+  await expect(admin.get("/api/admin/stats"), 403, "phiên mật khẩu của email admin");
+  assert.equal(await googleLogin(admin, { sub: "g-admin", email: ADMIN_EMAIL, name: "Quản trị" }), "/dashboard");
+  await expect(new Client("10.0.0.5").post("/api/register", { name: "Dan", email: "dan@test.vn", password: "matkhau123" }), 400, "phải đồng ý điều khoản");
+  await expect(new Client("10.0.0.5").post("/api/register", { name: "X", email: "alice@test.vn", password: "matkhau123" }), 400, "tên quá ngắn");
+  await expect(new Client("10.0.0.5").post("/api/register", { name: "Alice 2", email: "ALICE@test.vn", password: "matkhau123", accept_terms: true }), 409, "email trùng");
+  await expect(new Client("10.0.0.5").post("/api/register", { name: "Dan", email: "khong-phai-email", password: "matkhau123" }), 400, "email sai");
+  await expect(new Client("10.0.0.5").post("/api/register", { name: "Dan", email: "dan@test.vn", password: "ngan" }), 400, "mật khẩu ngắn");
+  const pw = env.DB.db.prepare("SELECT pass_hash FROM users WHERE email = 'bob@test.vn'").get().pass_hash;
+  assert.match(pw, /^pbkdf2\$10000\$/); assert.ok(!pw.includes("matkhau123"));
+  ok("đăng ký: kiểm tra dữ liệu, email trùng (không phân biệt hoa thường), mật khẩu được băm PBKDF2");
+
+  assert.equal((await alice.get("/api/me")).data.user.is_admin, false);
+  assert.equal((await admin.get("/api/me")).data.user.is_admin, true);
+  assert.equal((await anon.get("/api/me")).data.user, null);
+  const login = await expect(new Client("10.0.0.6").post("/api/login", { email: "bob@test.vn", password: "matkhau123" }), 200, "đăng nhập");
+  assert.match(login.headers.get("set-cookie"), /HttpOnly; SameSite=Lax.*Secure/);
+  const brute = new Client("10.0.0.7");
+  for (let i = 0; i < 10; i++) await expect(brute.post("/api/login", { email: "bob@test.vn", password: "sai" + i }), 401, "sai mật khẩu");
+  await expect(brute.post("/api/login", { email: "bob@test.vn", password: "matkhau123" }), 429, "khóa sau 10 lần sai");
+  await expect(alice.post("/api/login", { email: "x@test.vn", password: "a" }), 401, "email không tồn tại");
+  ok("đăng nhập: cookie HttpOnly/Lax/Secure, khóa 15 phút sau 10 lần sai; quyền admin = ADMIN_EMAIL + đăng nhập Google");
+
+  // ---------- Dang nhap Google ----------
+  assert.equal((await anon.get("/api/me")).data.google, true);
+  const gina = new Client("10.0.1.1");
+  assert.equal(await googleLogin(gina, { sub: "g-gina", email: "Gina@Gmail.com", name: "Gina Phạm", picture: "https://lh3.googleusercontent.com/a/x" },
+    { next: "/s/abc" }), `/welcome?next=${encodeURIComponent("/s/abc")}`, "tài khoản mới → màn hình đồng ý điều khoản");
+  let me = (await gina.get("/api/me")).data.user;
+  assert.equal(me.email, "gina@gmail.com"); assert.equal(me.needs_terms, true); assert.equal(me.via, "google");
+  assert.equal(me.avatar, "https://lh3.googleusercontent.com/a/x");
+  assert.ok(!gina.jar.ks_oauth, "xóa cookie tạm");
+  await expect(gina.post("/api/me/terms", { accept: false }), 400, "phải bấm đồng ý");
+  await gina.post("/api/me/terms", { accept: true });
+  assert.equal((await gina.get("/api/me")).data.user.needs_terms, false);
+  const gpw = await expect(new Client("10.0.1.2").post("/api/login", { email: "gina@gmail.com", password: "matkhau123" }), 401, "tài khoản Google không có mật khẩu");
+  assert.match(gpw.data.error, /Google/);
+  assert.equal(await googleLogin(new Client("10.0.1.3"), { sub: "g-gina", email: "gina@gmail.com", name: "Gina" }), "/dashboard", "lần sau vào thẳng");
+  const bobId = env.DB.db.prepare("SELECT id FROM users WHERE email = 'bob@test.vn'").get().id;
+  const bobG = new Client("10.0.1.4");
+  assert.equal(await googleLogin(bobG, { sub: "g-bob", email: "bob@test.vn", name: "Bob Google" }), "/dashboard", "gộp vào tài khoản cũ (đã đồng ý khi đăng ký)");
+  me = (await bobG.get("/api/me")).data.user;
+  assert.equal(me.id, bobId); assert.equal(me.name, "Bob Trần", "giữ tên cũ");
+  env.DB.db.exec("DELETE FROM hits"); // gia lap 15 phut da qua (email Bob bi khoa do kiem thu do mat khau o tren)
+  await expect(new Client("10.0.1.5").post("/api/login", { email: "bob@test.vn", password: "matkhau123" }), 200, "vẫn đăng nhập bằng mật khẩu được");
+  assert.equal(env.DB.db.prepare("SELECT COUNT(*) AS n FROM users").get().n, 5, "không tạo tài khoản trùng");
+  assert.equal(await googleLogin(new Client("10.0.1.6"), { sub: "g-khac", email: "bob@test.vn", name: "X" }), "/login?error=linked");
+  assert.equal(await googleLogin(new Client("10.0.1.7"), { sub: "g-x", email: "x@gmail.com" }, { state: "sai" }), "/login?error=state", "chống CSRF bằng state");
+  assert.equal(await googleLogin(new Client("10.0.1.8"), { sub: "g-y", email: "y@gmail.com", email_verified: false }), "/login?error=unverified");
+  assert.equal(await googleLogin(new Client("10.0.1.9"), { sub: "g-z", email: "z@gmail.com", aud: "khac" }), "/login?error=token", "id_token cho app khác");
+  assert.equal(await googleLogin(new Client("10.0.1.10"), null), "/login?error=token", "Google từ chối mã");
+  const cancel = new Client("10.0.1.11"); await cancel.get("/api/auth/google/start");
+  assert.equal((await cancel.get("/api/auth/google/callback?error=access_denied")).location, "/login?error=cancelled");
+  assert.equal(await googleLogin(new Client("10.0.1.12"), { sub: "g-gina", email: "gina@gmail.com" }, { next: "//evil.com" }), "/dashboard", "chặn chuyển hướng ra ngoài");
+  ok("Google: tạo tài khoản + đồng ý điều khoản, ảnh đại diện, gộp tài khoản cũ cùng email, PKCE/state, kiểm tra id_token, chặn chuyển hướng ngoài");
+
+  await expect(anon.get("/api/my/surveys"), 401, "khách không có trang của tôi");
+  await expect(alice.call("POST", "/api/surveys", {}, { contentType: "text/plain" }), 415, "chặn request không phải JSON (CSRF)");
+
+  // ---------- Ban nhap & phan quyen ----------
+  const { data: { id: sid } } = await expect(alice.post("/api/surveys", { title: "Khảo sát Căng tin" }), 200, "tạo nháp");
+  await expect(alice.put(`/api/surveys/${sid}`, { title: "Khảo sát Căng tin trường", description: "Ý kiến về đồ ăn",
+    topic: "gan_ket", visibility: "public", questions: QUESTIONS, decision: "Có thêm quầy không" }), 200, "sửa nháp");
+  const draft = (await alice.get(`/api/surveys/${sid}`)).data;
+  assert.equal(draft.status, "draft"); assert.equal(draft.questions.length, 7); assert.equal(draft.version, 1);
+  for (const [m, p, b] of [["GET", ""], ["PUT", "", { title: "hack" }], ["POST", "/publish"], ["POST", "/delete"], ["POST", "/revise"],
+    ["GET", "/results"], ["GET", "/respondents"], ["GET", "/export"]]) {
+    await expect(bob.call(m, `/api/surveys/${sid}${p}`, m === "GET" ? undefined : (b || {})), 403, `Bob ${m} ${p} khảo sát của Alice`);
+    await expect(anon.call(m, `/api/surveys/${sid}${p}`, m === "GET" ? undefined : (b || {})), 401, `khách ${m} ${p}`);
+  }
+  await expect(bob.get(`/api/public/surveys/${sid}`), 404, "người khác không thấy bản nháp");
+  assert.equal((await alice.get(`/api/public/surveys/${sid}`)).data.preview, true);
+  assert.equal((await anon.get("/api/search?q=cang tin")).data.items.length, 0);
+  ok("bản nháp: chỉ người tạo xem/sửa; người khác 403, khách 401; người tạo xem trước được");
+
+  const { data: { id: bad } } = await alice.post("/api/surveys", {});
+  await expect(alice.post(`/api/surveys/${bad}/publish`), 400, "không có tiêu đề");
+  await alice.put(`/api/surveys/${bad}`, { title: "Lỗi", questions: [{ question: "Chọn", type: "single_choice", options: ["Một"] }] });
+  await expect(alice.post(`/api/surveys/${bad}/publish`), 400, "câu chọn cần ≥2 đáp án");
+  await alice.post(`/api/surveys/${bad}/delete`);
+  ok("không cho đăng khảo sát thiếu tiêu đề / câu chọn thiếu đáp án");
+
+  await expect(alice.post(`/api/surveys/${sid}/publish`), 200, "đăng");
+  await expect(alice.put(`/api/surveys/${sid}`, { title: "Sửa sau khi đăng" }), 409, "không sửa khi đã đăng");
+  const found = (await anon.get("/api/search?q=cang tin&topic=gan_ket")).data.items;
+  assert.equal(found.length, 1); assert.equal(found[0].owner_name, "Alice Nguyễn");
+  assert.equal((await anon.get("/api/search?q=cang&topic=suc_khoe")).data.items.length, 0);
+  const { data: { id: linkOnly } } = await bob.post("/api/surveys", { title: "Khảo sát riêng của lớp" });
+  await bob.put(`/api/surveys/${linkOnly}`, { visibility: "link", anonymous: true, topic: "khac",
+    questions: [{ question: "Góp ý cho lớp", type: "open_text", required: true }] });
+  await bob.post(`/api/surveys/${linkOnly}/publish`);
+  assert.equal((await anon.get("/api/search?q=khao sat")).data.items.length, 1, "khảo sát 'chỉ ai có link' không hiện khi tìm");
+  assert.equal((await anon.get(`/api/public/surveys/${linkOnly}`)).status, 200);
+  ok("đăng: khóa nội dung; tìm kiếm không dấu + lọc chủ đề; 'chỉ ai có link' không hiện khi tìm nhưng mở bằng link được");
+
+  // ---------- Tra loi ----------
+  await expect(anon.post(`/api/public/surveys/${sid}/responses`, { answers: { q1: "Năm 1", q2: 4 } }), 401, "khách phải đăng nhập");
+  await expect(alice.post(`/api/public/surveys/${sid}/responses`, { answers: { q1: "Năm 1", q2: 4 } }), 403, "không tự trả lời");
+  await expect(bob.post(`/api/public/surveys/${sid}/responses`, { answers: { q1: "Năm 1" } }), 400, "thiếu câu bắt buộc");
+  await expect(bob.post(`/api/public/surveys/${sid}/responses`, { answers: { q1: "Năm 1", q2: 4, q3: ["Cơm", "Hack"], q4: "B",
+    q5: 5, q6: 10, q7: "Giá đắt quá" }, duration: 95 }), 200, "Bob trả lời");
+  await expect(bob.post(`/api/public/surveys/${sid}/responses`, { answers: { q1: "Năm 2", q2: 1 } }), 409, "trả lời lần 2");
+  await expect(carol.post(`/api/public/surveys/${sid}/responses`, { answers: { q1: "Năm 2", q2: 2, q5: 9, q6: 3, q7: "Bàn ghế bẩn" }, duration: "abc" }), 200, "Carol");
+  await expect(admin.post(`/api/public/surveys/${sid}/responses`, { answers: { q1: "Năm 1", q2: 5, q6: 8, q7: "Không có ý kiến" }, duration: 999999 }), 200, "admin");
+  const pub = (await bob.get(`/api/public/surveys/${sid}`)).data;
+  assert.equal(pub.viewer.answered, true);
+  assert.equal((await bob.get("/api/search?q=cang")).data.items[0].answered, true);
+  assert.deepEqual((await bob.get("/api/my/answered")).data.map(r => r.id), [sid]);
+  ok("trả lời: bắt buộc đăng nhập, người tạo không tự trả lời, kiểm tra câu bắt buộc, mỗi người 1 lần, trang 'đã trả lời'");
+
+  const res = (await alice.get(`/api/surveys/${sid}/results`)).data;
+  const st = Object.fromEntries(res.stats.map(s => [s.id, s]));
+  assert.equal(res.total, 3);
+  assert.deepEqual(st.q3.counts, { "Cơm": 1, "Phở": 0, "Bánh mì": 0 }, "đáp án lạ bị bỏ");
+  assert.equal(st.q5.answered, 1, "sao ngoài 1-5 bị bỏ"); assert.equal(st.q6.nps, 0, "NPS = (1 ủng hộ - 1 phản đối)/3");
+  assert.deepEqual(st.q6.groups, { promoters: 1, passives: 1, detractors: 1 });
+  const filt = (await alice.get(`/api/surveys/${sid}/results?fq=q1&fv=${encodeURIComponent("Năm 1")}`)).data;
+  assert.equal(filt.n, 2); assert.equal(filt.total, 3);
+  const resp = (await alice.get(`/api/surveys/${sid}/respondents`)).data;
+  assert.deepEqual(resp.map(r => r.name).sort(), ["Bob Trần", "Carol Lê", "Quản trị"]);
+  const csv = (await alice.get(`/api/surveys/${sid}/export`, { raw: true })).data;
+  assert.ok(csv.startsWith("﻿") && csv.includes("Bob Trần") && csv.includes("bob@test.vn") && csv.includes("1. Bạn là sinh viên năm mấy?"));
+  assert.equal(res.avg_duration, Math.round((95 + 86400) / 2), "thời gian TB: bỏ giá trị lỗi, chặn trên 1 ngày");
+  const ind = (await alice.get(`/api/surveys/${sid}/responses`)).data;
+  assert.equal(ind.total, 3); assert.deepEqual(ind.items.map(r => r.no), [3, 2, 1], "mới nhất trước");
+  assert.equal(ind.items[2].name, "Bob Trần"); assert.equal(ind.items[2].duration, 95); assert.equal(ind.items[2].answers.q7, "Giá đắt quá");
+  await expect(bob.get(`/api/surveys/${sid}/responses`), 403, "người khác không xem phản hồi cá nhân");
+  ok("kết quả: thống kê 7 loại câu, NPS, lọc, thời gian làm bài, phản hồi cá nhân, danh sách người trả lời, xuất CSV (UTF-8 cho Excel)");
+
+  await expect(carol.post(`/api/public/surveys/${linkOnly}/responses`, { answers: { q1: "Lớp nên học thêm" } }), 200, "trả lời ẩn danh");
+  await expect(bob.get(`/api/surveys/${linkOnly}/respondents`), 403, "khảo sát ẩn danh không lộ danh tính");
+  const indAnon = (await bob.get(`/api/surveys/${linkOnly}/responses`)).data;
+  assert.equal(indAnon.items.length, 1); assert.ok(!("name" in indAnon.items[0]) && !("email" in indAnon.items[0]), "phản hồi cá nhân ẩn danh không có tên/email");
+  const csvAnon = (await bob.get(`/api/surveys/${linkOnly}/export`, { raw: true })).data;
+  assert.ok(!csvAnon.includes("Carol") && !csvAnon.includes("carol@test.vn") && csvAnon.includes("Lớp nên học thêm"));
+  ok("khảo sát ẩn danh: không có danh sách người trả lời, CSV không có tên/email");
+
+  // ---------- AI goi y + han muc ----------
+  await expect(admin.post("/api/admin/users/2", { quota_gen: 1 }), 200, "admin đặt hạn mức cho Bob");
+  const waits = [];
+  const sug = await bob.ai("/api/ai/suggest", { purpose: "Đánh giá căng tin", count: 5 }, m => waits.push(m));
+  assert.equal(sug.status, 200, JSON.stringify(sug.data));
+  assert.ok(waits.length >= 1, "429 từ Groq → trình duyệt được báo chờ");
+  assert.deepEqual(sug.data.questions[0].options, ["Năm 1", "Năm 2"]);
+  assert.equal(sug.data.questions[2].type, "open_text", "dropdown chỉ 1 đáp án → đổi thành câu mở");
+  assert.deepEqual(sug.data.quota.gen, { used: 1, limit: 1 });
+  assert.equal(sug.data.topic, "gan_ket", "AI chọn chủ đề nhân sự");
+  assert.ok(mock.prompts.at(-1).includes("phòng ban, thâm niên, cấp bậc"), "prompt gợi ý theo ngữ cảnh nhân sự");
+  await expect(bob.post("/api/ai/suggest", { purpose: "Đánh giá căng tin", count: 5 }), 429, "hết lượt gợi ý");
+  ok("AI gợi ý: chỉ trả câu hỏi mẫu (không tự lưu), tự chờ khi Groq 429, hạn mức theo người do admin chỉnh");
+
+  // ---------- Phan tich ----------
+  await expect(bob.post(`/api/surveys/${sid}/analyze/start`), 403, "Bob không phân tích khảo sát của Alice");
+  await expect(alice.post(`/api/surveys/${sid}/analyze/themes`, { run: "sai", qid: "q7" }), 400, "run sai");
+  const start = (await alice.post(`/api/surveys/${sid}/analyze/start`)).data;
+  assert.deepEqual(start.open_questions, ["q7"]);
+  const th = (await alice.ai(`/api/surveys/${sid}/analyze/themes`, { run: start.run, qid: "q7" })).data;
+  assert.deepEqual(th.themes.map(t => [t.name, t.count]), [["Giá cả", 1], ["Vệ sinh", 1]]);
+  assert.equal(th.no_content, 1);
+  const a = (await alice.ai(`/api/surveys/${sid}/analyze/summary`, { run: start.run, segment: "q1", themes: { q7: th } })).data;
+  assert.deepEqual(a.summary.highlights, [{ text: "Giá là vấn đề", evidence: ["C1", "q2"] }]);
+  assert.equal(a.hr, true, "chủ đề nhân sự → phân tích nhân sự");
+  assert.deepEqual(a.summary.retention_risk, { level: "cao", reason: "eNPS âm", evidence: ["q6"] });
+  assert.deepEqual(a.summary.quick_actions, [{ text: "Gặp riêng nhóm năm 2", evidence: ["q1"] }]);
+  assert.equal(a.summary.issues[0].severity, "cao");
+  assert.ok(!mock.prompts.some(p => /Bob|Carol|bob@test|carol@test/.test(p)), "không gửi tên/email lên AI");
+  assert.equal((await alice.get(`/api/surveys/${sid}`)).data.analysis.summary.summary, "Tóm tắt.");
+  assert.equal((await alice.get("/api/my/quota")).data.ana.used, 1);
+  ok("phân tích: theo phiên (run), bỏ mã bằng chứng sai, xếp mức nghiêm trọng, nguy cơ nghỉ việc + việc nên làm ngay, KHÔNG gửi tên/email lên AI");
+
+  // ---------- Mau nhan su ----------
+  const tpls = (await anon.get("/api/templates")).data;
+  assert.equal(tpls.length, 20, "20 mẫu nhân sự");
+  for (const t of tpls) {
+    assert.ok(t.count >= 6 && t.count <= 10 && t.questions.length === t.count, `${t.key}: 6-10 câu`);
+    assert.ok(t.topic !== "khac" && t.topic_label, `${t.key}: chủ đề nhân sự`);
+    assert.ok(t.questions.some(q => q.type === "open_text"), `${t.key}: có câu mở`);
+    assert.ok(t.questions.some(q => /phòng ban|bộ phận/.test(q.question)), `${t.key}: có câu phân nhóm`);
+  }
+  assert.equal(new Set(Object.keys((await anon.get("/api/topics")).data)).size, 7);
+  await expect(carol.post("/api/surveys", { template: "khong_co" }), 400, "mẫu không tồn tại");
+  for (let i = 0; i < 3; i++) await carol.post("/api/surveys", { template: "stay" });
+  const { data: { id: fromTpl } } = await expect(carol.post("/api/surveys", { template: "exit" }), 200, "tạo từ mẫu");
+  const ft = (await carol.get(`/api/surveys/${fromTpl}`)).data;
+  assert.equal(ft.status, "draft"); assert.equal(ft.anonymous, true, "mẫu mặc định ẩn danh"); assert.equal(ft.topic, "nghi_viec");
+  assert.equal(ft.questions.length, tpls.find(t => t.key === "exit").count);
+  await expect(carol.post(`/api/surveys/${fromTpl}/publish`), 200, "đăng ngay bản tạo từ mẫu");
+  const tp2 = (await anon.get("/api/templates")).data;
+  assert.equal(tp2.find(t => t.key === "stay").used, 3); assert.equal(tp2.find(t => t.key === "stay").popular, true, "dùng ≥3 lần → phổ biến");
+  assert.equal(tp2.find(t => t.key === "exit").popular, false);
+  const { data: { id: fromAi } } = await carol.post("/api/surveys", { title: "Từ AI", topic: "gan_ket", purpose: "Hiểu nhân viên", anonymous: true,
+    questions: sug.data.questions });
+  const fa = (await carol.get(`/api/surveys/${fromAi}`)).data;
+  assert.equal(fa.title, "Từ AI"); assert.equal(fa.purpose, "Hiểu nhân viên"); assert.equal(fa.questions.length, sug.data.questions.length);
+  ok("mẫu nhân sự: 20 mẫu đủ điều kiện, tạo nháp ẩn danh từ mẫu, đếm lượt dùng → 'Phổ biến'; tạo bản nháp từ kết quả AI");
+
+  // ---------- Phien ban ----------
+  const rv = (await alice.post(`/api/surveys/${sid}/revise`)).data;
+  assert.equal(rv.existing, false);
+  assert.equal((await alice.post(`/api/surveys/${sid}/revise`)).data.id, rv.id, "chỉ 1 bản nháp mới cho mỗi khảo sát");
+  assert.equal((await alice.get(`/api/surveys/${sid}`)).data.status, "published", "bản cũ vẫn nhận trả lời khi bản mới còn là nháp");
+  await alice.put(`/api/surveys/${rv.id}`, { title: "Khảo sát Căng tin trường (v2)" });
+  await alice.post(`/api/surveys/${rv.id}/publish`);
+  const old = (await anon.get(`/api/public/surveys/${sid}`)).data;
+  assert.equal(old.status, "closed"); assert.equal(old.successor, rv.id);
+  await expect(new Client("10.5.0.1").post(`/api/public/surveys/${sid}/responses`, {}), 401, "");
+  await expect(carol.post(`/api/public/surveys/${sid}/responses`, { answers: { q1: "Năm 1", q2: 3 } }), 403, "bản cũ đã đóng");
+  const v2 = (await alice.get(`/api/surveys/${rv.id}`)).data;
+  assert.equal(v2.version, 2); assert.equal(v2.responses, 0); assert.deepEqual(v2.versions.map(v => v.version), [1, 2]);
+  ok("sửa nội dung: tạo bản mới (v2, 0 câu trả lời); bản cũ tự đóng khi bản mới được đăng và trỏ sang bản mới");
+
+  // ---------- Bao cao & admin ----------
+  await expect(bob.post(`/api/public/surveys/${rv.id}/report`, { reason: "Nội dung không phù hợp" }), 200, "báo cáo");
+  await expect(bob.post(`/api/public/surveys/${rv.id}/report`, { reason: "Lần nữa nè" }), 409, "báo cáo trùng");
+  for (const p of ["/api/admin/stats", "/api/admin/users", "/api/admin/surveys", "/api/admin/reports"]) {
+    await expect(alice.get(p), 403, `người thường vào ${p}`);
+  }
+  const stats = (await admin.get("/api/admin/stats")).data;
+  assert.equal(stats.users, 5); assert.equal(stats.open_reports, 1); assert.equal(stats.surveys.closed, 1);
+  const reports = (await admin.get("/api/admin/reports")).data;
+  assert.equal(reports[0].reporter_name, "Bob Trần");
+  await admin.post(`/api/admin/surveys/${rv.id}`, { hidden: true });
+  assert.equal((await anon.get("/api/search?q=cang")).data.items.length, 0, "bị ẩn khỏi tìm kiếm");
+  assert.equal((await anon.get(`/api/public/surveys/${rv.id}`)).status, 200, "vẫn mở bằng link");
+  await admin.post(`/api/admin/reports/${reports[0].id}`, { resolved: true });
+  assert.equal((await admin.get("/api/admin/reports")).data.length, 0);
+  assert.equal((await admin.get(`/api/surveys/${sid}/results`)).data.total, 3, "admin xem kết quả mọi khảo sát");
+  ok("admin: chặn người thường, thống kê, báo cáo vi phạm, ẩn khỏi tìm kiếm, xem mọi khảo sát");
+
+  await expect(admin.post("/api/admin/users/4", { locked: true }), 400, "không khóa admin");
+  await admin.post("/api/admin/users/2", { locked: true });
+  await expect(bob.get("/api/my/surveys"), 401, "Bob bị đăng xuất ngay");
+  env.DB.db.exec("DELETE FROM hits"); // gia lap 15 phut da qua (email Bob bi khoa do kiem thu do mat khau o tren)
+  await expect(new Client("10.0.0.8").post("/api/login", { email: "bob@test.vn", password: "matkhau123" }), 403, "Bob không đăng nhập được");
+  await expect(anon.get(`/api/public/surveys/${linkOnly}`), 404, "khảo sát của người bị khóa bị ẩn");
+  assert.equal(await googleLogin(new Client("10.0.0.10"), { sub: "g-bob", email: "bob@test.vn" }), "/login?error=locked", "bị khóa: Google cũng không vào được");
+  await admin.post("/api/admin/users/2", { locked: false });
+  ok("khóa tài khoản: đăng xuất ngay, không đăng nhập được, khảo sát bị ẩn; mở khóa lại được");
+
+  await expect(admin.post(`/api/surveys/${linkOnly}/delete`), 200, "admin xóa khảo sát");
+  await expect(anon.get(`/api/public/surveys/${linkOnly}`), 404, "đã xóa");
+  await alice.post("/api/logout");
+  await expect(alice.get("/api/my/surveys"), 401, "đăng xuất");
+  ok("admin xóa khảo sát; đăng xuất xóa phiên trên server");
+}
+
+async function realRun() {
+  console.log("== Groq THẬT: AI gợi ý 10 câu → đăng → 30 người trả lời → phân tích");
+  const alice = await register("Alice", "alice@test.vn", "10.0.0.1");
+  let t = Date.now();
+  const sug = (await alice.ai("/api/ai/suggest", { purpose: "Tìm hiểu vì sao nhân viên muốn nghỉ việc và điều gì giữ chân họ",
+    audience: "nhân viên văn phòng", decision: "Có nên điều chỉnh lương thưởng năm sau không", count: 10 }, console.log)).data;
+  assert.ok(sug.questions, JSON.stringify(sug));
+  console.log(`Gợi ý (${((Date.now() - t) / 1000).toFixed(1)}s): ${sug.title} · chủ đề ${sug.topic}`);
+  for (const q of sug.questions) console.log(`  ${q.id} [${q.type}] ${q.question} ${q.options.length ? JSON.stringify(q.options) : ""}`);
+  const { data: { id } } = await alice.post("/api/surveys", {});
+  await expect(alice.put(`/api/surveys/${id}`, { title: sug.title, description: sug.description, questions: sug.questions, topic: sug.topic }), 200, "lưu");
+  await expect(alice.post(`/api/surveys/${id}/publish`), 200, "đăng");
+  const pool = ["Lương thấp hơn thị trường", "Không thấy lộ trình thăng tiến", "Quản lý ít phản hồi", "Đồng nghiệp rất thân thiện",
+    "Làm thêm giờ quá nhiều", "Muốn được làm từ xa 1-2 ngày/tuần", "Cần đào tạo kỹ năng mới", "Không có ý kiến", "Áp lực doanh số cao"];
+  let seed = 7;
+  const pick = (arr) => arr[Math.floor(((seed = (seed * 1103515245 + 12345) % 2147483648) / 2147483648) * arr.length)];
+  for (let i = 0; i < 30; i++) {
+    const c = await register(`Người ${i}`, `u${i}@test.vn`, `10.9.${i}.1`);
+    const answers = {};
+    for (const q of sug.questions) {
+      if (["single_choice", "dropdown"].includes(q.type)) answers[q.id] = pick(q.options);
+      else if (q.type === "multiple_choice") answers[q.id] = [pick(q.options), pick(q.options)];
+      else if (["scale", "rating"].includes(q.type)) answers[q.id] = pick([1, 2, 3, 3, 4, 4, 4, 5]);
+      else if (q.type === "nps") answers[q.id] = pick([2, 5, 7, 8, 9, 10]);
+      else answers[q.id] = pick(pool);
+    }
+    await expect(c.post(`/api/public/surveys/${id}/responses`, { answers }), 200, "trả lời");
+  }
+  t = Date.now();
+  const start = (await alice.post(`/api/surveys/${id}/analyze/start`)).data;
+  const themes = {}, usage = { tokens: 0, calls: 0 };
+  for (const qid of start.open_questions) {
+    const r = (await alice.ai(`/api/surveys/${id}/analyze/themes`, { run: start.run, qid }, console.log)).data;
+    assert.ok(r.themes, JSON.stringify(r));
+    themes[qid] = r; usage.tokens += r.usage.tokens; usage.calls += r.usage.calls;
+  }
+  const seg = sug.questions[0].type === "single_choice" ? sug.questions[0].id : "";
+  const a = (await alice.ai(`/api/surveys/${id}/analyze/summary`, { run: start.run, themes, segment: seg, usage }, console.log)).data;
+  assert.ok(a.summary, JSON.stringify(a));
+  console.log(`\nPhân tích xong sau ${((Date.now() - t) / 1000).toFixed(1)}s · ${a.usage.tokens} token · ${a.usage.calls} lần gọi`);
+  for (const st of a.stats.filter(st => st.themes)) console.log(`[${st.id}] ` + st.themes.map(t => `${t.code} ${t.name} (${t.count})`).join(" | "));
+  console.log("TÓM TẮT:", a.summary.summary);
+  console.log("NGUY CƠ NGHỈ VIỆC:", JSON.stringify(a.summary.retention_risk));
+  console.log("VIỆC NÊN LÀM NGAY:", (a.summary.quick_actions || []).map(x => x.text + " " + JSON.stringify(x.evidence)).join(" | "));
+  assert.equal(a.hr, sug.topic !== "khac");
+}
+
+if (REAL) await realRun(); else await mainTests();
+console.log("\nTất cả kiểm thử đều đạt.");
