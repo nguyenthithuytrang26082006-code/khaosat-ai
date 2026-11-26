@@ -353,7 +353,7 @@ dialog::backdrop { background: rgba(10, 42, 87, .45); }
 
 /* ---------- man hinh nho ---------- */
 @media (max-width: 900px) {
-  .app { grid-template-columns: 1fr; }
+  .app { grid-template-columns: minmax(0, 1fr); }
   .sd { display: none; }
   .mc { padding: 1.4rem 1rem 3rem; }
   .ab { gap: .6rem; padding: 0 1rem; }
@@ -367,3 +367,32 @@ dialog::backdrop { background: rgba(10, 42, 87, .45); }
   .hr { grid-template-columns: 1fr 80px; } .hr > span:first-child { grid-column: 1 / -1; }
   .dark { border-radius: 18px; padding: 1.8rem 1.2rem; }
 }
+
+/* ---- Hop thu gop y ---- */
+.satb { display: inline-block; font-size: .78rem; font-weight: 600; padding: .1rem .6rem; border-radius: 99px; background: #ebeef2; color: var(--mut); white-space: nowrap; }
+.satb.s1 { background: #fbe5e3; color: #B3261E; } .satb.s2 { background: #fdeadc; color: #a24a12; } .satb.s3 { background: #eef1f5; color: #4d5b6b; }
+.satb.s4 { background: #e6f5e1; color: #3d7a2c; } .satb.s5 { background: #dcf5e7; color: #0e7a4a; }
+.stk { display: flex; height: 22px; border-radius: 5px; overflow: hidden; background: var(--bg); min-width: 140px; }
+.stk i { display: block; height: 100%; color: #fff; font-size: .7rem; font-style: normal; font-weight: 700; text-align: center; line-height: 22px; cursor: pointer; overflow: hidden; }
+.stk i:hover { filter: brightness(.9); }
+.stk.empty i { cursor: default; }
+.hr.click { cursor: pointer; border-radius: 6px; }
+.hr.click:hover > span:first-child { color: var(--b); text-decoration: underline; }
+.cmp td { vertical-align: middle; }
+.cmp td.lo { color: var(--bad); font-weight: 700; } .cmp td.hi { color: var(--ok); font-weight: 700; }
+.fbl { border-top: 1px solid var(--line); padding: 1rem 0; }
+.fbl:first-child { border-top: 0; padding-top: .2rem; }
+.fbl.hid { opacity: .6; }
+.fbl .fbh { font-size: .85rem; color: var(--mut); gap: .4rem; }
+.fbl .fbh b { color: var(--bd); }
+.fbl .fbc { white-space: pre-wrap; overflow-wrap: anywhere; margin: .5rem 0; }
+.fbl .fba { gap: .4rem; }
+.fbl .fba select { width: auto; padding: .3rem .5rem; font-size: .85rem; }
+.fbl form textarea { margin-top: .6rem; }
+.fbr { background: var(--bl); border-radius: 10px; padding: .6rem .9rem; font-size: .9rem; margin: .5rem 0; white-space: pre-wrap; overflow-wrap: anywhere; }
+.fbr b { display: block; font-size: .8rem; color: var(--b); }
+.hubgrid { display: grid; grid-template-columns: repeat(auto-fill, minmax(220px, 1fr)); gap: .8rem; margin-top: 1rem; }
+.hubgrid a { display: block; padding: 1rem 1.1rem; border: 1px solid var(--line); border-radius: 14px; background: #fff; text-decoration: none; color: var(--ink); box-shadow: var(--shadow); }
+.hubgrid a:hover { border-color: var(--o); }
+.hubgrid a b { display: block; color: var(--bd); font-size: 1.05rem; margin-bottom: .2rem; }
+.hubgrid a.off { opacity: .55; pointer-events: none; box-shadow: none; }
