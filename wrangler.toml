@@ -19,7 +19,7 @@ database_id = "01dc2251-be45-4581-bafe-0c49bff215d9"
 
 # Secrets (KHONG ghi vao file nay), dat bang lenh: npx wrangler pages secret put <TEN> --project-name khaosat-ai
 #   GROQ_API_KEY  : key Groq
+#   ADMIN_EMAIL   : email tai khoan admin. Quyen admin chi co khi DANG NHAP BANG GOOGLE voi email nay.
 #   GOOGLE_CLIENT_ID / GOOGLE_CLIENT_SECRET : OAuth client (Web application) tren Google Cloud.
 #                   Authorized redirect URI: https://khaosat-ai-490.pages.dev/api/auth/google/callback
 #   APP_SECRET    : chuoi ngau nhien, dung de bam IP khi gioi han so lan dang nhap/dang ky
-# Tai khoan admin (dang nhap bang ten dang nhap) tao bang: PASSWORD='...' node scripts/create-account.mjs <ten> "<Ten hien thi>" admin

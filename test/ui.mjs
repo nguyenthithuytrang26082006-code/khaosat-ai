@@ -6,7 +6,6 @@ import { DatabaseSync } from "node:sqlite";
 import { readFileSync } from "node:fs";
 import assert from "node:assert/strict";
 import { handle } from "../src/app.js";
-import { hashPassword } from "../src/auth.js";
 
 const BASE = "https://khaosat.test";
 const PUBLIC = new URL("../public/", import.meta.url);
@@ -25,7 +24,7 @@ class D1 {
   async batch(stmts) { this.db.exec("BEGIN"); try { for (const s of stmts) await s.run(); this.db.exec("COMMIT"); } catch (e) { this.db.exec("ROLLBACK"); throw e; } }
 }
 const MOCK = "https://mock.groq.test/openai/v1";
-const env = { DB: new D1(), APP_SECRET: "x", GROQ_API_KEY: "gsk_test", GROQ_URL: MOCK,
+const env = { DB: new D1(), ADMIN_EMAIL: "admin@test.vn", APP_SECRET: "x", GROQ_API_KEY: "gsk_test", GROQ_URL: MOCK,
   GOOGLE_CLIENT_ID: "cid", GOOGLE_CLIENT_SECRET: "sec" };
 const googleProfiles = {};
 const nodeFetch = globalThis.fetch;
@@ -37,13 +36,8 @@ globalThis.fetch = async (url, init = {}) => {
   }
   if (!String(url).startsWith(MOCK)) return nodeFetch(url, init);
   if (String(url).endsWith("/models")) return Response.json({ data: [{ id: "openai/gpt-oss-120b" }] });
-  const body = JSON.parse(init.body), p = body.response_format.json_schema.schema.properties, prompt = body.messages[1].content;
-  const codes = [...prompt.matchAll(/\[(T\d+)\]/g)].map(m => m[1]);
-  const out = p.items ? { items: [...prompt.matchAll(/^\[(\d+)\] \([^)]*\) (.*)$/gm)].map(([, id, t]) => ({ id: +id, sat: /tệ/.test(t) ? 1 : 4, topic: "quan_ly" })) }
-    : p.overview ? { overview: "Tình hình góp ý kiểm thử.", issues: [{ text: "Quản lý chưa lắng nghe", severity: "cao", evidence: [codes[0]] }], positives: [],
-        retention_risk: { level: "trung_binh", reason: "Có thư bức xúc", evidence: [codes[0]] }, quick_actions: [{ text: "Họp với trưởng phòng", evidence: [] }],
-        departments: [{ name: "Phòng Kỹ thuật", main_issue: "Quản lý" }], focus: { name: "Phòng Kỹ thuật", reason: "Chỉ số thấp nhất" }, limitations: "Ít thư." }
-    : p.questions ? { title: "Khảo sát căng tin (AI)", description: "Mô tả do AI viết", topic: "gan_ket", questions: [
+  const p = JSON.parse(init.body).response_format.json_schema.schema.properties;
+  const out = p.questions ? { title: "Khảo sát căng tin (AI)", description: "Mô tả do AI viết", topic: "gan_ket", questions: [
       { question: "Bạn học năm mấy?", type: "single_choice", options: ["Năm 1", "Năm 2"], scale_min_label: "", scale_max_label: "" },
       { question: "Chấm điểm chất lượng", type: "rating", options: [], scale_min_label: "", scale_max_label: "" }] }
     : p.themes ? { themes: [{ name: "Giá cả", description: "Giá cao", sentiment: "tieu_cuc", ids: [0] }] }
@@ -140,21 +134,16 @@ await alice.waitFor(() => alice.text("#err").includes("Điều khoản"), "phả
 alice.$("#terms").checked = true;
 alice.submit("#form");
 await alice.waitFor(() => db("SELECT 1 FROM users WHERE email = 'alice@test.vn'") && alice.jar.ks_sess, "đăng ký Alice");
-await bob.request("/api/register", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ name: "Bob Trần", email: "bob@test.vn", password: "matkhau123", accept_terms: true }) });
-// Tai khoan admin tao thang trong CSDL; dang nhap qua form bang ten dang nhap (phan biet hoa thuong)
-env.DB.db.prepare("INSERT INTO users (email, name, pass_hash, username, role, terms_at, created) VALUES (?, ?, ?, ?, 'admin', 1, 1)")
-  .run("@Admin_account", "Quản trị viên", await hashPassword("Mat-khau-admin-1"), "Admin_account");
-await admin.open("/login?next=/admin");
-admin.type("#email", "admin_account"); admin.type("#password", "Mat-khau-admin-1"); admin.submit("#form");
-await admin.waitFor(() => admin.text("#err").includes("không đúng"), "sai hoa thường → báo lỗi");
-admin.type("#email", "Admin_account"); admin.submit("#form");
-await admin.waitFor(() => admin.jar.ks_sess, "admin đăng nhập bằng tên đăng nhập");
+for (const [b, name, email] of [[bob, "Bob Trần", "bob@test.vn"], [admin, "Quản trị", "admin@test.vn"]]) {
+  await b.request("/api/register", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ name, email, password: "matkhau123", accept_terms: true }) });
+}
+await googleLogin(admin, { sub: "g-admin", email: "admin@test.vn", name: "Quản trị" }); // quyen admin chi co khi dang nhap Google
 await guest.open("/register");
 guest.type("#name", "Khách"); guest.type("#email", "guest@test.vn"); guest.type("#password", "matkhau123"); guest.type("#password2", "khac123456");
 guest.submit("#form");
 await guest.waitFor(() => guest.text("#err").includes("không khớp"), "báo mật khẩu không khớp");
 guest.jar = {};
-ok("đăng ký qua form (bắt buộc đồng ý điều khoản, báo lỗi khi 2 mật khẩu không khớp); admin đăng nhập bằng tên đăng nhập (phân biệt hoa thường)");
+ok("đăng ký qua form (bắt buộc đồng ý điều khoản, báo lỗi khi 2 mật khẩu không khớp)");
 
 // Dang nhap Google lan dau -> man hinh dong y dieu khoan
 const dung = new Browser("10.0.0.5");
@@ -355,115 +344,6 @@ bobRow.querySelector("[data-lock]").click();
 await admin.waitFor(() => db("SELECT locked FROM users WHERE email = 'bob@test.vn'").locked === 1, "khóa Bob");
 ok("báo cáo vi phạm → admin ẩn khảo sát, chỉnh hạn mức, khóa tài khoản; người thường không vào được trang admin");
 
-// Chi HR moi tao hop thu: Alice chua co quyen -> admin cap quyen HR o trang Quan tri
-await alice.open("/feedback");
-await alice.waitFor(() => !alice.$("#notHr").classList.contains("hidden"), "chưa phải HR: thông báo");
-assert.ok(!alice.text(".ab").includes("Hộp thư góp ý"), "không có tab Hộp thư góp ý");
-await admin.open("/admin");
-admin.click('.stab button[data-tab="users"]');
-await admin.waitFor(() => admin.text("#users").includes("alice@test.vn"), "danh sách người dùng");
-const aliceRow = [...admin.d.querySelectorAll("#users tr")].find(tr => tr.textContent.includes("alice@test.vn"));
-aliceRow.querySelector("[data-hr]").checked = true;
-aliceRow.querySelector("[data-hr]").dispatchEvent(new admin.w.Event("change", { bubbles: true }));
-await admin.waitFor(() => db("SELECT role FROM users WHERE email = 'alice@test.vn'").role === "hr", "cấp quyền HR");
-// Admin tao tai khoan HR moi; HR dang nhap, doi mat khau
-admin.type("#hrUser", "Hr_account"); admin.type("#hrName", "Phòng Nhân sự"); admin.type("#hrPass", "Hr-mat-khau-1"); admin.submit("#newHr");
-await admin.waitFor(() => !admin.$("#hrOk").classList.contains("hidden"), "tạo tài khoản HR");
-await admin.waitFor(() => admin.text("#users").includes("@Hr_account"), "HR hiện trong danh sách");
-const hrB = new Browser("10.0.0.7");
-await hrB.open("/login?next=/feedback");
-hrB.type("#email", "Hr_account"); hrB.type("#password", "Hr-mat-khau-1"); hrB.submit("#form");
-await hrB.waitFor(() => hrB.jar.ks_sess, "HR đăng nhập");
-await hrB.open("/welcome?next=/account"); // tai khoan moi: dong y dieu khoan truoc
-await hrB.waitFor(() => hrB.text("#hello").includes("Phòng Nhân sự"), "chào mừng HR");
-hrB.click("#c1"); hrB.click("#btn");
-await hrB.waitFor(() => db("SELECT terms_at FROM users WHERE username = 'Hr_account'").terms_at, "HR đồng ý điều khoản");
-await hrB.open("/account");
-assert.match(hrB.text("#ident"), /Hr_account/); assert.match(hrB.text("#roleLine"), /HR/);
-hrB.type("#current", "Hr-mat-khau-1"); hrB.type("#password", "Moi-mat-khau-2"); hrB.type("#password2", "Moi-mat-khau-2"); hrB.submit("#form");
-await hrB.waitFor(() => !hrB.$("#done").classList.contains("hidden"), "đổi mật khẩu");
-ok("phân quyền HR: người thường không thấy hộp thư; admin cấp quyền HR, tạo tài khoản HR; HR đăng nhập, đổi mật khẩu");
-
-// Hop thu gop y: HR tao hop -> nhan vien gui an danh -> HR tra loi -> AI cham + bieu do
-await alice.open("/feedback");
-await alice.waitFor(() => alice.$("#hubLink").value.includes("/gopy?h="), "link chung");
-assert.ok(alice.$(".sd .si2.on")?.textContent.includes("Hộp thư góp ý"), "thanh bên");
-assert.ok(alice.$("#qrDownload").href.startsWith("data:image/png"), "mã QR");
-assert.ok(!alice.$("#noBox").classList.contains("hidden"), "chưa có hộp thư");
-for (const name of ["Phòng Kỹ thuật", "Phòng Kinh doanh"]) {
-  alice.type("#nbName", name); alice.submit("#newBox");
-  await alice.waitFor(() => alice.text("#boxList").includes(name), `tạo ${name}`);
-}
-alice.type("#hubTitle", "Công ty ABC"); alice.click("#btnTitle");
-await alice.waitFor(() => db("SELECT fb_title FROM users WHERE email = 'alice@test.vn'").fb_title === "Công ty ABC", "lưu tên công ty");
-const hubUrl = new URL(alice.$("#hubLink").value);
-await guest.open(hubUrl.pathname + hubUrl.search);
-await guest.waitFor(() => guest.d.querySelectorAll("#hubBoxes a").length === 2, "trang chọn hộp thư");
-assert.equal(guest.text("#hubTitle"), "Công ty ABC");
-const ktLink = [...guest.d.querySelectorAll("#hubBoxes a")].find(a => a.textContent.includes("Kỹ thuật")).getAttribute("href");
-await guest.open(ktLink);
-await guest.waitFor(() => !guest.$("#boxView").classList.contains("hidden"), "trang gửi góp ý");
-assert.ok(!guest.$("#loginBox").classList.contains("hidden") && guest.$("#form").classList.contains("hidden"), "khách phải đăng nhập");
-assert.ok(guest.$("#btnLogin").href.includes("next=%2Fgopy"), "đăng nhập xong quay lại hộp thư");
-await dung.open(ktLink);
-await dung.waitFor(() => !dung.$("#form").classList.contains("hidden"), "form góp ý");
-assert.match(dung.text("#boxView .notice"), /không thấy/);
-dung.click('#topics [data-topic="quan_ly"]');
-dung.type("#content", "ngắn"); dung.submit("#form");
-await dung.waitFor(() => dung.text("#err").includes("10 ký tự"), "báo nội dung quá ngắn");
-dung.type("#content", "Trưởng phòng không lắng nghe ý kiến, làm việc rất tệ"); dung.submit("#form");
-await dung.waitFor(() => dung.text("#msgTitle").includes("Đã gửi"), "gửi thành công");
-await dung.open(ktLink.replace(/b=[a-f0-9]+/, "b=" + db("SELECT id FROM fb_boxes WHERE name = 'Phòng Kinh doanh'").id));
-await dung.waitFor(() => !dung.$("#form").classList.contains("hidden"), "form hộp 2");
-dung.type("#content", "Cảm ơn công ty, môi trường làm việc rất tốt"); dung.submit("#form");
-await dung.waitFor(() => dung.text("#msgTitle").includes("Đã gửi"), "gửi thư 2");
-assert.equal(db("SELECT topic FROM fb_letters WHERE content LIKE 'Trưởng phòng%'").topic, "quan_ly");
-await alice.open(ktLink);
-await alice.waitFor(() => !alice.$("#ownerNote").classList.contains("hidden"), "HR mở hộp của mình: chỉ xem");
-assert.equal(alice.$("#btnSend").disabled, true);
-ok("hộp thư: HR tạo hộp theo phòng ban + link chung/QR; nhân viên chọn hộp, chọn chủ đề, gửi (khách phải đăng nhập)");
-
-await alice.open("/feedback#letters");
-await alice.waitFor(() => alice.d.querySelectorAll("#letters .fbl").length === 2, "HR thấy 2 thư");
-assert.ok(!alice.text("#letters").includes("Dũng") && !alice.text("#letters").includes("dung@gmail.com"), "HR không thấy người gửi");
-assert.match(alice.text("#newCount"), /2 mới/);
-const fbl = [...alice.d.querySelectorAll("#letters .fbl")].find(x => x.textContent.includes("Trưởng phòng"));
-fbl.querySelector('[data-act="reply"]').click();
-fbl.querySelector("textarea").value = "Cảm ơn bạn, mình sẽ trao đổi với trưởng phòng.";
-fbl.querySelector("form").dispatchEvent(new alice.w.Event("submit", { bubbles: true, cancelable: true }));
-await alice.waitFor(() => db("SELECT status FROM fb_letters WHERE content LIKE 'Trưởng phòng%'").status === "done", "trả lời → đã xử lý");
-await alice.waitFor(() => alice.text("#letters").includes("Phản hồi của bạn"), "hiện phản hồi");
-alice.$("#fBox").value = db("SELECT id FROM fb_boxes WHERE name = 'Phòng Kinh doanh'").id; alice.$("#fBox").dispatchEvent(new alice.w.Event("change"));
-await alice.waitFor(() => alice.d.querySelectorAll("#letters .fbl").length === 1 && alice.text("#lCount").includes("khớp bộ lọc"), "lọc theo hộp thư");
-await dung.open("/my-feedback");
-await dung.waitFor(() => dung.d.querySelectorAll("#list .fbl").length === 2, "thư tôi đã gửi");
-assert.match(dung.text("#list"), /Cảm ơn bạn, mình sẽ trao đổi/);
-ok("HR đọc thư (không thấy người gửi), lọc, trả lời; nhân viên thấy phản hồi ở “Thư tôi đã gửi”");
-
-await alice.open("/feedback#ana");
-await alice.waitFor(() => alice.text("#charts").includes("Chưa có thư nào được chấm"), "chưa chấm");
-alice.click("#btnAnalyze");
-await alice.waitFor(() => alice.text("#report").includes("Tình hình góp ý kiểm thử."), "báo cáo AI hộp thư");
-await alice.waitFor(() => alice.text("#charts").includes("So sánh giữa các phòng ban"), "biểu đồ so sánh phòng ban");
-assert.deepEqual(db("SELECT GROUP_CONCAT(sat) AS s FROM (SELECT sat FROM fb_letters ORDER BY id)").s, "1,4");
-assert.ok(alice.$("#charts .stk i[data-sat]"), "thanh xếp chồng 5 mức");
-assert.ok(alice.$('#report a[data-ev^="T"]'), "mã thư trích dẫn");
-assert.match(alice.text("#report"), /Phòng cần chú ý nhất: Phòng Kỹ thuật/);
-assert.match(alice.text("#charts"), /Xu hướng/);
-alice.click('#charts .hr.click[data-sat="1"]');
-await alice.waitFor(() => !alice.$("#tab-letters").classList.contains("hidden") && alice.$("#fSat").value === "1"
-  && alice.d.querySelectorAll("#letters .fbl").length === 1, "bấm cột biểu đồ → danh sách thư mức 1");
-const satSel = alice.$('#letters select[data-act="sat"]'); satSel.value = "2"; satSel.dispatchEvent(new alice.w.Event("change", { bubbles: true }));
-await alice.waitFor(() => db("SELECT sat_by FROM fb_letters WHERE content LIKE 'Trưởng phòng%'").sat_by === "hr", "HR sửa mức hài lòng");
-ok("đánh giá tình hình: AI chấm từng thư → biểu đồ (phân bố, phòng ban, chủ đề, xu hướng) + báo cáo; bấm biểu đồ → thư; HR sửa điểm");
-
-const aliceId = db("SELECT id FROM users WHERE email = 'alice@test.vn'").id;
-await admin.open(`/feedback?owner=${aliceId}`);
-await admin.waitFor(() => !admin.$("#adminNote").classList.contains("hidden") && admin.text("#boxList").includes("Phòng Kỹ thuật"), "admin xem hộp thư của Alice");
-await admin.open("/admin");
-await admin.waitFor(() => admin.text("#kpis").includes("Thư góp ý"), "thống kê thư góp ý");
-ok("admin: xem hộp thư của người dùng, thống kê thư góp ý");
-
 // Dang xuat
 await alice.open("/dashboard");
 await alice.waitFor(() => alice.$("#navLogout"), "nút đăng xuất");
@@ -471,7 +351,7 @@ alice.click("#navLogout");
 await alice.waitFor(() => !alice.jar.ks_sess, "đăng xuất");
 ok("đăng xuất");
 
-const errs = [alice, bob, admin, guest, dung, hrB].flatMap(b => b.errors);
+const errs = [alice, bob, admin, guest].flatMap(b => b.errors);
 assert.deepEqual(errs, [], "không có lỗi JavaScript trên trang");
 console.log("\nKhông có lỗi JavaScript nào trên các trang. Tất cả kiểm thử giao diện đều đạt.");
 process.exit(0);

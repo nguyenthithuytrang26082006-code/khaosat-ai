@@ -65,45 +65,11 @@ export const SCHEMA = [
   `CREATE TABLE IF NOT EXISTS hits (key TEXT NOT NULL, ts INTEGER NOT NULL)`,
   `CREATE INDEX IF NOT EXISTS idx_hits ON hits (key, ts)`,
   `CREATE TABLE IF NOT EXISTS kv (key TEXT PRIMARY KEY, value TEXT NOT NULL)`,
-  // ---- Hop thu gop y: HR tao hop thu (moi phong ban 1 hop), nhan vien gui thu an danh ----
-  `CREATE TABLE IF NOT EXISTS fb_boxes (
-     id TEXT PRIMARY KEY,
-     owner_id INTEGER NOT NULL,
-     name TEXT NOT NULL,
-     description TEXT NOT NULL DEFAULT '',
-     status TEXT NOT NULL DEFAULT 'open',       -- open | closed
-     created INTEGER NOT NULL,
-     updated INTEGER NOT NULL)`,
-  `CREATE INDEX IF NOT EXISTS idx_fb_boxes_owner ON fb_boxes (owner_id)`,
-  `CREATE TABLE IF NOT EXISTS fb_letters (
-     id INTEGER PRIMARY KEY AUTOINCREMENT,
-     box_id TEXT NOT NULL,
-     user_id INTEGER NOT NULL,                  -- chi dung cho gioi han gui + "Thu toi da gui"; KHONG bao gio tra ve cho HR
-     topic TEXT NOT NULL DEFAULT 'khac',        -- nhan vien chon
-     ai_topic TEXT,                             -- AI gan khi nhan vien chon "Khac"
-     content TEXT NOT NULL,
-     day TEXT NOT NULL,                         -- ngay gui (gio VN) - HR chi thay ngay, khong thay gio
-     created INTEGER NOT NULL,
-     status TEXT NOT NULL DEFAULT 'new',        -- new | doing | done
-     reply TEXT,
-     replied_at INTEGER,
-     hidden INTEGER NOT NULL DEFAULT 0,
-     sat INTEGER,                               -- muc hai long 1..5 (AI cham, HR sua duoc)
-     sat_by TEXT)`,                             // ai | hr
-  `CREATE INDEX IF NOT EXISTS idx_fb_letters_box ON fb_letters (box_id, id)`,
-  `CREATE INDEX IF NOT EXISTS idx_fb_letters_user ON fb_letters (user_id, day)`,
-  `CREATE TABLE IF NOT EXISTS fb_analyses (
-     owner_id INTEGER NOT NULL, scope TEXT NOT NULL, period TEXT NOT NULL,
-     data TEXT NOT NULL, created INTEGER NOT NULL,
-     PRIMARY KEY (owner_id, scope, period))`,
 ];
 
 // Cot them sau khi da co du lieu that (ALTER TABLE neu thieu)
 const COLUMNS = {
-  users: [["avatar", "TEXT"], ["google_sub", "TEXT"], ["terms_at", "INTEGER"],
-    ["fb_hub", "TEXT"], ["fb_title", "TEXT"], // link chung cac hop thu gop y cua HR + ten hien thi (vd. ten cong ty)
-    ["username", "TEXT"],   // ten dang nhap (tai khoan do admin tao), phan biet hoa thuong
-    ["role", "TEXT"]],      // admin | hr | NULL (nguoi dung thuong)
+  users: [["avatar", "TEXT"], ["google_sub", "TEXT"], ["terms_at", "INTEGER"]],
   responses: [["duration", "INTEGER"]], // thoi gian lam bai (giay)
   sessions: [["via", "TEXT"]],           // cach dang nhap: password | google
 };
@@ -119,8 +85,6 @@ export async function ensureSchema(db, topicKeys) {
     for (const [col, type] of cols) if (!have.has(col)) alters.push(db.prepare(`ALTER TABLE ${table} ADD COLUMN ${col} ${type}`));
   }
   alters.push(db.prepare("CREATE UNIQUE INDEX IF NOT EXISTS idx_users_google ON users (google_sub) WHERE google_sub IS NOT NULL"));
-  alters.push(db.prepare("CREATE UNIQUE INDEX IF NOT EXISTS idx_users_username ON users (username) WHERE username IS NOT NULL"));
-  alters.push(db.prepare("CREATE UNIQUE INDEX IF NOT EXISTS idx_users_fbhub ON users (fb_hub) WHERE fb_hub IS NOT NULL"));
   // Chu de cu (truoc khi chuyen sang nhan su) -> "Khac"
   if (topicKeys) alters.push(db.prepare(`UPDATE surveys SET topic = 'khac' WHERE topic NOT IN (${topicKeys.map(() => "?").join(",")})`).bind(...topicKeys));
   await db.batch(alters);

@@ -5,11 +5,9 @@ import { DatabaseSync } from "node:sqlite";
 import { readFileSync } from "node:fs";
 import assert from "node:assert/strict";
 import { handle } from "../src/app.js";
-import { hashPassword } from "../src/auth.js";
 
 const REAL = process.argv.includes("--real");
-const ADMIN_EMAIL = "admin@test.vn"; // email cu cua admin: nay chi la nguoi dung thuong
-const ADMIN_USER = "Admin_account", ADMIN_PASS = "Mat-khau-admin-1";
+const ADMIN_EMAIL = "admin@test.vn";
 
 // ------------------------------------------------------------- D1 gia lap ----
 class Stmt {
@@ -36,27 +34,7 @@ const GOOGLE_CID = "cid-test.apps.googleusercontent.com";
 const fakeJwt = (payload) => ["e30", Buffer.from(JSON.stringify(payload)).toString("base64url"), "sig"].join(".");
 const realFetch = globalThis.fetch;
 
-function fakeResult(props, prompt = "") {
-  if (props.items) { // hop thu gop y: cham muc hai long tung thu
-    const items = [];
-    for (const m of prompt.matchAll(/^\[(\d+)\] \(nhân viên chọn chủ đề: [^)]*\) (.*)$/gm)) {
-      const [, id, text] = m;
-      if (text.includes("BỎ QUA")) continue; // AI "quen" mot thu
-      items.push({ id: +id, sat: /tệ|bức xúc/.test(text) ? 1 : /cảm ơn/i.test(text) ? 5 : /SAI ĐIỂM/.test(text) ? 9 : 3, topic: /lương/.test(text) ? "luong_thuong" : "khac" });
-    }
-    return { items };
-  }
-  if (props.overview) {
-    const codes = [...prompt.matchAll(/\[(T\d+)\]/g)].map(m => m[1]);
-    const box = /^- (Phòng [^:]+): \d+ thư/m.exec(prompt)?.[1] || "";
-    return { overview: "Tình hình chung.", limitations: "Ít thư.",
-      issues: [{ text: "Lương thấp", severity: "thap", evidence: [codes[0], "T999999"] }, { text: "Không bằng chứng", severity: "cao", evidence: ["x"] },
-        { text: "Quản lý la mắng", severity: "cao", evidence: [codes[1] || codes[0]] }],
-      positives: [], quick_actions: [{ text: "Gặp riêng phòng", evidence: [] }],
-      retention_risk: { level: "cao", reason: "Nhiều thư bức xúc", evidence: [codes[0]] },
-      departments: [{ name: box, main_issue: "Lương" }, { name: "Phòng Ma", main_issue: "x" }],
-      focus: { name: box, reason: "Tiêu cực nhất" } };
-  }
+function fakeResult(props) {
   if (props.questions) {
     return { title: "Khảo sát căng tin", description: "Giúp cải thiện căng tin.", topic: "gan_ket", questions: [
       { question: "Bạn là sinh viên năm mấy?", type: "single_choice", options: ["Năm 1", "Năm 2", "Năm 1"], scale_min_label: "", scale_max_label: "" },
@@ -95,12 +73,12 @@ function mockFetch(url, init = {}) {
   if (schema.properties.questions && ++mock.suggestCalls === 1) {
     return reply({ error: { message: "Rate limit reached (TPM). Please try again in 1.1s." } }, 429);
   }
-  return reply({ choices: [{ message: { content: JSON.stringify(fakeResult(schema.properties, body.messages[1].content)) } }], usage: { total_tokens: 1000 } }, 200,
+  return reply({ choices: [{ message: { content: JSON.stringify(fakeResult(schema.properties)) } }], usage: { total_tokens: 1000 } }, 200,
     { "x-ratelimit-remaining-tokens": "7000", "x-ratelimit-reset-tokens": "7.5s", "x-ratelimit-limit-tokens": "8000" });
 }
 
 // ------------------------------------------------------------- tro giup ----
-const env = { DB: new D1(), APP_SECRET: "test-secret", GOOGLE_CLIENT_ID: GOOGLE_CID, GOOGLE_CLIENT_SECRET: "secret-test" };
+const env = { DB: new D1(), ADMIN_EMAIL, APP_SECRET: "test-secret", GOOGLE_CLIENT_ID: GOOGLE_CID, GOOGLE_CLIENT_SECRET: "secret-test" };
 if (REAL) {
   env.GROQ_API_KEY = /^GROQ_API_KEY=(.+)$/m.exec(readFileSync(new URL("../../.env", import.meta.url), "utf8"))?.[1]?.trim();
   if (!env.GROQ_API_KEY) throw new Error("Không thấy GROQ_API_KEY trong ../.env");
@@ -166,18 +144,6 @@ async function register(name, email, ip, password = "matkhau123") {
   return c;
 }
 
-// Tai khoan admin duoc tao thang trong CSDL (giong cach tao tren web that), dang nhap bang ten dang nhap
-async function seedAccount(username, name, password, role) {
-  await env.DB.prepare("INSERT INTO users (email, name, pass_hash, username, role, terms_at, created) VALUES (?, ?, ?, ?, ?, ?, ?)")
-    .bind("@" + username, name, await hashPassword(password), username, role, 1, 1).run();
-}
-async function loginAs(ident, password, ip) {
-  const c = new Client(ip);
-  const r = await c.post("/api/login", { email: ident, password });
-  assert.equal(r.status, 200, JSON.stringify(r.data));
-  return c;
-}
-
 const ok = (msg) => console.log("  ✓", msg);
 const expect = async (p, status, msg) => { const r = await p; assert.equal(r.status, status, `${msg}: ${JSON.stringify(r.data)}`); return r; };
 
@@ -200,16 +166,10 @@ async function mainTests() {
   const alice = await register("Alice Nguyễn", "Alice@Test.vn", "10.0.0.1");
   const bob = await register("Bob Trần", "bob@test.vn", "10.0.0.2");
   const carol = await register("Carol Lê", "carol@test.vn", "10.0.0.3");
-  await anon.get("/api/me"); // tao bang
-  await seedAccount(ADMIN_USER, "Quản trị viên", ADMIN_PASS, "admin");
-  await expect(new Client("10.0.0.4").post("/api/login", { email: "admin_account", password: ADMIN_PASS }), 401, "tên đăng nhập phân biệt hoa thường");
-  await expect(new Client("10.0.0.4").post("/api/login", { email: "@admin_account", password: ADMIN_PASS }), 401, "không lách bằng email @...");
-  await expect(new Client("10.0.0.4").post("/api/login", { email: ADMIN_USER, password: ADMIN_PASS.toUpperCase() }), 401, "mật khẩu phân biệt hoa thường");
-  const admin = await loginAs(ADMIN_USER, ADMIN_PASS, "10.0.0.4");
-  const oldAdmin = await register("Email admin cũ", ADMIN_EMAIL, "10.0.0.11");
-  assert.equal(await googleLogin(oldAdmin, { sub: "g-old", email: ADMIN_EMAIL, name: "X" }), "/dashboard");
-  assert.equal((await oldAdmin.get("/api/me")).data.user.is_admin, false, "email admin cũ + Google: không còn quyền admin");
-  await expect(oldAdmin.get("/api/admin/stats"), 403, "email admin cũ");
+  const admin = await register("Quản trị", ADMIN_EMAIL, "10.0.0.4");
+  assert.equal((await admin.get("/api/me")).data.user.is_admin, false, "admin đăng nhập bằng mật khẩu → chưa có quyền admin");
+  await expect(admin.get("/api/admin/stats"), 403, "phiên mật khẩu của email admin");
+  assert.equal(await googleLogin(admin, { sub: "g-admin", email: ADMIN_EMAIL, name: "Quản trị" }), "/dashboard");
   await expect(new Client("10.0.0.5").post("/api/register", { name: "Dan", email: "dan@test.vn", password: "matkhau123" }), 400, "phải đồng ý điều khoản");
   await expect(new Client("10.0.0.5").post("/api/register", { name: "X", email: "alice@test.vn", password: "matkhau123" }), 400, "tên quá ngắn");
   await expect(new Client("10.0.0.5").post("/api/register", { name: "Alice 2", email: "ALICE@test.vn", password: "matkhau123", accept_terms: true }), 409, "email trùng");
@@ -228,9 +188,7 @@ async function mainTests() {
   for (let i = 0; i < 10; i++) await expect(brute.post("/api/login", { email: "bob@test.vn", password: "sai" + i }), 401, "sai mật khẩu");
   await expect(brute.post("/api/login", { email: "bob@test.vn", password: "matkhau123" }), 429, "khóa sau 10 lần sai");
   await expect(alice.post("/api/login", { email: "x@test.vn", password: "a" }), 401, "email không tồn tại");
-  const am = (await admin.get("/api/me")).data.user;
-  assert.equal(am.username, ADMIN_USER); assert.equal(am.is_hr, true); assert.equal(am.role, "admin");
-  ok("đăng nhập: cookie HttpOnly/Lax/Secure, khóa 15 phút sau 10 lần sai; admin = tài khoản Admin_account (tên đăng nhập phân biệt hoa thường)");
+  ok("đăng nhập: cookie HttpOnly/Lax/Secure, khóa 15 phút sau 10 lần sai; quyền admin = ADMIN_EMAIL + đăng nhập Google");
 
   // ---------- Dang nhap Google ----------
   assert.equal((await anon.get("/api/me")).data.google, true);
@@ -254,7 +212,7 @@ async function mainTests() {
   assert.equal(me.id, bobId); assert.equal(me.name, "Bob Trần", "giữ tên cũ");
   env.DB.db.exec("DELETE FROM hits"); // gia lap 15 phut da qua (email Bob bi khoa do kiem thu do mat khau o tren)
   await expect(new Client("10.0.1.5").post("/api/login", { email: "bob@test.vn", password: "matkhau123" }), 200, "vẫn đăng nhập bằng mật khẩu được");
-  assert.equal(env.DB.db.prepare("SELECT COUNT(*) AS n FROM users").get().n, 6, "không tạo tài khoản trùng");
+  assert.equal(env.DB.db.prepare("SELECT COUNT(*) AS n FROM users").get().n, 5, "không tạo tài khoản trùng");
   assert.equal(await googleLogin(new Client("10.0.1.6"), { sub: "g-khac", email: "bob@test.vn", name: "X" }), "/login?error=linked");
   assert.equal(await googleLogin(new Client("10.0.1.7"), { sub: "g-x", email: "x@gmail.com" }, { state: "sai" }), "/login?error=state", "chống CSRF bằng state");
   assert.equal(await googleLogin(new Client("10.0.1.8"), { sub: "g-y", email: "y@gmail.com", email_verified: false }), "/login?error=unverified");
@@ -328,7 +286,7 @@ async function mainTests() {
   const filt = (await alice.get(`/api/surveys/${sid}/results?fq=q1&fv=${encodeURIComponent("Năm 1")}`)).data;
   assert.equal(filt.n, 2); assert.equal(filt.total, 3);
   const resp = (await alice.get(`/api/surveys/${sid}/respondents`)).data;
-  assert.deepEqual(resp.map(r => r.name).sort(), ["Bob Trần", "Carol Lê", "Quản trị viên"]);
+  assert.deepEqual(resp.map(r => r.name).sort(), ["Bob Trần", "Carol Lê", "Quản trị"]);
   const csv = (await alice.get(`/api/surveys/${sid}/export`, { raw: true })).data;
   assert.ok(csv.startsWith("﻿") && csv.includes("Bob Trần") && csv.includes("bob@test.vn") && csv.includes("1. Bạn là sinh viên năm mấy?"));
   assert.equal(res.avg_duration, Math.round((95 + 86400) / 2), "thời gian TB: bỏ giá trị lỗi, chặn trên 1 ngày");
@@ -427,7 +385,7 @@ async function mainTests() {
     await expect(alice.get(p), 403, `người thường vào ${p}`);
   }
   const stats = (await admin.get("/api/admin/stats")).data;
-  assert.equal(stats.users, 6); assert.equal(stats.open_reports, 1); assert.equal(stats.surveys.closed, 1);
+  assert.equal(stats.users, 5); assert.equal(stats.open_reports, 1); assert.equal(stats.surveys.closed, 1);
   const reports = (await admin.get("/api/admin/reports")).data;
   assert.equal(reports[0].reporter_name, "Bob Trần");
   await admin.post(`/api/admin/surveys/${rv.id}`, { hidden: true });
@@ -453,208 +411,6 @@ async function mainTests() {
   await alice.post("/api/logout");
   await expect(alice.get("/api/my/surveys"), 401, "đăng xuất");
   ok("admin xóa khảo sát; đăng xuất xóa phiên trên server");
-}
-
-// ------------------------------------------------------- hop thu gop y ----
-async function feedbackTests() {
-  console.log("== Hộp thư góp ý");
-  const anon = new Client("10.0.3.9");
-  const hr = await register("Hà HR", "hr@test.vn", "10.0.3.1");
-  const nv1 = await register("Nhân viên Một", "nv1@test.vn", "10.0.3.2");
-  const nv2 = await register("Nhân viên Hai", "nv2@test.vn", "10.0.3.3");
-  const other = await register("HR Khác", "hr2@test.vn", "10.0.3.4");
-  const admin = await loginAs(ADMIN_USER, ADMIN_PASS, "10.0.3.8");
-  const hrId = env.DB.db.prepare("SELECT id FROM users WHERE email = 'hr@test.vn'").get().id;
-
-  // ---- Chi tai khoan HR moi tao hop thu ----
-  let r = await expect(hr.get("/api/fb/boxes"), 403, "chưa có quyền HR");
-  assert.match(r.data.error, /Chỉ tài khoản HR/);
-  await expect(hr.post("/api/fb/boxes", { name: "Phòng A" }), 403, "chưa có quyền HR: không tạo được");
-  assert.equal((await hr.get("/api/me")).data.user.can_feedback, false);
-  await expect(hr.post(`/api/admin/users/${hrId}`, { hr: true }), 403, "người thường không tự cấp quyền");
-  await expect(admin.post(`/api/admin/users/${hrId}`, { hr: true }), 200, "admin cấp quyền HR");
-  assert.equal((await hr.get("/api/me")).data.user.can_feedback, true);
-  ok("chỉ tài khoản HR (do admin cấp quyền) mới tạo được hộp thư");
-
-  // ---- HR tao hop thu ----
-  r = await expect(hr.get("/api/fb/boxes"), 200, "danh sách hộp thư");
-  const hub = r.data.hub;
-  assert.match(hub, /^[a-f0-9]{10}$/); assert.equal(r.data.boxes.length, 0);
-  assert.equal((await hr.get("/api/fb/boxes")).data.hub, hub, "link chung cố định");
-  await expect(hr.post("/api/fb/boxes", { name: "A" }), 400, "tên quá ngắn");
-  const kt = (await expect(hr.post("/api/fb/boxes", { name: "Phòng Kỹ thuật", description: "Góp ý cho phòng KT" }), 200, "tạo hộp")).data.id;
-  const kd = (await expect(hr.post("/api/fb/boxes", { name: "Phòng Kinh doanh" }), 200, "tạo hộp 2")).data.id;
-  await expect(hr.post("/api/fb/boxes", { name: "Phòng Kỹ thuật" }), 409, "trùng tên");
-  await expect(hr.post("/api/fb/hub", { title: "  Công ty   ABC " }), 200, "đặt tên");
-  await expect(anon.post("/api/fb/boxes", { name: "X y" }), 401, "khách không tạo được");
-  await expect(other.post(`/api/fb/boxes/${kt}`, { status: "closed" }), 403, "người khác không sửa được");
-  await admin.post(`/api/admin/users/${env.DB.db.prepare("SELECT id FROM users WHERE email = 'hr2@test.vn'").get().id}`, { hr: true });
-  await expect(other.post(`/api/fb/boxes/${kt}`, { status: "closed" }), 404, "HR khác không sửa được");
-  await expect(other.get(`/api/fb/letters?box=${kt}`), 404, "HR khác không đọc được");
-  ok("HR tạo hộp thư theo phòng ban, link chung cố định, đặt tên công ty; người khác không đụng được");
-
-  // ---- Nhan vien vao link chung, gui thu ----
-  r = await expect(anon.get(`/api/fb/hub/${hub}`), 200, "link chung (công khai)");
-  assert.equal(r.data.title, "Công ty ABC");
-  assert.deepEqual(r.data.boxes.map(b => b.name).sort(), ["Phòng Kinh doanh", "Phòng Kỹ thuật"]);
-  r = await expect(anon.get(`/api/fb/box/${kt}`), 200, "trang hộp thư");
-  assert.equal(r.data.viewer.logged_in, false); assert.equal(r.data.title, "Công ty ABC");
-  await expect(anon.post(`/api/fb/box/${kt}/letters`, { content: "Nội dung góp ý đủ dài" }), 401, "phải đăng nhập");
-  await expect(hr.post(`/api/fb/box/${kt}/letters`, { content: "Tự gửi cho mình xem sao" }), 403, "HR không tự gửi");
-  await expect(nv1.post(`/api/fb/box/${kt}/letters`, { content: "ngắn" }), 400, "quá ngắn");
-  await expect(nv1.post(`/api/fb/box/${kt}/letters`, { content: "x".repeat(2001) }), 400, "quá dài");
-  const send = (c, box, content, topic = "khac") => expect(c.post(`/api/fb/box/${box}/letters`, { content, topic }), 200, "gửi thư");
-  await send(nv1, kt, "Lương thấp quá, không đủ sống", "luong_thuong");
-  await send(nv1, kt, "Sếp la mắng trước mặt mọi người, rất bức xúc", "quan_ly");
-  await send(nv1, kt, "Máy lạnh hỏng hai tuần rồi, làm việc rất tệ", "moi_truong");
-  await send(nv1, kd, "Cảm ơn công ty đã tổ chức du lịch", "khac");
-  await send(nv1, kd, "Đề xuất mua thêm bàn ghế phòng họp", "moi_truong");
-  await expect(nv1.post(`/api/fb/box/${kd}/letters`, { content: "Thư thứ sáu trong ngày" }), 429, "tối đa 5 thư/ngày");
-  await send(nv2, kd, "Mong được tăng lương theo năng lực");      // chu de "Khac" -> AI gan "Luong thuong"
-  await send(nv2, kd, "Thư này AI sẽ BỎ QUA khi chấm");
-  await send(nv2, kd, "Thư này AI trả SAI ĐIỂM ngoài thang");
-  r = await expect(nv1.get(`/api/fb/box/${kt}`), 200, "đếm thư hôm nay");
-  assert.equal(r.data.viewer.sent_today, 5);
-  ok("nhân viên vào link chung, chọn đúng hộp thư; phải đăng nhập, giới hạn 5 thư/ngày, HR không tự gửi");
-
-  // ---- HR doc thu: KHONG co thong tin nguoi gui ----
-  r = await expect(hr.get("/api/fb/letters"), 200, "HR đọc thư");
-  assert.equal(r.data.total, 8);
-  const raw = JSON.stringify(r.data);
-  for (const leak of ["nv1@test.vn", "nv2@test.vn", "Nhân viên Một", "user_id", "created"]) assert.ok(!raw.includes(leak), `lộ thông tin: ${leak}`);
-  assert.match(r.data.items[0].day, /^\d{4}-\d{2}-\d{2}$/);
-  r = await expect(hr.get(`/api/fb/letters?box=${kt}&topic=quan_ly`), 200, "lọc");
-  assert.equal(r.data.total, 1); assert.equal(r.data.items[0].box_name, "Phòng Kỹ thuật");
-  const boxes = (await hr.get("/api/fb/boxes")).data.boxes;
-  assert.deepEqual(boxes.map(b => [b.n, b.n_new]), [[3, 3], [5, 5]]);
-  ok("HR đọc thư, lọc theo hộp/chủ đề: không có tên, email, mã người gửi hay giờ gửi");
-
-  // ---- Trang thai, tra loi, an ----
-  const letter = (await hr.get(`/api/fb/letters?box=${kt}&topic=luong_thuong`)).data.items[0];
-  r = await expect(hr.post(`/api/fb/letters/${letter.id}`, { status: "done", reply: "Công ty sẽ xem xét lại lương vào tháng 1." }), 200, "trả lời");
-  assert.equal(r.data.status, "done"); assert.equal(r.data.reply, "Công ty sẽ xem xét lại lương vào tháng 1.");
-  await expect(other.post(`/api/fb/letters/${letter.id}`, { status: "doing" }), 404, "HR khác không sửa được thư");
-  await expect(nv1.post(`/api/fb/letters/${letter.id}`, { status: "doing" }), 403, "người gửi không đổi trạng thái");
-  r = await expect(nv1.get("/api/fb/mine"), 200, "thư tôi đã gửi");
-  assert.equal(r.data.length, 5);
-  const mineL = r.data.find(x => x.content.startsWith("Lương thấp"));
-  assert.equal(mineL.status, "done"); assert.equal(mineL.reply, "Công ty sẽ xem xét lại lương vào tháng 1."); assert.equal(mineL.title, "Công ty ABC");
-  assert.equal((await nv2.get("/api/fb/mine")).data.length, 3, "chỉ thấy thư của mình");
-  ok("HR đổi trạng thái và trả lời; người gửi thấy câu trả lời ở \"Thư tôi đã gửi\" (vẫn ẩn danh với HR)");
-
-  // ---- AI cham diem + tong ket ----
-  await expect(hr.post("/api/fb/analyze/start", { scope: "zzz", period: "30" }), 400, "phạm vi sai");
-  await expect(hr.post("/api/fb/analyze/start", { scope: "all", period: "7" }), 400, "khoảng thời gian sai");
-  await expect(hr.post("/api/fb/analyze/score", { run: "x", scope: "all", period: "30" }), 400, "phiên sai");
-  const st = (await expect(hr.post("/api/fb/analyze/start", { scope: "all", period: "30" }), 200, "bắt đầu")).data;
-  assert.equal(st.total, 8); assert.equal(st.unscored, 8);
-  let sc = (await hr.ai("/api/fb/analyze/score", { run: st.run, scope: "all", period: "30" })).data;
-  assert.equal(sc.scored, 6, JSON.stringify(sc)); assert.equal(sc.remaining, 2, "2 thư AI chấm hỏng → còn lại");
-  await expect(other.post("/api/fb/analyze/score", { run: st.run, scope: "all", period: "30" }), 400, "người khác không dùng được phiên");
-  const a = (await hr.ai("/api/fb/analyze/summary", { run: st.run, scope: "all", period: "30", usage: sc.usage })).data;
-  assert.equal(a.scope_name, "Tất cả phòng ban"); assert.equal(a.n, 8); assert.equal(a.scored, 6);
-  assert.deepEqual(a.summary.issues.map(i => i.text), ["Quản lý la mắng", "Lương thấp"], "bỏ mục không có bằng chứng, xếp theo mức nghiêm trọng");
-  assert.ok(a.summary.issues[1].evidence.every(c => a.quotes[c]), "mỗi bằng chứng đều có trích dẫn thư");
-  assert.equal(a.summary.retention_risk.level, "cao");
-  assert.deepEqual(a.summary.departments.map(d => d.name).filter(n => n === "Phòng Ma"), [], "bỏ phòng ban AI bịa");
-  assert.ok(["Phòng Kỹ thuật", "Phòng Kinh doanh"].includes(a.summary.focus?.name));
-  assert.equal(a.usage.calls, 2);
-  const prompt = mock.prompts.at(-1);
-  for (const leak of ["nv1@test.vn", "Nhân viên Một", "Hà HR"]) assert.ok(!prompt.includes(leak), `gửi thông tin định danh cho AI: ${leak}`);
-  assert.equal((await hr.get("/api/fb/analysis?scope=all&period=30")).data.analysis.n, 8, "lưu lại kết quả");
-  ok("AI chấm từng thư (lưu lại, bỏ điểm sai), tổng kết có bằng chứng; bỏ phòng ban bịa; không gửi danh tính cho AI");
-
-  // ---- Bieu do: tinh bang code tu diem tung thu ----
-  let s = (await expect(hr.get("/api/fb/stats?scope=all&period=30"), 200, "thống kê")).data;
-  assert.equal(s.n, 8); assert.equal(s.scored, 6);
-  assert.deepEqual(s.dist, { 1: 2, 2: 0, 3: 3, 4: 0, 5: 1 });
-  assert.equal(s.mean, 2.67); assert.equal(s.neg_pct, 33);
-  assert.equal(s.by_topic.find(t => t.key === "luong_thuong").n, 2, "thư chủ đề Khác được AI gán sang Lương thưởng");
-  const bkt = s.by_box.find(b => b.name === "Phòng Kỹ thuật");
-  assert.deepEqual([bkt.n, bkt.mean, bkt.neg_pct], [3, 1.67, 67]);
-  assert.equal(s.trend.length, 1); assert.equal(s.unit, "week");
-  r = await expect(hr.get(`/api/fb/letters?sat=1`), 200, "bấm cột biểu đồ → danh sách thư");
-  assert.equal(r.data.total, 2);
-  // HR sua diem -> bieu do cap nhat
-  const neutral = (await hr.get(`/api/fb/letters?box=${kd}&sat=3`)).data.items[0];
-  await expect(hr.post(`/api/fb/letters/${neutral.id}`, { sat: 7 }), 400, "điểm ngoài thang");
-  r = await expect(hr.post(`/api/fb/letters/${neutral.id}`, { sat: 2 }), 200, "HR sửa điểm");
-  assert.equal(r.data.sat_by, "hr");
-  s = (await hr.get("/api/fb/stats?scope=all&period=30")).data;
-  assert.deepEqual(s.dist, { 1: 2, 2: 1, 3: 2, 4: 0, 5: 1 });
-  // An thu -> khong tinh
-  await expect(hr.post(`/api/fb/letters/${neutral.id}`, { hidden: true }), 200, "ẩn thư");
-  assert.equal((await hr.get("/api/fb/stats?scope=all&period=30")).data.n, 7);
-  assert.equal((await hr.get("/api/fb/letters?hidden=1")).data.total, 1);
-  // Phan tich rieng mot phong ban
-  const st2 = (await hr.post("/api/fb/analyze/start", { scope: kt, period: "all" })).data;
-  assert.equal(st2.unscored, 0, "thư đã chấm không chấm lại (tiết kiệm token)");
-  const a2 = (await hr.ai("/api/fb/analyze/summary", { run: st2.run, scope: kt, period: "all" })).data;
-  assert.equal(a2.scope_name, "Phòng Kỹ thuật"); assert.deepEqual(a2.summary.departments, []); assert.equal(a2.summary.focus, null);
-  ok("biểu đồ tính bằng code: phân bố, chỉ số, theo chủ đề/phòng ban/thời gian; HR sửa điểm, ẩn thư → cập nhật; phân tích từng phòng");
-
-  // ---- Dong hop, admin, xoa ----
-  await expect(hr.post(`/api/fb/boxes/${kd}`, { status: "closed" }), 200, "đóng hộp");
-  await expect(nv2.post(`/api/fb/box/${kd}/letters`, { content: "Gửi vào hộp đã đóng" }), 403, "hộp đóng");
-  r = await expect(admin.get(`/api/fb/boxes?owner=${hrId}`), 200, "admin xem hộp thư của HR");
-  assert.equal(r.data.boxes.length, 2); assert.equal(r.data.is_own, false);
-  await expect(nv1.get(`/api/fb/boxes?owner=${hrId}`), 403, "người thường không dùng được ?owner=");
-  assert.equal((await admin.get("/api/admin/users?q=hr@test.vn")).data[0].boxes, 2);
-  await expect(hr.post(`/api/fb/boxes/${kd}/delete`), 200, "xóa hộp");
-  assert.equal((await hr.get("/api/fb/letters?hidden=1")).data.total, 0, "xóa hộp xóa luôn thư");
-  assert.equal((await nv2.get("/api/fb/mine")).data.length, 0);
-  await expect(anon.get(`/api/fb/box/${kd}`), 404, "hộp đã xóa");
-  ok("đóng hộp không nhận thư; admin xem được qua ?owner=; xóa hộp xóa luôn thư");
-
-  // ---- Go quyen HR: van quan ly hop cu, khong tao hop moi ----
-  await admin.post(`/api/admin/users/${hrId}`, { hr: false });
-  r = await expect(hr.get("/api/fb/boxes"), 200, "vẫn quản lý hộp cũ");
-  assert.equal(r.data.can_create, false); assert.equal((await hr.get("/api/me")).data.user.can_feedback, true);
-  await expect(hr.post("/api/fb/boxes", { name: "Phòng Mới" }), 403, "không tạo hộp mới");
-  await expect(hr.get("/api/fb/letters"), 200, "vẫn đọc thư");
-  ok("gỡ quyền HR: không tạo hộp mới nhưng vẫn quản lý hộp thư đã tạo");
-}
-
-// ------------------------------------------------- tai khoan HR do admin tao ----
-async function accountTests() {
-  console.log("== Tài khoản HR do admin tạo, đổi mật khẩu");
-  const admin = await loginAs(ADMIN_USER, ADMIN_PASS, "10.0.4.1");
-  const user = await register("Người thường", "thuong@test.vn", "10.0.4.2");
-  await expect(user.post("/api/admin/users", { username: "Hr_x", name: "HR X", password: "matkhau123" }), 403, "người thường không tạo tài khoản");
-  await expect(admin.post("/api/admin/users", { username: "a b", name: "HR", password: "matkhau123" }), 400, "tên đăng nhập sai");
-  await expect(admin.post("/api/admin/users", { username: "Hr_account", name: "H", password: "matkhau123" }), 400, "tên hiển thị ngắn");
-  await expect(admin.post("/api/admin/users", { username: "Hr_account", name: "Phòng Nhân sự", password: "ngan" }), 400, "mật khẩu ngắn");
-  const { data: { id } } = await expect(admin.post("/api/admin/users", { username: "Hr_account", name: "Phòng Nhân sự", password: "Hr-mat-khau-1" }), 200, "tạo HR");
-  await expect(admin.post("/api/admin/users", { username: "hr_ACCOUNT", name: "Trùng", password: "matkhau123" }), 409, "trùng tên (khác hoa thường)");
-  await expect(new Client("10.0.4.3").post("/api/login", { email: "hr_account", password: "Hr-mat-khau-1" }), 401, "phân biệt hoa thường");
-  const hr = await loginAs("Hr_account", "Hr-mat-khau-1", "10.0.4.3");
-  let me = (await hr.get("/api/me")).data.user;
-  assert.deepEqual([me.username, me.role, me.is_hr, me.is_admin, me.email, me.needs_terms], ["Hr_account", "hr", true, false, "@Hr_account", true]);
-  await expect(hr.get("/api/admin/stats"), 403, "HR không phải admin");
-  await expect(hr.post("/api/fb/boxes", { name: "Phòng Kế toán" }), 200, "HR tạo hộp thư");
-  const list = (await admin.get("/api/admin/users?q=hr_account")).data;
-  assert.equal(list[0].username, "Hr_account"); assert.equal(list[0].is_hr, true);
-  // Doi mat khau
-  await expect(hr.post("/api/me/password", { current: "sai-mat-khau", password: "Moi-mat-khau-2" }), 400, "sai mật khẩu hiện tại");
-  await expect(hr.post("/api/me/password", { current: "Hr-mat-khau-1", password: "ngan" }), 400, "mật khẩu mới ngắn");
-  const hr2 = await loginAs("Hr_account", "Hr-mat-khau-1", "10.0.4.4"); // phien thu 2
-  await expect(hr.post("/api/me/password", { current: "Hr-mat-khau-1", password: "Moi-mat-khau-2" }), 200, "đổi mật khẩu");
-  await expect(hr.get("/api/me/../my/quota"), 200, "phiên hiện tại vẫn giữ");
-  await expect(hr2.get("/api/my/quota"), 401, "phiên khác bị đăng xuất");
-  await expect(new Client("10.0.4.5").post("/api/login", { email: "Hr_account", password: "Hr-mat-khau-1" }), 401, "mật khẩu cũ hết hiệu lực");
-  await loginAs("Hr_account", "Moi-mat-khau-2", "10.0.4.5");
-  // Admin dat lai mat khau
-  const uid = env.DB.db.prepare("SELECT id FROM users WHERE email = 'thuong@test.vn'").get().id;
-  await expect(admin.post(`/api/admin/users/${uid}`, { password: "matkhau999" }), 400, "không đặt lại mật khẩu tài khoản email");
-  await expect(admin.post(`/api/admin/users/${id}`, { password: "Dat-lai-3" }), 200, "đặt lại mật khẩu HR");
-  await expect(hr.get("/api/my/quota"), 401, "đặt lại → đăng xuất mọi phiên");
-  await loginAs("Hr_account", "Dat-lai-3", "10.0.4.6");
-  const adminId = env.DB.db.prepare("SELECT id FROM users WHERE username = ?").get(ADMIN_USER).id;
-  await expect(admin.post(`/api/admin/users/${adminId}`, { hr: false }), 400, "admin luôn có quyền HR");
-  await expect(admin.post(`/api/admin/users/${adminId}`, { password: "x12345678" }), 400, "không đặt lại mật khẩu admin ở đây");
-  await expect(admin.post(`/api/admin/users/${adminId}`, { locked: true }), 400, "không khóa admin");
-  await expect(admin.post("/api/me/password", { current: ADMIN_PASS, password: "Admin-moi-9" }), 200, "admin tự đổi mật khẩu");
-  ok("admin tạo tài khoản HR (tên đăng nhập phân biệt hoa thường, chống trùng), đổi mật khẩu (đăng xuất phiên khác), admin đặt lại mật khẩu HR");
 }
 
 async function realRun() {
@@ -704,5 +460,5 @@ async function realRun() {
   assert.equal(a.hr, sug.topic !== "khac");
 }
 
-if (REAL) await realRun(); else { await mainTests(); await feedbackTests(); await accountTests(); }
+if (REAL) await realRun(); else await mainTests();
 console.log("\nTất cả kiểm thử đều đạt.");

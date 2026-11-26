@@ -55,7 +55,6 @@ const ICON = {
   idea: '<path d="M9 18h6M10 21h4M12 3a6 6 0 00-4 10.5c.7.7 1 1.5 1 2.5h6c0-1 .3-1.8 1-2.5A6 6 0 0012 3z"/>',
   pen: '<path d="M4 20l4-1 11-11-3-3L5 16z"/>',
   search: '<circle cx="11" cy="11" r="7"/><path d="M20 20l-4-4"/>',
-  mail: '<rect x="3" y="5" width="18" height="14" rx="2"/><path d="M3 7l9 6 9-6"/>',
 };
 const svgI = (k, size = 20) => `<svg width="${size}" height="${size}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${ICON[k]}</svg>`;
 const initials = (name) => String(name || "?").trim().split(/[\s@.]+/).filter(Boolean).slice(-2).map(w => w[0]).join("").toUpperCase();
@@ -70,13 +69,13 @@ async function initPage({ active = "", requireLogin = false, requireAdmin = fals
   bar.className = "ab";
   bar.innerHTML = `<a class="logo" href="/"><i></i>KhảoSát AI</a>
     ${tab("/", "Trang chủ", "search")}
-    ${ME ? tab("/dashboard", "Khảo sát của tôi", "dashboard") + tab("/create?mode=tpl", "Thư viện mẫu", "templates") + tab("/answered", "Đã trả lời", "answered") + (ME.can_feedback ? tab("/feedback", "Hộp thư góp ý", "feedback") : "") : ""}
+    ${ME ? tab("/dashboard", "Khảo sát của tôi", "dashboard") + tab("/create?mode=tpl", "Thư viện mẫu", "templates") + tab("/answered", "Đã trả lời", "answered") : ""}
     ${ME?.is_admin ? tab("/admin", "Quản trị", "admin") : ""}
     <div class="ar">
       ${ME ? `<a class="btn ol small" href="/create">+ Tạo khảo sát</a>
         <div class="dd" id="userMenu"><span class="avt" tabindex="0" title="${esc(ME.name)}">${avatar(ME)}</span>
           <div class="dm2"><div class="who"><b>${esc(ME.name)}</b><span>${esc(ME.email)}</span></div>
-            <a href="/dashboard">Khảo sát của tôi</a><a href="/answered">Khảo sát đã trả lời</a>${ME.can_feedback ? '<a href="/feedback">Hộp thư góp ý</a>' : ""}<a href="/my-feedback">Thư góp ý tôi đã gửi</a><a href="/account">Tài khoản, đổi mật khẩu</a>${ME.is_admin ? '<a href="/admin">Quản trị hệ thống</a>' : ""}
+            <a href="/dashboard">Khảo sát của tôi</a><a href="/answered">Khảo sát đã trả lời</a>${ME.is_admin ? '<a href="/admin">Quản trị hệ thống</a>' : ""}
             <button id="navLogout">Đăng xuất</button></div></div>`
         : `<a class="lk" href="/login?next=${here}">Đăng nhập</a><a class="btn small" href="/register?next=${here}">Đăng ký miễn phí</a>`}
       ${ME || active === "search" ? `<button class="navtog" id="navTog" aria-label="Mở menu">☰</button>` : ""}
@@ -92,7 +91,7 @@ async function initPage({ active = "", requireLogin = false, requireAdmin = fals
     const main = document.querySelector("main"), app = document.createElement("div");
     app.className = "app";
     app.innerHTML = `<aside class="sd">${item("/dashboard", "list", "Khảo sát của tôi", "dashboard")}${item("/create", "plus", "Tạo khảo sát", "create")}
-      ${item("/create?mode=tpl", "tpl", "Thư viện mẫu", "templates")}${item("/answered", "check", "Đã trả lời", "answered")}${ME.can_feedback ? item("/feedback", "mail", "Hộp thư góp ý", "feedback") : ""}
+      ${item("/create?mode=tpl", "tpl", "Thư viện mẫu", "templates")}${item("/answered", "check", "Đã trả lời", "answered")}
       <div class="quota" id="sideQuota"></div></aside>`;
     main.before(app); main.classList.add("mc"); app.append(main);
     api("/api/my/quota").then(q => {
@@ -245,25 +244,6 @@ function renderStat(st, mode = "h") {
   }
   if (st.texts) return st.texts.length ? `<div class="texts">${st.texts.map(t => `<div class="quote">“${esc(t)}”</div>`).join("")}</div>` : `<p class="muted">Chưa có ý kiến.</p>`;
   return "";
-}
-
-// ------------------------------------------------------ hop thu gop y ----
-const SAT = { 1: "Rất không hài lòng", 2: "Không hài lòng", 3: "Trung lập", 4: "Hài lòng", 5: "Rất hài lòng" };
-const SAT_EMO = { 1: "😠", 2: "🙁", 3: "😐", 4: "🙂", 5: "😄" };
-const SAT_COLOR = { 1: "#d9534f", 2: "#f08a4b", 3: "#9aa7b5", 4: "#7cc96b", 5: "#1fc16b" };
-const FB_STATUS = { new: "Mới", doing: "Đang xử lý", done: "Đã xử lý" };
-const satBadge = (k) => (k ? `<span class="satb s${k}" title="${SAT[k]}">${SAT_EMO[k]} ${SAT[k]}</span>` : `<span class="satb">Chưa chấm</span>`);
-const fmtDay = (d) => (d ? d.split("-").reverse().join("/") : "–");
-
-// Thanh xep chong ty le 5 muc hai long (dist: {1..5: so thu}). Bam vao doan -> data-sat
-function satStack(dist, extra = "") {
-  const total = [1, 2, 3, 4, 5].reduce((a, k) => a + (dist[k] || 0), 0);
-  if (!total) return `<div class="stk empty"><i style="width:100%"></i></div>`;
-  return `<div class="stk">${[1, 2, 3, 4, 5].filter(k => dist[k]).map(k => {
-    const p = 100 * dist[k] / total;
-    return `<i style="width:${p}%;background:${SAT_COLOR[k]}" data-sat="${k}" ${extra}
-      title="${SAT[k]}: ${dist[k]} thư (${pctText(p)}%)">${p >= 12 ? Math.round(p) + "%" : ""}</i>`;
-  }).join("")}</div>`;
 }
 
 // ------------------------------------------------------- bao cao AI ----
