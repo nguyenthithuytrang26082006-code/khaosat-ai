@@ -79,7 +79,7 @@ async function search(reset = true) {
         <div class="row"><span class="badge">${esc(s.topic_label)}</span>${s.answered ? '<span class="badge published">Đã trả lời</span>' : ""}${s.anonymous ? '<span class="badge anon">Ẩn danh</span>' : ""}</div>
         <h4>${esc(s.title)}</h4>
         <p>${esc(s.description) || "<i>Không có mô tả</i>"}</p>
-        <div class="muted">Bởi ${esc(s.owner_name)} · ${fmtInt(s.n)} lượt trả lời · ${fmtDate(s.published_at)}</div>
+        <div class="muted">Bởi ${esc(s.owner_name)} · ${fmtInt(s.n)} lượt trả lời · ${fmtDate(s.published_at)}${s.closes_at ? ` · ⏰ ${fmtLeft(s.closes_at)}` : ""}</div>
       </a>`).join(""));
     $("empty").classList.toggle("hidden", !!$("results").children.length);
     $("more").classList.toggle("hidden", !r.more);

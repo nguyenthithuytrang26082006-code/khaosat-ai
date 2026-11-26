@@ -21,6 +21,7 @@
     </nav>
     <div class="row">
       <a class="btn ghost small" id="btnCSV">⤓ Xuất CSV</a>
+      <a class="btn ghost small" id="btnPdf" target="_blank" rel="noopener">⤓ Báo cáo PDF</a>
       <a class="btn small" id="btnShare">Chia sẻ</a>
     </div>
   </div>
@@ -237,6 +238,7 @@ document.querySelector(".stab").onclick = (e) => {
     surveyBar(S, 2);
     $("adminNote").classList.toggle("hidden", S.is_owner);
     $("btnCSV").href = `/api/surveys/${S.id}/export`;
+    $("btnPdf").href = `/report?id=${S.id}`;
     $("btnShare").href = `/share?id=${S.id}`;
     await loadStats();
     setupFilter();

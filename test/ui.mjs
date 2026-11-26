@@ -233,7 +233,11 @@ await alice.open(`/share?id=${sid}&published=1`);
 await alice.waitFor(() => !alice.$("#liveBox").classList.contains("hidden"), "trang chia sẻ");
 assert.ok(alice.$("#link").value.endsWith(`/s/${sid}`)); assert.equal(alice.text(".st4 .on"), "2. Chia sẻ");
 assert.ok(!alice.$("#pubNote").classList.contains("hidden")); assert.ok(alice.$("#qrDownload").href.startsWith("data:image/png"), "mã QR");
-ok("chia sẻ: link, mã QR tải về được, thông báo vừa đăng");
+alice.$("#dlInput").value = alice.w.eval("toLocalInput(Date.now() / 1000 + 3 * 86400 + 120)");
+alice.click("#btnDl");
+await alice.waitFor(() => db("SELECT closes_at FROM surveys WHERE id = ?", sid).closes_at > Date.now() / 1000 + 2 * 86400, "đặt hạn chót");
+await alice.waitFor(() => alice.text("#dlState").includes("còn 3 ngày"), "hiện thời gian còn lại");
+ok("chia sẻ: link, mã QR tải về được, thông báo vừa đăng, đặt hạn chót tự đóng");
 
 // Tim kiem cong khai
 await guest.open("/");
@@ -257,6 +261,7 @@ ok("khách mở link: yêu cầu đăng nhập, quay lại đúng khảo sát sa
 await bob.open(`/s/${sid}`);
 await bob.waitFor(() => !bob.$("#surveyView").classList.contains("hidden"), "hiện bảng câu hỏi");
 assert.match(bob.text("#privacy"), /sẽ thấy họ tên và email/);
+assert.match(bob.text("#deadline"), /Hạn chót.*còn 3 ngày/, "người trả lời thấy hạn chót");
 bob.click("#btnSubmit");
 await bob.waitFor(() => bob.text("#err").includes("bắt buộc"), "báo thiếu câu bắt buộc");
 bob.click('#questions .q:first-child input[value="Năm 2"]');
@@ -304,7 +309,12 @@ alice.click("#btnAnalyze");
 await alice.waitFor(() => alice.text("#report").includes("Tóm tắt kiểm thử."), "báo cáo AI");
 assert.ok(alice.$('#report a[data-ev="C1"]'), "mã bằng chứng C1");
 assert.ok(alice.$("#report .risk"), "khối nguy cơ nghỉ việc");
-ok("kết quả: KPI, đổi kiểu biểu đồ, phản hồi cá nhân (bảng, ngăn kéo, từng người), lọc, phân tích AI nhân sự");
+assert.ok(alice.$("#btnPdf").href.endsWith(`/report?id=${sid}`), "nút báo cáo PDF");
+await alice.open(`/report?id=${sid}`);
+await alice.waitFor(() => alice.text("#doc").includes("Tóm tắt kiểm thử."), "trang báo cáo in: có phân tích AI");
+assert.match(alice.text("#doc"), /Kết quả từng câu hỏi/); assert.match(alice.text(".pmeta"), /Số câu trả lời\s*1/);
+assert.ok(alice.$("#btnPrint"), "nút In / Lưu PDF");
+ok("kết quả: KPI, đổi kiểu biểu đồ, phản hồi cá nhân (bảng, ngăn kéo, từng người), lọc, phân tích AI nhân sự; báo cáo PDF");
 
 // Sua noi dung -> phien ban moi
 await alice.open(`/share?id=${sid}`);
@@ -455,6 +465,9 @@ await alice.waitFor(() => !alice.$("#tab-letters").classList.contains("hidden") 
   && alice.d.querySelectorAll("#letters .fbl").length === 1, "bấm cột biểu đồ → danh sách thư mức 1");
 const satSel = alice.$('#letters select[data-act="sat"]'); satSel.value = "2"; satSel.dispatchEvent(new alice.w.Event("change", { bubbles: true }));
 await alice.waitFor(() => db("SELECT sat_by FROM fb_letters WHERE content LIKE 'Trưởng phòng%'").sat_by === "hr", "HR sửa mức hài lòng");
+await alice.open("/feedback-report?scope=all&period=30");
+await alice.waitFor(() => alice.text("#doc").includes("Tình hình góp ý kiểm thử."), "báo cáo PDF hộp thư");
+assert.match(alice.text("#doc"), /So sánh giữa các phòng ban/); assert.match(alice.text(".pmeta"), /Công ty ABC/);
 ok("đánh giá tình hình: AI chấm từng thư → biểu đồ (phân bố, phòng ban, chủ đề, xu hướng) + báo cáo; bấm biểu đồ → thư; HR sửa điểm");
 
 const aliceId = db("SELECT id FROM users WHERE email = 'alice@test.vn'").id;

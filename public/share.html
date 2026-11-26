@@ -38,6 +38,29 @@
       </div>
     </div>
 
+    <div class="card" style="margin-top:1rem" id="deadlineCard">
+      <h2>Hạn chót</h2>
+      <div id="dlOpen" class="hidden">
+        <p class="muted" style="margin-top:0" id="dlState"></p>
+        <div class="row">
+          <label for="dlInput" style="margin:0">Tự động đóng lúc</label>
+          <input type="datetime-local" id="dlInput" style="width:auto">
+          <button class="small" id="btnDl">Lưu hạn chót</button>
+          <button class="small ghost hidden" id="btnDlClear">Bỏ hạn chót</button>
+        </div>
+        <p class="muted" style="margin-bottom:0">Đến giờ này khảo sát tự đóng, không nhận thêm câu trả lời. Người trả lời sẽ thấy thời gian còn lại.</p>
+      </div>
+      <div id="dlClosed" class="hidden">
+        <p class="muted" style="margin-top:0" id="dlClosedState"></p>
+        <div class="row">
+          <label for="dlReopen" style="margin:0">Hạn chót mới <small>(không bắt buộc)</small></label>
+          <input type="datetime-local" id="dlReopen" style="width:auto">
+          <button class="small" id="btnReopen">Mở lại khảo sát</button>
+        </div>
+      </div>
+      <div class="err" id="dlErr"></div>
+    </div>
+
     <div class="card" style="margin-top:1rem">
       <h2>Quản lý khảo sát</h2>
       <div class="actions" style="margin-top:.4rem">
@@ -69,7 +92,7 @@ function render() {
   $("readyTitle").textContent = S.status === "closed" ? "Khảo sát đã đóng" : "Khảo sát đã sẵn sàng để gửi đi";
   $("meta").textContent = `${S.topic_label} · ${S.visibility === "public" ? "Công khai (hiện trên trang tìm kiếm)" : "Chỉ ai có link"}` +
     `${S.anonymous ? " · Ẩn danh" : ""} · ${fmtInt(S.responses)} câu trả lời · Đăng lúc ${fmtDate(S.published_at)}` +
-    (S.closed_at ? ` · Đóng lúc ${fmtDate(S.closed_at)}` : "") + (S.hidden ? " · Bị quản trị viên ẩn khỏi trang tìm kiếm" : "");
+    (S.closed_at ? ` · Đóng lúc ${fmtDate(S.closed_at)}` : S.closes_at ? ` · Tự đóng lúc ${fmtDate(S.closes_at)}` : "") + (S.hidden ? " · Bị quản trị viên ẩn khỏi trang tìm kiếm" : "");
   $("howTo").innerHTML = S.status === "closed" ? "Khảo sát không còn nhận câu trả lời. Bạn vẫn xem và phân tích được kết quả."
     : `Gửi link qua email, Zalo, nhóm chat nội bộ hoặc in mã QR dán ở văn phòng. Người trả lời cần <b>đăng nhập</b> và mỗi người chỉ trả lời <b>một lần</b>.` +
       (S.anonymous ? " Khảo sát <b>ẩn danh</b>: bạn sẽ không thấy tên hay email của họ." : " Bạn sẽ thấy tên và email người trả lời.");
@@ -81,9 +104,41 @@ function render() {
   $("versions").innerHTML = S.versions.length > 1 ? "Các phiên bản: " + S.versions.map(v =>
     v.id === S.id ? `<b>v${v.version}</b>` : `<a href="${v.status === "draft" ? `/edit?id=${v.id}` : `/share?id=${v.id}`}">v${v.version}</a>`
     + ` <span class="muted">(${STATUS_LABEL[v.status]}${v.status === "draft" ? "" : `, ${v.n} trả lời`})</span>`).join(" · ") : "";
+  renderDeadline();
   if (typeof qrcode === "undefined") { $("qrErr").classList.remove("hidden"); $("qrDownload").classList.add("hidden"); }
   else { drawQR($("qrCanvas"), link); $("qrDownload").href = $("qrCanvas").toDataURL("image/png"); }
 }
+
+function renderDeadline() {
+  const successorLive = !!S.successor_id && S.versions.find(v => v.id === S.successor_id)?.status !== "draft";
+  $("dlOpen").classList.toggle("hidden", S.status !== "published");
+  $("dlClosed").classList.toggle("hidden", S.status !== "closed" || successorLive);
+  $("deadlineCard").classList.toggle("hidden", S.status === "closed" && successorLive);
+  const min = toLocalInput(Date.now() / 1000 + 3600);
+  $("dlInput").min = min; $("dlReopen").min = min;
+  if (S.status === "published") {
+    $("dlState").innerHTML = S.closes_at ? `⏰ Khảo sát sẽ tự đóng lúc <b>${fmtDate(S.closes_at)}</b> (${fmtLeft(S.closes_at)}).` : "Chưa đặt hạn chót: khảo sát nhận trả lời cho đến khi bạn đóng.";
+    $("dlInput").value = S.closes_at ? toLocalInput(S.closes_at) : "";
+    $("btnDlClear").classList.toggle("hidden", !S.closes_at);
+  } else {
+    $("dlClosedState").textContent = `Khảo sát đã đóng lúc ${fmtDate(S.closed_at)}. Bạn có thể mở lại để nhận thêm câu trả lời (giữ nguyên các câu trả lời cũ).`;
+  }
+}
+async function setDeadline(closes_at) {
+  $("dlErr").textContent = "";
+  try { await api(`/api/surveys/${id}/deadline`, { closes_at }); S = await api(`/api/surveys/${id}`); render(); }
+  catch (e) { $("dlErr").textContent = e.message; }
+}
+$("btnDl").onclick = () => {
+  if (!$("dlInput").value) { $("dlErr").textContent = "Hãy chọn ngày giờ đóng."; return; }
+  busy($("btnDl"), "Đang lưu…", () => setDeadline(fromLocalInput($("dlInput").value)));
+};
+$("btnDlClear").onclick = () => busy($("btnDlClear"), "Đang lưu…", () => setDeadline(null));
+$("btnReopen").onclick = () => busy($("btnReopen"), "Đang mở…", async () => {
+  $("dlErr").textContent = "";
+  try { await api(`/api/surveys/${id}/reopen`, { closes_at: fromLocalInput($("dlReopen").value) }); location.reload(); }
+  catch (e) { $("dlErr").textContent = e.message; }
+});
 
 $("btnCopy").onclick = () => copyText($("btnCopy"), $("link").value);
 

@@ -50,6 +50,18 @@ async function getResponses(db, id) {
   return results.map(r => JSON.parse(r.answers));
 }
 
+// Han chot: khao sat da qua closes_at -> chuyen sang "da dong" (lam luoi, khi co request lien quan; khong can tac vu dinh ky)
+const closeExpired = (db) => db.prepare(`UPDATE surveys SET status = 'closed', closed_at = closes_at, updated = ?
+  WHERE status = 'published' AND closes_at IS NOT NULL AND closes_at <= ?`).bind(now(), now()).run();
+const MAX_DEADLINE_DAYS = 366;
+function parseDeadline(v) {
+  if (v === null || v === undefined || v === "") return null;
+  const t = Math.floor(Number(v));
+  if (!Number.isFinite(t) || t < now() + 60) throw new HttpError(400, "Hạn chót phải là một thời điểm trong tương lai.");
+  if (t > now() + MAX_DEADLINE_DAYS * 86400) throw new HttpError(400, "Hạn chót tối đa 1 năm kể từ hôm nay.");
+  return t;
+}
+
 const countResponses = async (db, id) =>
   (await db.prepare("SELECT COUNT(*) AS n FROM responses WHERE survey_id = ?").bind(id).first())?.n || 0;
 
@@ -146,6 +158,7 @@ async function route(request, env) {
   const db = env.DB;
   if (!db) throw new HttpError(500, "Chưa gắn database D1 (binding DB).");
   await ensureSchema(db, Object.keys(TOPICS));
+  if (/^\/api\/(search|public\/|my\/|surveys|admin\/)/.test(path)) await closeExpired(db);
   const cfg = config(env);
   const llm = { provider: cfg.defaultProvider, model: cfg.models[cfg.defaultProvider] };
   let m;
@@ -260,7 +273,7 @@ async function route(request, env) {
     const where = ["s.status = 'published'", "s.visibility = 'public'", "s.hidden = 0", "u.locked = 0",
       ...terms.map(() => "s.search_text LIKE ? ESCAPE '\\'"), ...(topic ? ["s.topic = ?"] : [])];
     const { results } = await db.prepare(
-      `SELECT s.id, s.title, s.description, s.topic, s.published_at, s.anonymous, u.name AS owner_name,
+      `SELECT s.id, s.title, s.description, s.topic, s.published_at, s.closes_at, s.anonymous, u.name AS owner_name,
               (SELECT COUNT(*) FROM responses r WHERE r.survey_id = s.id) AS n,
               EXISTS (SELECT 1 FROM responses r2 WHERE r2.survey_id = s.id AND r2.user_id = ?) AS answered
        FROM surveys s JOIN users u ON u.id = s.owner_id
@@ -291,7 +304,7 @@ async function route(request, env) {
       const answered = user ? !!await db.prepare("SELECT 1 FROM responses WHERE survey_id = ? AND user_id = ?").bind(id, user.id).first() : false;
       const reported = user ? !!await db.prepare("SELECT 1 FROM reports WHERE survey_id = ? AND user_id = ?").bind(id, user.id).first() : false;
       return json({ id, title: s.title, description: s.description, topic_label: topicLabel(s.topic), questions: s.questions,
-        status: s.status, anonymous: s.anonymous, owner_name: s.owner_name, successor, preview: s.status === "draft",
+        status: s.status, anonymous: s.anonymous, owner_name: s.owner_name, successor, preview: s.status === "draft", closes_at: s.closes_at,
         viewer: { logged_in: !!user, is_owner: owner, answered, reported } });
     }
     if (method !== "POST") throw new HttpError(405, "Phương thức không hỗ trợ.");
@@ -299,7 +312,7 @@ async function route(request, env) {
 
     if (sub === "responses") {
       if (owner) throw new HttpError(403, "Bạn là người tạo khảo sát nên không thể tự trả lời. Hãy dùng chế độ Xem trước.");
-      if (s.status !== "published") throw new HttpError(403, "Khảo sát này đã đóng, không nhận thêm câu trả lời.");
+      if (s.status !== "published" || (s.closes_at && s.closes_at <= now())) throw new HttpError(403, "Khảo sát này đã đóng, không nhận thêm câu trả lời.");
       const body = await readJson(request);
       const answers = cleanAnswers(s.questions, body.answers);
       const d = parseInt(body.duration, 10);
@@ -360,7 +373,7 @@ async function route(request, env) {
 
   if (path === "/api/my/surveys" && method === "GET") {
     const { results } = await db.prepare(
-      `SELECT id, title, status, visibility, anonymous, topic, hidden, created, updated, published_at, closed_at, root_id, parent_id,
+      `SELECT id, title, status, visibility, anonymous, topic, hidden, created, updated, published_at, closed_at, closes_at, root_id, parent_id,
               (SELECT COUNT(*) FROM responses r WHERE r.survey_id = s.id) AS n,
               ROW_NUMBER() OVER (PARTITION BY root_id ORDER BY created) AS version
        FROM surveys s WHERE owner_id = ? ORDER BY updated DESC`).bind(user.id).all();
@@ -461,6 +474,28 @@ async function route(request, env) {
       if (s.status !== "published") throw new HttpError(409, "Chỉ khảo sát đang nhận trả lời mới đóng được.");
       await db.prepare("UPDATE surveys SET status = 'closed', closed_at = ?, updated = ? WHERE id = ?").bind(now(), now(), id).run();
       return json({ ok: true });
+    }
+
+    // Dat / doi / bo han chot (khao sat dang nhan tra loi)
+    if (method === "POST" && action === "deadline") {
+      assertManage(user, s);
+      if (s.status !== "published") throw new HttpError(409, "Chỉ đặt hạn chót cho khảo sát đang nhận trả lời.");
+      const closes = parseDeadline((await readJson(request)).closes_at);
+      await db.prepare("UPDATE surveys SET closes_at = ?, updated = ? WHERE id = ?").bind(closes, now(), id).run();
+      return json({ ok: true, closes_at: closes });
+    }
+
+    // Mo lai khao sat da dong (gia han), tru khi da co phien ban moi duoc dang
+    if (method === "POST" && action === "reopen") {
+      assertManage(user, s);
+      if (s.status !== "closed") throw new HttpError(409, "Chỉ mở lại được khảo sát đã đóng.");
+      if (s.successor_id) {
+        const nx = await db.prepare("SELECT status FROM surveys WHERE id = ?").bind(s.successor_id).first();
+        if (nx && nx.status !== "draft") throw new HttpError(409, "Khảo sát này đã có phiên bản mới được đăng nên không mở lại được.");
+      }
+      const closes = parseDeadline((await readJson(request)).closes_at);
+      await db.prepare("UPDATE surveys SET status = 'published', closed_at = NULL, closes_at = ?, updated = ? WHERE id = ?").bind(closes, now(), id).run();
+      return json({ ok: true, closes_at: closes });
     }
 
     if (method === "POST" && action === "revise") {

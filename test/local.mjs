@@ -657,6 +657,44 @@ async function accountTests() {
   ok("admin tạo tài khoản HR (tên đăng nhập phân biệt hoa thường, chống trùng), đổi mật khẩu (đăng xuất phiên khác), admin đặt lại mật khẩu HR");
 }
 
+// ------------------------------------------------------------- han chot ----
+async function deadlineTests() {
+  console.log("== Hạn chót tự đóng, mở lại");
+  const own = await register("Chủ KS", "chu@test.vn", "10.0.5.1"), resp = await register("Người TL", "tl@test.vn", "10.0.5.2");
+  const { data: { id } } = await own.post("/api/surveys", { template: "pulse" });
+  await expect(own.post(`/api/surveys/${id}/deadline`, { closes_at: null }), 409, "nháp: chưa đặt hạn chót");
+  await expect(own.post(`/api/surveys/${id}/publish`), 200, "đăng");
+  const now = Math.floor(Date.now() / 1000);
+  await expect(own.post(`/api/surveys/${id}/deadline`, { closes_at: now - 10 }), 400, "hạn chót trong quá khứ");
+  await expect(own.post(`/api/surveys/${id}/deadline`, { closes_at: now + 400 * 86400 }), 400, "quá 1 năm");
+  await expect(resp.post(`/api/surveys/${id}/deadline`, { closes_at: now + 86400 }), 403, "người khác không đặt");
+  await expect(own.post(`/api/surveys/${id}/deadline`, { closes_at: now + 3 * 86400 }), 200, "đặt hạn chót");
+  let pub = (await resp.get(`/api/public/surveys/${id}`)).data;
+  assert.equal(pub.closes_at, now + 3 * 86400); assert.equal(pub.status, "published");
+  assert.equal((await own.get("/api/my/surveys")).data.find(x => x.id === id).closes_at, now + 3 * 86400);
+  // Gia lap: da qua han chot
+  env.DB.db.prepare("UPDATE surveys SET closes_at = ? WHERE id = ?").run(now - 5, id);
+  pub = (await resp.get(`/api/public/surveys/${id}`)).data;
+  assert.equal(pub.status, "closed", "quá hạn → tự đóng");
+  const q = (await own.get(`/api/surveys/${id}`)).data;
+  assert.equal(q.closed_at, now - 5, "giờ đóng = hạn chót");
+  const answers = Object.fromEntries(q.questions.filter(x => x.required).map(x => [x.id, x.options?.[0] ?? 3]));
+  await expect(resp.post(`/api/public/surveys/${id}/responses`, { answers }), 403, "đã đóng: không nhận trả lời");
+  await expect(own.post(`/api/surveys/${id}/reopen`, { closes_at: now - 1 }), 400, "mở lại với hạn chót quá khứ");
+  await expect(own.post(`/api/surveys/${id}/reopen`, { closes_at: now + 7 * 86400 }), 200, "mở lại + gia hạn");
+  pub = (await resp.get(`/api/public/surveys/${id}`)).data;
+  assert.equal(pub.status, "published"); assert.equal(pub.closes_at, now + 7 * 86400);
+  await expect(resp.post(`/api/public/surveys/${id}/responses`, { answers }), 200, "mở lại: nhận trả lời");
+  await expect(own.post(`/api/surveys/${id}/deadline`, { closes_at: null }), 200, "bỏ hạn chót");
+  assert.equal((await own.get(`/api/surveys/${id}`)).data.closes_at, null);
+  await expect(own.post(`/api/surveys/${id}/reopen`, {}), 409, "đang mở thì không mở lại");
+  // Co phien ban moi da dang -> khong mo lai ban cu
+  const v2 = (await own.post(`/api/surveys/${id}/revise`)).data.id;
+  await expect(own.post(`/api/surveys/${v2}/publish`), 200, "đăng v2");
+  await expect(own.post(`/api/surveys/${id}/reopen`, {}), 409, "đã có phiên bản mới");
+  ok("hạn chót: kiểm tra thời điểm, tự đóng khi quá hạn (không cần tác vụ định kỳ), mở lại + gia hạn, bỏ hạn chót; bản cũ có bản mới thì không mở lại");
+}
+
 async function realRun() {
   console.log("== Groq THẬT: AI gợi ý 10 câu → đăng → 30 người trả lời → phân tích");
   const alice = await register("Alice", "alice@test.vn", "10.0.0.1");
@@ -704,5 +742,5 @@ async function realRun() {
   assert.equal(a.hr, sug.topic !== "khac");
 }
 
-if (REAL) await realRun(); else { await mainTests(); await feedbackTests(); await accountTests(); }
+if (REAL) await realRun(); else { await mainTests(); await feedbackTests(); await accountTests(); await deadlineTests(); }
 console.log("\nTất cả kiểm thử đều đạt.");

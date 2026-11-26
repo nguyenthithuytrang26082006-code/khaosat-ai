@@ -35,7 +35,7 @@ CREATE TABLE IF NOT EXISTS surveys (
      created INTEGER NOT NULL,
      updated INTEGER NOT NULL,
      published_at INTEGER,
-     closed_at INTEGER);
+     closed_at INTEGER, closes_at INTEGER);
 
 CREATE TABLE IF NOT EXISTS responses (
      id INTEGER PRIMARY KEY AUTOINCREMENT,

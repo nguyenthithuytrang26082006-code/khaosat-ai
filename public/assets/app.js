@@ -140,6 +140,17 @@ const fmtDuration = (sec) => {
   return m ? `${m} phút ${String(s).padStart(2, "0")} giây` : `${s} giây`;
 };
 
+// Han chot khao sat: "con 3 ngay 4 gio" / "con 5 gio 20 phut"
+function fmtLeft(ts) {
+  const sec = ts - Date.now() / 1000;
+  if (sec <= 0) return "đã hết hạn";
+  const d = Math.floor(sec / 86400), h = Math.floor((sec % 86400) / 3600), m = Math.max(1, Math.floor((sec % 3600) / 60));
+  return d ? `còn ${d} ngày${h ? ` ${h} giờ` : ""}` : h ? `còn ${h} giờ${m ? ` ${m} phút` : ""}` : `còn ${m} phút`;
+}
+// <input type="datetime-local"> <-> giay (theo gio may nguoi dung)
+const toLocalInput = (ts) => { const d = new Date(ts * 1000); d.setMinutes(d.getMinutes() - d.getTimezoneOffset()); return d.toISOString().slice(0, 16); };
+const fromLocalInput = (v) => (v ? Math.floor(new Date(v).getTime() / 1000) : null);
+
 // Chi chuyen huong ve duong dan noi bo (chong open redirect)
 const safeNext = (n) => (n && n.startsWith("/") && !n.startsWith("//") && !n.startsWith("/\\") ? n : "/dashboard");
 
@@ -265,6 +276,89 @@ function satStack(dist, extra = "") {
       title="${SAT[k]}: ${dist[k]} thư (${pctText(p)}%)">${p >= 12 ? Math.round(p) + "%" : ""}</i>`;
   }).join("")}</div>`;
 }
+
+// Bieu do + bao cao danh gia hop thu (dung chung cho trang Hop thu gop y va trang in bao cao)
+function weekLabel(t, unit) {
+  if (unit === "month") { const [y, m] = t.key.split("-"); return `${m}/${y}`; }
+  const [, m, d] = t.key.split("-"); return `Tuần ${d}/${m}`;
+}
+
+function fbChartsHtml(s, all) {
+  if (!s.n) return `<div class="card empty"><div class="ico">✉</div><p>Chưa có thư góp ý nào trong phạm vi và khoảng thời gian này.</p></div>`;
+  const meanK = s.mean ? Math.round(s.mean) : null;
+  let html = `<div class="stat-grid" style="margin-bottom:1rem">
+    <div class="stat"><div class="label">Số thư góp ý</div><div class="kpi">${fmtInt(s.n)}</div></div>
+    <div class="stat"><div class="label">Chỉ số hài lòng (1–5)</div><div class="kpi">${s.mean ?? "–"}${meanK ? ` <span style="font-size:1.4rem">${SAT_EMO[meanK]}</span>` : ""}</div></div>
+    <div class="stat"><div class="label">Thư tiêu cực (mức 1–2)</div><div class="kpi" style="color:${(s.neg_pct ?? 0) >= 50 ? "var(--bad)" : "var(--bd)"}">${s.neg_pct ?? "–"}${s.neg_pct !== null ? "%" : ""}</div></div>
+    <div class="stat"><div class="label">Đã chấm mức hài lòng</div><div class="kpi">${s.scored}<span class="muted" style="font-size:1rem">/${s.n}</span></div></div></div>`;
+  if (!s.scored) {
+    return html + `<div class="card empty"><p>Chưa có thư nào được chấm mức hài lòng. Bấm <b>✨ Phân tích bằng AI</b> để AI chấm từng thư và vẽ biểu đồ.</p></div>`;
+  }
+  if (s.scored < s.n) html += `<div class="notice">${s.n - s.scored} thư chưa được chấm (thư mới gửi sau lần phân tích trước). Bấm phân tích lại để chấm thêm.</div>`;
+
+  // 1. Phan bo
+  html += `<div class="qc"><div class="qh"><small>Biểu đồ 1 · Bấm vào một dòng để xem các thư</small></div><h3>Phân bố mức hài lòng</h3>` +
+    [1, 2, 3, 4, 5].map(k => {
+      const p = 100 * s.dist[k] / s.scored;
+      return `<div class="hr click" data-sat="${k}" title="${SAT[k]}: ${s.dist[k]} thư (${pctText(p)}%)"><span>${SAT_EMO[k]} ${SAT[k]}</span>
+        <div class="hb"><i style="width:${p}%;background:${SAT_COLOR[k]}"></i></div><b>${pctText(p)}% <small>(${s.dist[k]})</small></b></div>`;
+    }).join("") + `</div>`;
+
+  // 2. So sanh phong ban
+  if (all && s.by_box.length) {
+    const rated = s.by_box.filter(b => b.scored);
+    const lo = rated.length > 1 ? Math.min(...rated.map(b => b.mean)) : null, hi = rated.length > 1 ? Math.max(...rated.map(b => b.mean)) : null;
+    html += `<div class="qc"><div class="qh"><small>Biểu đồ 2 · Bấm vào tên phòng hoặc một đoạn màu để xem thư</small></div><h3>So sánh giữa các phòng ban</h3>
+      <div class="tbl-wrap"><table class="cmp"><thead><tr><th>Phòng ban</th><th class="n">Số thư</th><th class="n">Chỉ số</th><th class="n">Tiêu cực</th>
+        <th style="min-width:200px">Tỷ lệ 5 mức</th><th>Chủ đề nổi bật</th></tr></thead><tbody>` +
+      s.by_box.map(b => `<tr data-box="${b.id}"><td><a href="#letters" data-box-link="${b.id}">${esc(b.name)}</a></td><td class="n">${b.n}</td>
+        <td class="n ${b.scored && b.mean === lo && lo !== hi ? "lo" : b.scored && b.mean === hi && lo !== hi ? "hi" : ""}">${b.mean ?? "–"}${b.scored && b.mean === lo && lo !== hi ? " 🔴" : b.scored && b.mean === hi && lo !== hi ? " 🟢" : ""}</td>
+        <td class="n">${b.neg_pct === null ? "–" : b.neg_pct + "%"}</td><td>${b.scored ? satStack(b.dist) : '<span class="muted">chưa có</span>'}</td>
+        <td>${esc(b.top_topic || "–")}</td></tr>`).join("") +
+      `</tbody></table></div><p class="muted" style="margin-bottom:0">🔴 chỉ số thấp nhất · 🟢 cao nhất. Phòng ít thư thì con số dễ dao động, hãy xem kèm cột “Số thư”.</p></div>`;
+  }
+
+  // 3. Theo chu de
+  html += `<div class="qc"><div class="qh"><small>Biểu đồ ${all && s.by_box.length ? 3 : 2}</small></div><h3>Theo chủ đề</h3>
+    <div class="tbl-wrap"><table class="cmp"><thead><tr><th>Chủ đề</th><th class="n">Số thư</th><th class="n">Chỉ số</th><th class="n">Tiêu cực</th><th style="min-width:200px">Tỷ lệ 5 mức</th></tr></thead><tbody>` +
+    [...s.by_topic].sort((a, b) => b.n - a.n).map(t => `<tr data-topic="${t.key}"><td>${esc(t.label)}</td><td class="n">${t.n}</td><td class="n">${t.mean ?? "–"}</td>
+      <td class="n">${t.neg_pct === null ? "–" : t.neg_pct + "%"}</td><td>${t.scored ? satStack(t.dist) : '<span class="muted">chưa có</span>'}</td></tr>`).join("") +
+    `</tbody></table></div></div>`;
+
+  // 4. Xu huong
+  const tr = s.trend.filter(t => t.scored);
+  html += `<div class="qc"><div class="qh"><small>Biểu đồ ${all && s.by_box.length ? 4 : 3}</small></div><h3>Xu hướng chỉ số hài lòng theo ${s.unit === "month" ? "tháng" : "tuần"}</h3>` +
+    (tr.length ? `<div class="vch">${tr.map(t => `<div title="${weekLabel(t, s.unit)}: chỉ số ${t.mean}/5 (${t.scored} thư đã chấm)">
+        <b>${t.mean}</b><i style="height:${Math.max(2, 85 * t.mean / 5)}%;background:${SAT_COLOR[Math.round(t.mean)]}"></i><span>${weekLabel(t, s.unit)}<br>${t.scored} thư</span></div>`).join("")}</div>` +
+      (tr.length < 2 ? `<p class="muted" style="margin-bottom:0">Cần dữ liệu từ ít nhất 2 ${s.unit === "month" ? "tháng" : "tuần"} để thấy xu hướng.</p>` : "")
+      : `<p class="muted">Chưa có dữ liệu.</p>`) + `</div>`;
+  return html;
+}
+
+
+function fbReportHtml(a) {
+  const s = a.summary, r = s.retention_risk;
+  let html = `<h2 style="margin-bottom:.2rem">Đánh giá tình hình: ${esc(a.scope_name)}</h2>
+    <p class="muted" style="margin-top:0">${esc(a.period_label)} · ${a.n} thư (${a.scored} đã chấm) · Phân tích bởi <b>${esc(a.model)}</b> lúc ${fmtDate(a.at)}` +
+    (a.usage ? ` · ${fmtInt(a.usage.tokens)} token, ${a.usage.calls} lần gọi AI` : "") + `</p>`;
+  if (s.note) html += `<div class="notice warn">${esc(s.note)}</div>`;
+  html += `<div class="risk ${esc(r.level)}"><b>Mức nguy cơ nghỉ việc:</b><span class="lvl">${RISK[r.level] || "Không rõ"}</span>
+    <p>${esc(r.reason) || "Chưa đủ dữ liệu trong thư góp ý để đánh giá."}${evChips(r.evidence)}</p></div>`;
+  html += `<h3>Tổng quan</h3><p class="summary">${esc(s.overview)}</p>`;
+  if (s.focus) html += `<div class="notice warn"><b>Phòng cần chú ý nhất: ${esc(s.focus.name)}.</b> ${esc(s.focus.reason)}</div>`;
+  html += `<div class="actions-box"><h3>Việc nên làm ngay <span class="muted" style="font-weight:400">(30 ngày tới)</span></h3>${reportItems(s.quick_actions)}</div>`;
+  if (s.departments.length) html += `<h3>Vấn đề chính của từng phòng ban</h3><div class="tbl-wrap"><table><thead><tr><th>Phòng ban</th><th>Vấn đề chính</th></tr></thead><tbody>` +
+    s.departments.map(d => `<tr><td>${esc(d.name)}</td><td>${esc(d.main_issue)}</td></tr>`).join("") + `</tbody></table></div>`;
+  html += `<h3 class="sent-tieu_cuc">Vấn đề nổi bật <span class="muted" style="font-weight:400">(xếp theo mức nghiêm trọng)</span></h3>${reportItems(s.issues, true)}
+    <h3 class="sent-tich_cuc">Điểm tích cực</h3>${reportItems(s.positives)}`;
+  if (s.limitations) html += `<h3>Hạn chế của dữ liệu</h3><p class="muted" style="font-size:14px">${esc(s.limitations)}</p>`;
+  const q = Object.entries(a.quotes || {});
+  if (q.length) html += `<h3 style="margin-top:28px">Thư được trích dẫn</h3><p class="muted">Bấm vào mã như <span class="code">T12</span> ở trên để nhảy tới thư tương ứng.</p>` +
+    q.map(([code, t]) => `<div class="theme" id="ev-${esc(code)}"><div class="theme-head"><span><span class="code">${esc(code)}</span>${esc(t.box)} · ${esc(t.topic)}</span>
+      <span style="font-size:13px">${satBadge(t.sat)} · ${fmtDay(t.day)}</span></div><div class="quote" style="white-space:pre-wrap">${esc(t.text)}</div></div>`).join("");
+  return html;
+}
+
 
 // ------------------------------------------------------- bao cao AI ----
 const evChips = (ev) => ev && ev.length

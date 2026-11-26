@@ -105,6 +105,7 @@ const COLUMNS = {
     ["username", "TEXT"],   // ten dang nhap (tai khoan do admin tao), phan biet hoa thuong
     ["role", "TEXT"]],      // admin | hr | NULL (nguoi dung thuong)
   responses: [["duration", "INTEGER"]], // thoi gian lam bai (giay)
+  surveys: [["closes_at", "INTEGER"]],   // han chot: qua thoi diem nay khao sat tu dong
   sessions: [["via", "TEXT"]],           // cach dang nhap: password | google
 };
 

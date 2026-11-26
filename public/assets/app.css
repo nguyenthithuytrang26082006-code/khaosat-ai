@@ -396,3 +396,28 @@ dialog::backdrop { background: rgba(10, 42, 87, .45); }
 .hubgrid a:hover { border-color: var(--o); }
 .hubgrid a b { display: block; color: var(--bd); font-size: 1.05rem; margin-bottom: .2rem; }
 .hubgrid a.off { opacity: .55; pointer-events: none; box-shadow: none; }
+
+/* ---- Bao cao in / PDF ---- */
+.printbar { display: flex; justify-content: space-between; align-items: center; gap: 1rem; flex-wrap: wrap; border-left: 5px solid var(--o); }
+.pcover { background: #fff; border: 1px solid var(--line); border-top: 6px solid var(--b); border-radius: 16px; padding: 1.4rem 1.6rem; margin-bottom: 1.2rem; }
+.pbrand { font-size: .78rem; font-weight: 700; letter-spacing: .04em; text-transform: uppercase; color: var(--o); margin-bottom: .4rem; }
+.pmeta { width: auto; margin-top: .6rem; }
+.pmeta th { text-transform: none; letter-spacing: 0; font-size: .85rem; color: var(--mut); padding: .3rem 1.2rem .3rem 0; }
+.pmeta td { padding: .3rem 0; }
+.pdoc > h2 { margin-top: 1.6rem; }
+.pfoot { margin-top: 2rem; padding-top: .8rem; border-top: 1px solid var(--line); font-size: .78rem; color: var(--mut); text-align: center; }
+@media print {
+  @page { size: A4; margin: 14mm 12mm; }
+  * { -webkit-print-color-adjust: exact; print-color-adjust: exact; }
+  body { background: #fff; font-size: 12px; }
+  .ab, .sd, .sbar, .noprint, .navtog { display: none !important; }
+  .app { display: block; }
+  .wrap, .mc { padding: 0; max-width: none; }
+  .card, .qc, .stat, .pcover { box-shadow: none; }
+  .qc, .stat, .risk, .actions-box, .theme, .pmeta, tr, .hr { break-inside: avoid; }
+  h2, h3 { break-after: avoid; }
+  .pbreak { break-before: page; }
+  .tbl-wrap { overflow: visible; }
+  a { color: inherit; text-decoration: none; }
+  .ev a { color: var(--b); }
+}
