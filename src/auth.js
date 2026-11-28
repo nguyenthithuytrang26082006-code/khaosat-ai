@@ -28,7 +28,11 @@ export async function verifyPassword(password, stored) {
 export const DUMMY_HASH = "pbkdf2$10000$AAAAAAAAAAAAAAAAAAAAAA$AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA";
 
 export const normEmail = (e) => String(e || "").trim().toLowerCase();
-export const isAdminEmail = (env, email) => !!env.ADMIN_EMAIL && normEmail(env.ADMIN_EMAIL) === normEmail(email);
+// Ten dang nhap (tai khoan do admin tao, vd. Admin_account): PHAN BIET hoa thuong. Tai khoan nay khong co email that,
+// cot email luu "@<ten dang nhap>" (khong bao gio trung voi email that vi khong dung dinh dang email).
+export const USERNAME_RE = /^[A-Za-z0-9_.-]{3,32}$/;
+export const usernameEmail = (username) => `@${username}`;
+export const ROLES = ["admin", "hr"]; // NULL = nguoi dung thuong
 
 // via: "password" | "google". Quyen admin chi co khi dang nhap bang Google (Google da xac minh chu email).
 export async function createSession(db, userId, via = "password") {
@@ -44,16 +48,17 @@ export function sessionCookie(request, token, maxAge = SESSION_DAYS * 86400) {
   return `${SESSION_COOKIE}=${token}; Path=/; HttpOnly; SameSite=Lax; Max-Age=${maxAge}${isHttps(request) ? "; Secure" : ""}`;
 }
 
-// Nguoi dung dang dang nhap (hoac null). Quyen admin tinh moi lan: email = ADMIN_EMAIL VA phien dang nhap bang Google.
+// Nguoi dung dang dang nhap (hoac null). Quyen theo vai tro luu trong CSDL: admin | hr | NULL.
 export async function currentUser(request, env) {
   const token = cookies(request)[SESSION_COOKIE];
   if (!token || token.length > 100) return null;
   const row = await env.DB.prepare(
-    `SELECT u.id, u.email, u.name, u.avatar, u.locked, u.quota_gen, u.quota_ana, u.terms_at, s.via FROM sessions s JOIN users u ON u.id = s.user_id
+    `SELECT u.id, u.email, u.name, u.avatar, u.locked, u.quota_gen, u.quota_ana, u.terms_at, u.role, u.username, u.pass_hash, s.via FROM sessions s JOIN users u ON u.id = s.user_id
      WHERE s.token_hash = ? AND s.expires > ?`).bind(await sha256(token), now()).first();
   if (!row || row.locked) return null;
   return { id: row.id, email: row.email, name: row.name, avatar: row.avatar, quota_gen: row.quota_gen, quota_ana: row.quota_ana,
-    terms_at: row.terms_at, via: row.via || "password", is_admin: isAdminEmail(env, row.email) && row.via === "google", token };
+    terms_at: row.terms_at, via: row.via || "password", role: row.role || null, username: row.username || null, has_password: !!row.pass_hash,
+    is_admin: row.role === "admin", is_hr: row.role === "admin" || row.role === "hr", token };
 }
 
 export async function requireUser(request, env) {

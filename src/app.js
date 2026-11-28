@@ -1,14 +1,15 @@
 // Router API (Cloudflare Pages Functions).
-// Vai tro: Khach (chua dang nhap) | Nguoi dung | Admin (email = ADMIN_EMAIL).
+// Vai tro: Khach (chua dang nhap) | Nguoi dung | HR (tao hop thu gop y) | Admin. Vai tro luu o cot users.role.
 import { HttpError, json, readJson, now, randomHex, sha256, vnDay } from "./http.js";
 import { ensureSchema } from "./db.js";
-import { hashPassword, verifyPassword, DUMMY_HASH, normEmail, isAdminEmail, createSession, sessionCookie,
+import { hashPassword, verifyPassword, DUMMY_HASH, normEmail, USERNAME_RE, usernameEmail, createSession, sessionCookie,
   currentUser, requireUser, requireAdmin, ipKey, countHits, addHit, limit } from "./auth.js";
 import { TOPICS, CHOICE_TYPES, NUMERIC_TYPES, searchNorm, validateMeta, assertPublishable, cleanAnswers } from "./questions.js";
 import { config, listModels, LLMError, WaitSignal } from "./llm.js";
 import { suggestQuestions, computeStats, analyzeOpenText, summarize } from "./survey.js";
 import { TEMPLATES } from "./templates.js";
 import { googleEnabled, googleStart, googleCallback, redirect } from "./google.js";
+import { handleFeedback } from "./feedback.js";
 
 const DEFAULT_QUOTA = { gen: 10, ana: 5 };
 const PAGE_SIZE = 20;
@@ -47,6 +48,18 @@ const topicLabel = (t) => TOPICS[t] || TOPICS.khac;
 async function getResponses(db, id) {
   const { results } = await db.prepare("SELECT answers FROM responses WHERE survey_id = ? ORDER BY id").bind(id).all();
   return results.map(r => JSON.parse(r.answers));
+}
+
+// Han chot: khao sat da qua closes_at -> chuyen sang "da dong" (lam luoi, khi co request lien quan; khong can tac vu dinh ky)
+const closeExpired = (db) => db.prepare(`UPDATE surveys SET status = 'closed', closed_at = closes_at, updated = ?
+  WHERE status = 'published' AND closes_at IS NOT NULL AND closes_at <= ?`).bind(now(), now()).run();
+const MAX_DEADLINE_DAYS = 366;
+function parseDeadline(v) {
+  if (v === null || v === undefined || v === "") return null;
+  const t = Math.floor(Number(v));
+  if (!Number.isFinite(t) || t < now() + 60) throw new HttpError(400, "Hạn chót phải là một thời điểm trong tương lai.");
+  if (t > now() + MAX_DEADLINE_DAYS * 86400) throw new HttpError(400, "Hạn chót tối đa 1 năm kể từ hôm nay.");
+  return t;
 }
 
 const countResponses = async (db, id) =>
@@ -114,8 +127,8 @@ async function runStep(db, run, user, fn) {
 }
 
 // ---------------------------------------------------------- tien ich ----
-const publicUser = (u) => (u ? { id: u.id, name: u.name, email: u.email, is_admin: u.is_admin, avatar: u.avatar || null,
-  via: u.via, needs_terms: !u.terms_at } : null);
+const publicUser = (u, extra = {}) => (u ? { id: u.id, name: u.name, email: u.email, username: u.username, role: u.role,
+  is_admin: u.is_admin, is_hr: u.is_hr, has_password: u.has_password, avatar: u.avatar || null, via: u.via, needs_terms: !u.terms_at, ...extra } : null);
 // Chi chuyen huong ve duong dan noi bo (chong open redirect)
 const safeNext = (n) => (typeof n === "string" && n.startsWith("/") && !n.startsWith("//") && !n.startsWith("/\\") ? n : "/dashboard");
 
@@ -145,13 +158,17 @@ async function route(request, env) {
   const db = env.DB;
   if (!db) throw new HttpError(500, "Chưa gắn database D1 (binding DB).");
   await ensureSchema(db, Object.keys(TOPICS));
+  if (/^\/api\/(search|public\/|my\/|surveys|admin\/)/.test(path)) await closeExpired(db);
   const cfg = config(env);
   const llm = { provider: cfg.defaultProvider, model: cfg.models[cfg.defaultProvider] };
   let m;
 
   // ======================= Tai khoan =======================
   if (path === "/api/me" && method === "GET") {
-    return json({ user: publicUser(await currentUser(request, env)), google: googleEnabled(env) });
+    const u = await currentUser(request, env);
+    // Hop thu gop y: HR tao duoc; nguoi bi go quyen HR van quan ly duoc hop thu cu
+    const boxes = u && !u.is_hr ? (await db.prepare("SELECT COUNT(*) AS n FROM fb_boxes WHERE owner_id = ?").bind(u.id).first()).n : 0;
+    return json({ user: publicUser(u, u ? { can_feedback: u.is_hr || boxes > 0 } : {}), google: googleEnabled(env) });
   }
 
   // ---- Dang nhap Google ----
@@ -204,24 +221,28 @@ async function route(request, env) {
     await addHit(db, ipk);
     const id = r.meta.last_row_id;
     const token = await createSession(db, id);
-    return json({ user: { id, name, email, is_admin: false } }, 200, { "Set-Cookie": sessionCookie(request, token) });
+    return json({ user: { id, name, email } }, 200, { "Set-Cookie": sessionCookie(request, token) });
   }
 
   if (path === "/api/login" && method === "POST") {
     const b = await readJson(request);
-    const email = normEmail(b.email);
-    const ipk = `login:${await ipKey(env, request)}`, ek = `login-email:${await sha256(email)}`;
+    // O dang nhap nhan email HOAC ten dang nhap. Ten dang nhap phan biet hoa thuong (so sanh chinh xac).
+    const ident = String(b.email ?? "").trim().slice(0, 200);
+    const email = normEmail(ident);
+    const ipk = `login:${await ipKey(env, request)}`, ek = `login-email:${await sha256(ident.includes("@") ? email : ident)}`;
     for (const k of [ipk, ek]) await limit(db, k, 10, 900, "Đăng nhập sai quá nhiều lần. Vui lòng thử lại sau 15 phút.");
-    const u = await db.prepare("SELECT id, name, email, pass_hash, locked FROM users WHERE email = ?").bind(email).first();
+    const u = ident.includes("@")
+      ? await db.prepare("SELECT id, name, email, pass_hash, locked FROM users WHERE email = ? AND username IS NULL").bind(email).first()
+      : await db.prepare("SELECT id, name, email, pass_hash, locked FROM users WHERE username = ?").bind(ident).first();
     const ok = await verifyPassword(String(b.password || ""), u?.pass_hash || DUMMY_HASH);
     if (!u || !ok) {
       await addHit(db, ipk); await addHit(db, ek);
       if (u && !u.pass_hash) throw new HttpError(401, "Tài khoản này đăng nhập bằng Google. Hãy bấm \"Đăng nhập bằng Google\".");
-      throw new HttpError(401, "Email hoặc mật khẩu không đúng.");
+      throw new HttpError(401, "Tên đăng nhập / email hoặc mật khẩu không đúng.");
     }
     if (u.locked) throw new HttpError(403, "Tài khoản của bạn đã bị quản trị viên khóa.");
     const token = await createSession(db, u.id);
-    return json({ user: { id: u.id, name: u.name, email: u.email, is_admin: false } }, 200,
+    return json({ user: { id: u.id, name: u.name, email: u.email } }, 200,
       { "Set-Cookie": sessionCookie(request, token) });
   }
 
@@ -252,7 +273,7 @@ async function route(request, env) {
     const where = ["s.status = 'published'", "s.visibility = 'public'", "s.hidden = 0", "u.locked = 0",
       ...terms.map(() => "s.search_text LIKE ? ESCAPE '\\'"), ...(topic ? ["s.topic = ?"] : [])];
     const { results } = await db.prepare(
-      `SELECT s.id, s.title, s.description, s.topic, s.published_at, s.anonymous, u.name AS owner_name,
+      `SELECT s.id, s.title, s.description, s.topic, s.published_at, s.closes_at, s.anonymous, u.name AS owner_name,
               (SELECT COUNT(*) FROM responses r WHERE r.survey_id = s.id) AS n,
               EXISTS (SELECT 1 FROM responses r2 WHERE r2.survey_id = s.id AND r2.user_id = ?) AS answered
        FROM surveys s JOIN users u ON u.id = s.owner_id
@@ -283,7 +304,7 @@ async function route(request, env) {
       const answered = user ? !!await db.prepare("SELECT 1 FROM responses WHERE survey_id = ? AND user_id = ?").bind(id, user.id).first() : false;
       const reported = user ? !!await db.prepare("SELECT 1 FROM reports WHERE survey_id = ? AND user_id = ?").bind(id, user.id).first() : false;
       return json({ id, title: s.title, description: s.description, topic_label: topicLabel(s.topic), questions: s.questions,
-        status: s.status, anonymous: s.anonymous, owner_name: s.owner_name, successor, preview: s.status === "draft",
+        status: s.status, anonymous: s.anonymous, owner_name: s.owner_name, successor, preview: s.status === "draft", closes_at: s.closes_at,
         viewer: { logged_in: !!user, is_owner: owner, answered, reported } });
     }
     if (method !== "POST") throw new HttpError(405, "Phương thức không hỗ trợ.");
@@ -291,7 +312,7 @@ async function route(request, env) {
 
     if (sub === "responses") {
       if (owner) throw new HttpError(403, "Bạn là người tạo khảo sát nên không thể tự trả lời. Hãy dùng chế độ Xem trước.");
-      if (s.status !== "published") throw new HttpError(403, "Khảo sát này đã đóng, không nhận thêm câu trả lời.");
+      if (s.status !== "published" || (s.closes_at && s.closes_at <= now())) throw new HttpError(403, "Khảo sát này đã đóng, không nhận thêm câu trả lời.");
       const body = await readJson(request);
       const answers = cleanAnswers(s.questions, body.answers);
       const d = parseInt(body.duration, 10);
@@ -311,11 +332,38 @@ async function route(request, env) {
     }
   }
 
+  // ======================= Hop thu gop y (src/feedback.js) =======================
+  if (path.startsWith("/api/fb/")) {
+    return handleFeedback({ request, env, url, path, method, db, cfg, llm, quota: {
+      assert: (u, kind) => assertQuota(db, env, u, kind),
+      add: (userId, kind, count, tokens) => addUsage(db, userId, kind, count, tokens),
+      info: (u) => quotaInfo(db, env, u),
+    } });
+  }
+
   // ======================= Nguoi dung =======================
   if (!path.startsWith("/api/")) throw new HttpError(404, "Không tìm thấy.");
   const user = await requireUser(request, env);
 
   if (path === "/api/my/quota" && method === "GET") return json(await quotaInfo(db, env, user));
+
+  if (path === "/api/me/password" && method === "POST") {
+    const b = await readJson(request);
+    const row = await db.prepare("SELECT pass_hash FROM users WHERE id = ?").bind(user.id).first();
+    if (!row.pass_hash) throw new HttpError(400, "Tài khoản này đăng nhập bằng Google nên không có mật khẩu để đổi.");
+    const k = `pw:${user.id}`;
+    await limit(db, k, 10, 900, "Nhập sai mật khẩu hiện tại quá nhiều lần. Vui lòng thử lại sau 15 phút.");
+    if (!await verifyPassword(String(b.current || ""), row.pass_hash)) { await addHit(db, k); throw new HttpError(400, "Mật khẩu hiện tại không đúng."); }
+    const pw = String(b.password || "");
+    if (pw.length < 8 || pw.length > 200) throw new HttpError(400, "Mật khẩu mới cần từ 8 đến 200 ký tự.");
+    if (pw === b.current) throw new HttpError(400, "Mật khẩu mới phải khác mật khẩu hiện tại.");
+    // Dang xuat moi phien khac (giu phien hien tai)
+    await db.batch([
+      db.prepare("UPDATE users SET pass_hash = ? WHERE id = ?").bind(await hashPassword(pw), user.id),
+      db.prepare("DELETE FROM sessions WHERE user_id = ? AND token_hash != ?").bind(user.id, await sha256(user.token)),
+    ]);
+    return json({ ok: true });
+  }
 
   if (path === "/api/me/terms" && method === "POST") {
     if ((await readJson(request)).accept !== true) throw new HttpError(400, "Bạn cần đồng ý với điều khoản để tiếp tục.");
@@ -325,7 +373,7 @@ async function route(request, env) {
 
   if (path === "/api/my/surveys" && method === "GET") {
     const { results } = await db.prepare(
-      `SELECT id, title, status, visibility, anonymous, topic, hidden, created, updated, published_at, closed_at, root_id, parent_id,
+      `SELECT id, title, status, visibility, anonymous, topic, hidden, created, updated, published_at, closed_at, closes_at, root_id, parent_id,
               (SELECT COUNT(*) FROM responses r WHERE r.survey_id = s.id) AS n,
               ROW_NUMBER() OVER (PARTITION BY root_id ORDER BY created) AS version
        FROM surveys s WHERE owner_id = ? ORDER BY updated DESC`).bind(user.id).all();
@@ -426,6 +474,28 @@ async function route(request, env) {
       if (s.status !== "published") throw new HttpError(409, "Chỉ khảo sát đang nhận trả lời mới đóng được.");
       await db.prepare("UPDATE surveys SET status = 'closed', closed_at = ?, updated = ? WHERE id = ?").bind(now(), now(), id).run();
       return json({ ok: true });
+    }
+
+    // Dat / doi / bo han chot (khao sat dang nhan tra loi)
+    if (method === "POST" && action === "deadline") {
+      assertManage(user, s);
+      if (s.status !== "published") throw new HttpError(409, "Chỉ đặt hạn chót cho khảo sát đang nhận trả lời.");
+      const closes = parseDeadline((await readJson(request)).closes_at);
+      await db.prepare("UPDATE surveys SET closes_at = ?, updated = ? WHERE id = ?").bind(closes, now(), id).run();
+      return json({ ok: true, closes_at: closes });
+    }
+
+    // Mo lai khao sat da dong (gia han), tru khi da co phien ban moi duoc dang
+    if (method === "POST" && action === "reopen") {
+      assertManage(user, s);
+      if (s.status !== "closed") throw new HttpError(409, "Chỉ mở lại được khảo sát đã đóng.");
+      if (s.successor_id) {
+        const nx = await db.prepare("SELECT status FROM surveys WHERE id = ?").bind(s.successor_id).first();
+        if (nx && nx.status !== "draft") throw new HttpError(409, "Khảo sát này đã có phiên bản mới được đăng nên không mở lại được.");
+      }
+      const closes = parseDeadline((await readJson(request)).closes_at);
+      await db.prepare("UPDATE surveys SET status = 'published', closed_at = NULL, closes_at = ?, updated = ? WHERE id = ?").bind(closes, now(), id).run();
+      return json({ ok: true, closes_at: closes });
     }
 
     if (method === "POST" && action === "revise") {
@@ -568,6 +638,8 @@ async function route(request, env) {
           published: await one("SELECT COUNT(*) AS n FROM surveys WHERE status = 'published'"),
           closed: await one("SELECT COUNT(*) AS n FROM surveys WHERE status = 'closed'") },
         responses: await one("SELECT COUNT(*) AS n FROM responses"),
+        fb_boxes: await one("SELECT COUNT(*) AS n FROM fb_boxes"),
+        fb_letters: await one("SELECT COUNT(*) AS n FROM fb_letters"),
         open_reports: await one("SELECT COUNT(*) AS n FROM reports WHERE resolved = 0"),
         ai_today: Object.fromEntries(ai.map(r => [r.kind, { count: r.count, tokens: r.tokens }])),
         day: vnDay(),
@@ -584,27 +656,59 @@ async function route(request, env) {
       const terms = likeTerms(url.searchParams.get("q") || "");
       const where = terms.map(() => "(LOWER(u.email) LIKE ? ESCAPE '\\' OR LOWER(u.name) LIKE ? ESCAPE '\\')");
       const { results } = await db.prepare(
-        `SELECT u.id, u.email, u.name, u.locked, u.quota_gen, u.quota_ana, u.created,
+        `SELECT u.id, u.email, u.name, u.username, u.role, u.locked, u.quota_gen, u.quota_ana, u.created, u.pass_hash != '' AS has_password,
                 (SELECT COUNT(*) FROM surveys s WHERE s.owner_id = u.id) AS surveys,
                 (SELECT COUNT(*) FROM responses r WHERE r.user_id = u.id) AS answered,
+                (SELECT COUNT(*) FROM fb_boxes f WHERE f.owner_id = u.id) AS boxes,
                 (SELECT COALESCE(SUM(count), 0) FROM ai_usage a WHERE a.user_id = u.id AND a.day = ? AND a.kind = 'gen') AS gen_today,
                 (SELECT COALESCE(SUM(count), 0) FROM ai_usage a WHERE a.user_id = u.id AND a.day = ? AND a.kind = 'ana') AS ana_today
          FROM users u ${where.length ? "WHERE " + where.join(" AND ") : ""}
          ORDER BY u.created DESC LIMIT 300`)
         .bind(vnDay(), vnDay(), ...terms.flatMap(t => [t, t])).all();
-      return json(results.map(r => ({ ...r, locked: !!r.locked, is_admin: isAdminEmail(env, r.email) })));
+      return json(results.map(r => ({ ...r, locked: !!r.locked, has_password: !!r.has_password,
+        is_admin: r.role === "admin", is_hr: r.role === "admin" || r.role === "hr" })));
+    }
+
+    // Admin tao tai khoan HR (dang nhap bang ten dang nhap, khong can email)
+    if (path === "/api/admin/users" && method === "POST") {
+      const b = await readJson(request);
+      const username = String(b.username ?? "").trim();
+      const name = String(b.name || "").replace(/\s+/g, " ").trim().slice(0, 80);
+      const password = String(b.password || "");
+      if (!USERNAME_RE.test(username)) throw new HttpError(400, "Tên đăng nhập gồm 3–32 ký tự: chữ không dấu, số, dấu chấm, gạch dưới, gạch ngang.");
+      if (name.length < 2) throw new HttpError(400, "Tên hiển thị cần ít nhất 2 ký tự.");
+      if (password.length < 8 || password.length > 200) throw new HttpError(400, "Mật khẩu cần từ 8 đến 200 ký tự.");
+      // Khong cho 2 ten chi khac nhau o hoa/thuong (de tranh nham lan), du dang nhap phan biet hoa thuong
+      if (await db.prepare("SELECT 1 FROM users WHERE LOWER(username) = LOWER(?)").bind(username).first()) {
+        throw new HttpError(409, "Tên đăng nhập này đã có người dùng.");
+      }
+      const r = await db.prepare("INSERT INTO users (email, name, pass_hash, username, role, created) VALUES (?, ?, ?, ?, 'hr', ?)")
+        .bind(usernameEmail(username), name, await hashPassword(password), username, now()).run();
+      return json({ id: r.meta.last_row_id });
     }
 
     m = /^\/api\/admin\/users\/(\d+)$/.exec(path);
     if (m && method === "POST") {
-      const target = await db.prepare("SELECT id, email FROM users WHERE id = ?").bind(+m[1]).first();
+      const target = await db.prepare("SELECT id, email, role, username FROM users WHERE id = ?").bind(+m[1]).first();
       if (!target) throw new HttpError(404, "Không tìm thấy người dùng.");
       const b = await readJson(request);
       const stmts = [];
       if ("locked" in b) {
-        if (b.locked && (target.id === admin.id || isAdminEmail(env, target.email))) throw new HttpError(400, "Không thể khóa tài khoản quản trị viên.");
+        if (b.locked && (target.id === admin.id || target.role === "admin")) throw new HttpError(400, "Không thể khóa tài khoản quản trị viên.");
         stmts.push(db.prepare("UPDATE users SET locked = ? WHERE id = ?").bind(b.locked ? 1 : 0, target.id));
         if (b.locked) stmts.push(db.prepare("DELETE FROM sessions WHERE user_id = ?").bind(target.id)); // dang xuat ngay
+      }
+      if ("hr" in b) {
+        if (target.role === "admin") throw new HttpError(400, "Quản trị viên luôn có quyền HR.");
+        stmts.push(db.prepare("UPDATE users SET role = ? WHERE id = ?").bind(b.hr ? "hr" : null, target.id));
+      }
+      if ("password" in b) {
+        // Chi dat lai mat khau cho tai khoan dang nhap bang ten (do admin tao); khong dong vao tai khoan email/Google cua nguoi khac
+        if (!target.username || target.role === "admin") throw new HttpError(400, "Chỉ đặt lại được mật khẩu cho tài khoản đăng nhập bằng tên đăng nhập (do quản trị viên tạo).");
+        const pw = String(b.password || "");
+        if (pw.length < 8 || pw.length > 200) throw new HttpError(400, "Mật khẩu cần từ 8 đến 200 ký tự.");
+        stmts.push(db.prepare("UPDATE users SET pass_hash = ? WHERE id = ?").bind(await hashPassword(pw), target.id));
+        stmts.push(db.prepare("DELETE FROM sessions WHERE user_id = ?").bind(target.id)); // dang xuat moi phien cu
       }
       for (const k of ["quota_gen", "quota_ana"]) {
         if (k in b) {

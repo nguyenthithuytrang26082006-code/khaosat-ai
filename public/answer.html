@@ -73,6 +73,9 @@ function renderSurvey() {
   $("title").textContent = S.title;
   $("description").textContent = S.description;
   $("owner").textContent = `Người tạo: ${S.owner_name} · ${S.questions.length} câu hỏi`;
+  if (S.closes_at && S.status === "published") {
+    $("owner").insertAdjacentHTML("afterend", `<div class="notice warn" id="deadline">⏰ Hạn chót: <b>${fmtDate(S.closes_at)}</b> (${fmtLeft(S.closes_at)})</div>`);
+  }
   $("privacy").textContent = S.anonymous
     ? "Khảo sát ẩn danh: người tạo KHÔNG thấy tên hay email của bạn. Hệ thống chỉ ghi nhận để mỗi người trả lời một lần. Câu trả lời có thể được AI (Groq) hỗ trợ tổng hợp, không kèm danh tính."
     : `Người tạo khảo sát sẽ thấy họ tên và email của bạn (${ME?.email || "tài khoản của bạn"}) cùng câu trả lời. Câu trả lời có thể được AI (Groq) hỗ trợ tổng hợp, không kèm danh tính.`;

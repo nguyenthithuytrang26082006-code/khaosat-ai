@@ -55,6 +55,7 @@ const ICON = {
   idea: '<path d="M9 18h6M10 21h4M12 3a6 6 0 00-4 10.5c.7.7 1 1.5 1 2.5h6c0-1 .3-1.8 1-2.5A6 6 0 0012 3z"/>',
   pen: '<path d="M4 20l4-1 11-11-3-3L5 16z"/>',
   search: '<circle cx="11" cy="11" r="7"/><path d="M20 20l-4-4"/>',
+  mail: '<rect x="3" y="5" width="18" height="14" rx="2"/><path d="M3 7l9 6 9-6"/>',
 };
 const svgI = (k, size = 20) => `<svg width="${size}" height="${size}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${ICON[k]}</svg>`;
 const initials = (name) => String(name || "?").trim().split(/[\s@.]+/).filter(Boolean).slice(-2).map(w => w[0]).join("").toUpperCase();
@@ -69,13 +70,13 @@ async function initPage({ active = "", requireLogin = false, requireAdmin = fals
   bar.className = "ab";
   bar.innerHTML = `<a class="logo" href="/"><i></i>KhảoSát AI</a>
     ${tab("/", "Trang chủ", "search")}
-    ${ME ? tab("/dashboard", "Khảo sát của tôi", "dashboard") + tab("/create?mode=tpl", "Thư viện mẫu", "templates") + tab("/answered", "Đã trả lời", "answered") : ""}
+    ${ME ? tab("/dashboard", "Khảo sát của tôi", "dashboard") + tab("/create?mode=tpl", "Thư viện mẫu", "templates") + tab("/answered", "Đã trả lời", "answered") + (ME.can_feedback ? tab("/feedback", "Hộp thư góp ý", "feedback") : "") : ""}
     ${ME?.is_admin ? tab("/admin", "Quản trị", "admin") : ""}
     <div class="ar">
       ${ME ? `<a class="btn ol small" href="/create">+ Tạo khảo sát</a>
         <div class="dd" id="userMenu"><span class="avt" tabindex="0" title="${esc(ME.name)}">${avatar(ME)}</span>
           <div class="dm2"><div class="who"><b>${esc(ME.name)}</b><span>${esc(ME.email)}</span></div>
-            <a href="/dashboard">Khảo sát của tôi</a><a href="/answered">Khảo sát đã trả lời</a>${ME.is_admin ? '<a href="/admin">Quản trị hệ thống</a>' : ""}
+            <a href="/dashboard">Khảo sát của tôi</a><a href="/answered">Khảo sát đã trả lời</a>${ME.can_feedback ? '<a href="/feedback">Hộp thư góp ý</a>' : ""}<a href="/my-feedback">Thư góp ý tôi đã gửi</a><a href="/account">Tài khoản, đổi mật khẩu</a>${ME.is_admin ? '<a href="/admin">Quản trị hệ thống</a>' : ""}
             <button id="navLogout">Đăng xuất</button></div></div>`
         : `<a class="lk" href="/login?next=${here}">Đăng nhập</a><a class="btn small" href="/register?next=${here}">Đăng ký miễn phí</a>`}
       ${ME || active === "search" ? `<button class="navtog" id="navTog" aria-label="Mở menu">☰</button>` : ""}
@@ -91,7 +92,7 @@ async function initPage({ active = "", requireLogin = false, requireAdmin = fals
     const main = document.querySelector("main"), app = document.createElement("div");
     app.className = "app";
     app.innerHTML = `<aside class="sd">${item("/dashboard", "list", "Khảo sát của tôi", "dashboard")}${item("/create", "plus", "Tạo khảo sát", "create")}
-      ${item("/create?mode=tpl", "tpl", "Thư viện mẫu", "templates")}${item("/answered", "check", "Đã trả lời", "answered")}
+      ${item("/create?mode=tpl", "tpl", "Thư viện mẫu", "templates")}${item("/answered", "check", "Đã trả lời", "answered")}${ME.can_feedback ? item("/feedback", "mail", "Hộp thư góp ý", "feedback") : ""}
       <div class="quota" id="sideQuota"></div></aside>`;
     main.before(app); main.classList.add("mc"); app.append(main);
     api("/api/my/quota").then(q => {
@@ -138,6 +139,17 @@ const fmtDuration = (sec) => {
   const m = Math.floor(sec / 60), s = sec % 60;
   return m ? `${m} phút ${String(s).padStart(2, "0")} giây` : `${s} giây`;
 };
+
+// Han chot khao sat: "con 3 ngay 4 gio" / "con 5 gio 20 phut"
+function fmtLeft(ts) {
+  const sec = ts - Date.now() / 1000;
+  if (sec <= 0) return "đã hết hạn";
+  const d = Math.floor(sec / 86400), h = Math.floor((sec % 86400) / 3600), m = Math.max(1, Math.floor((sec % 3600) / 60));
+  return d ? `còn ${d} ngày${h ? ` ${h} giờ` : ""}` : h ? `còn ${h} giờ${m ? ` ${m} phút` : ""}` : `còn ${m} phút`;
+}
+// <input type="datetime-local"> <-> giay (theo gio may nguoi dung)
+const toLocalInput = (ts) => { const d = new Date(ts * 1000); d.setMinutes(d.getMinutes() - d.getTimezoneOffset()); return d.toISOString().slice(0, 16); };
+const fromLocalInput = (v) => (v ? Math.floor(new Date(v).getTime() / 1000) : null);
 
 // Chi chuyen huong ve duong dan noi bo (chong open redirect)
 const safeNext = (n) => (n && n.startsWith("/") && !n.startsWith("//") && !n.startsWith("/\\") ? n : "/dashboard");
@@ -245,6 +257,108 @@ function renderStat(st, mode = "h") {
   if (st.texts) return st.texts.length ? `<div class="texts">${st.texts.map(t => `<div class="quote">“${esc(t)}”</div>`).join("")}</div>` : `<p class="muted">Chưa có ý kiến.</p>`;
   return "";
 }
+
+// ------------------------------------------------------ hop thu gop y ----
+const SAT = { 1: "Rất không hài lòng", 2: "Không hài lòng", 3: "Trung lập", 4: "Hài lòng", 5: "Rất hài lòng" };
+const SAT_EMO = { 1: "😠", 2: "🙁", 3: "😐", 4: "🙂", 5: "😄" };
+const SAT_COLOR = { 1: "#d9534f", 2: "#f08a4b", 3: "#9aa7b5", 4: "#7cc96b", 5: "#1fc16b" };
+const FB_STATUS = { new: "Mới", doing: "Đang xử lý", done: "Đã xử lý" };
+const satBadge = (k) => (k ? `<span class="satb s${k}" title="${SAT[k]}">${SAT_EMO[k]} ${SAT[k]}</span>` : `<span class="satb">Chưa chấm</span>`);
+const fmtDay = (d) => (d ? d.split("-").reverse().join("/") : "–");
+
+// Thanh xep chong ty le 5 muc hai long (dist: {1..5: so thu}). Bam vao doan -> data-sat
+function satStack(dist, extra = "") {
+  const total = [1, 2, 3, 4, 5].reduce((a, k) => a + (dist[k] || 0), 0);
+  if (!total) return `<div class="stk empty"><i style="width:100%"></i></div>`;
+  return `<div class="stk">${[1, 2, 3, 4, 5].filter(k => dist[k]).map(k => {
+    const p = 100 * dist[k] / total;
+    return `<i style="width:${p}%;background:${SAT_COLOR[k]}" data-sat="${k}" ${extra}
+      title="${SAT[k]}: ${dist[k]} thư (${pctText(p)}%)">${p >= 12 ? Math.round(p) + "%" : ""}</i>`;
+  }).join("")}</div>`;
+}
+
+// Bieu do + bao cao danh gia hop thu (dung chung cho trang Hop thu gop y va trang in bao cao)
+function weekLabel(t, unit) {
+  if (unit === "month") { const [y, m] = t.key.split("-"); return `${m}/${y}`; }
+  const [, m, d] = t.key.split("-"); return `Tuần ${d}/${m}`;
+}
+
+function fbChartsHtml(s, all) {
+  if (!s.n) return `<div class="card empty"><div class="ico">✉</div><p>Chưa có thư góp ý nào trong phạm vi và khoảng thời gian này.</p></div>`;
+  const meanK = s.mean ? Math.round(s.mean) : null;
+  let html = `<div class="stat-grid" style="margin-bottom:1rem">
+    <div class="stat"><div class="label">Số thư góp ý</div><div class="kpi">${fmtInt(s.n)}</div></div>
+    <div class="stat"><div class="label">Chỉ số hài lòng (1–5)</div><div class="kpi">${s.mean ?? "–"}${meanK ? ` <span style="font-size:1.4rem">${SAT_EMO[meanK]}</span>` : ""}</div></div>
+    <div class="stat"><div class="label">Thư tiêu cực (mức 1–2)</div><div class="kpi" style="color:${(s.neg_pct ?? 0) >= 50 ? "var(--bad)" : "var(--bd)"}">${s.neg_pct ?? "–"}${s.neg_pct !== null ? "%" : ""}</div></div>
+    <div class="stat"><div class="label">Đã chấm mức hài lòng</div><div class="kpi">${s.scored}<span class="muted" style="font-size:1rem">/${s.n}</span></div></div></div>`;
+  if (!s.scored) {
+    return html + `<div class="card empty"><p>Chưa có thư nào được chấm mức hài lòng. Bấm <b>✨ Phân tích bằng AI</b> để AI chấm từng thư và vẽ biểu đồ.</p></div>`;
+  }
+  if (s.scored < s.n) html += `<div class="notice">${s.n - s.scored} thư chưa được chấm (thư mới gửi sau lần phân tích trước). Bấm phân tích lại để chấm thêm.</div>`;
+
+  // 1. Phan bo
+  html += `<div class="qc"><div class="qh"><small>Biểu đồ 1 · Bấm vào một dòng để xem các thư</small></div><h3>Phân bố mức hài lòng</h3>` +
+    [1, 2, 3, 4, 5].map(k => {
+      const p = 100 * s.dist[k] / s.scored;
+      return `<div class="hr click" data-sat="${k}" title="${SAT[k]}: ${s.dist[k]} thư (${pctText(p)}%)"><span>${SAT_EMO[k]} ${SAT[k]}</span>
+        <div class="hb"><i style="width:${p}%;background:${SAT_COLOR[k]}"></i></div><b>${pctText(p)}% <small>(${s.dist[k]})</small></b></div>`;
+    }).join("") + `</div>`;
+
+  // 2. So sanh phong ban
+  if (all && s.by_box.length) {
+    const rated = s.by_box.filter(b => b.scored);
+    const lo = rated.length > 1 ? Math.min(...rated.map(b => b.mean)) : null, hi = rated.length > 1 ? Math.max(...rated.map(b => b.mean)) : null;
+    html += `<div class="qc"><div class="qh"><small>Biểu đồ 2 · Bấm vào tên phòng hoặc một đoạn màu để xem thư</small></div><h3>So sánh giữa các phòng ban</h3>
+      <div class="tbl-wrap"><table class="cmp"><thead><tr><th>Phòng ban</th><th class="n">Số thư</th><th class="n">Chỉ số</th><th class="n">Tiêu cực</th>
+        <th style="min-width:200px">Tỷ lệ 5 mức</th><th>Chủ đề nổi bật</th></tr></thead><tbody>` +
+      s.by_box.map(b => `<tr data-box="${b.id}"><td><a href="#letters" data-box-link="${b.id}">${esc(b.name)}</a></td><td class="n">${b.n}</td>
+        <td class="n ${b.scored && b.mean === lo && lo !== hi ? "lo" : b.scored && b.mean === hi && lo !== hi ? "hi" : ""}">${b.mean ?? "–"}${b.scored && b.mean === lo && lo !== hi ? " 🔴" : b.scored && b.mean === hi && lo !== hi ? " 🟢" : ""}</td>
+        <td class="n">${b.neg_pct === null ? "–" : b.neg_pct + "%"}</td><td>${b.scored ? satStack(b.dist) : '<span class="muted">chưa có</span>'}</td>
+        <td>${esc(b.top_topic || "–")}</td></tr>`).join("") +
+      `</tbody></table></div><p class="muted" style="margin-bottom:0">🔴 chỉ số thấp nhất · 🟢 cao nhất. Phòng ít thư thì con số dễ dao động, hãy xem kèm cột “Số thư”.</p></div>`;
+  }
+
+  // 3. Theo chu de
+  html += `<div class="qc"><div class="qh"><small>Biểu đồ ${all && s.by_box.length ? 3 : 2}</small></div><h3>Theo chủ đề</h3>
+    <div class="tbl-wrap"><table class="cmp"><thead><tr><th>Chủ đề</th><th class="n">Số thư</th><th class="n">Chỉ số</th><th class="n">Tiêu cực</th><th style="min-width:200px">Tỷ lệ 5 mức</th></tr></thead><tbody>` +
+    [...s.by_topic].sort((a, b) => b.n - a.n).map(t => `<tr data-topic="${t.key}"><td>${esc(t.label)}</td><td class="n">${t.n}</td><td class="n">${t.mean ?? "–"}</td>
+      <td class="n">${t.neg_pct === null ? "–" : t.neg_pct + "%"}</td><td>${t.scored ? satStack(t.dist) : '<span class="muted">chưa có</span>'}</td></tr>`).join("") +
+    `</tbody></table></div></div>`;
+
+  // 4. Xu huong
+  const tr = s.trend.filter(t => t.scored);
+  html += `<div class="qc"><div class="qh"><small>Biểu đồ ${all && s.by_box.length ? 4 : 3}</small></div><h3>Xu hướng chỉ số hài lòng theo ${s.unit === "month" ? "tháng" : "tuần"}</h3>` +
+    (tr.length ? `<div class="vch">${tr.map(t => `<div title="${weekLabel(t, s.unit)}: chỉ số ${t.mean}/5 (${t.scored} thư đã chấm)">
+        <b>${t.mean}</b><i style="height:${Math.max(2, 85 * t.mean / 5)}%;background:${SAT_COLOR[Math.round(t.mean)]}"></i><span>${weekLabel(t, s.unit)}<br>${t.scored} thư</span></div>`).join("")}</div>` +
+      (tr.length < 2 ? `<p class="muted" style="margin-bottom:0">Cần dữ liệu từ ít nhất 2 ${s.unit === "month" ? "tháng" : "tuần"} để thấy xu hướng.</p>` : "")
+      : `<p class="muted">Chưa có dữ liệu.</p>`) + `</div>`;
+  return html;
+}
+
+
+function fbReportHtml(a) {
+  const s = a.summary, r = s.retention_risk;
+  let html = `<h2 style="margin-bottom:.2rem">Đánh giá tình hình: ${esc(a.scope_name)}</h2>
+    <p class="muted" style="margin-top:0">${esc(a.period_label)} · ${a.n} thư (${a.scored} đã chấm) · Phân tích bởi <b>${esc(a.model)}</b> lúc ${fmtDate(a.at)}` +
+    (a.usage ? ` · ${fmtInt(a.usage.tokens)} token, ${a.usage.calls} lần gọi AI` : "") + `</p>`;
+  if (s.note) html += `<div class="notice warn">${esc(s.note)}</div>`;
+  html += `<div class="risk ${esc(r.level)}"><b>Mức nguy cơ nghỉ việc:</b><span class="lvl">${RISK[r.level] || "Không rõ"}</span>
+    <p>${esc(r.reason) || "Chưa đủ dữ liệu trong thư góp ý để đánh giá."}${evChips(r.evidence)}</p></div>`;
+  html += `<h3>Tổng quan</h3><p class="summary">${esc(s.overview)}</p>`;
+  if (s.focus) html += `<div class="notice warn"><b>Phòng cần chú ý nhất: ${esc(s.focus.name)}.</b> ${esc(s.focus.reason)}</div>`;
+  html += `<div class="actions-box"><h3>Việc nên làm ngay <span class="muted" style="font-weight:400">(30 ngày tới)</span></h3>${reportItems(s.quick_actions)}</div>`;
+  if (s.departments.length) html += `<h3>Vấn đề chính của từng phòng ban</h3><div class="tbl-wrap"><table><thead><tr><th>Phòng ban</th><th>Vấn đề chính</th></tr></thead><tbody>` +
+    s.departments.map(d => `<tr><td>${esc(d.name)}</td><td>${esc(d.main_issue)}</td></tr>`).join("") + `</tbody></table></div>`;
+  html += `<h3 class="sent-tieu_cuc">Vấn đề nổi bật <span class="muted" style="font-weight:400">(xếp theo mức nghiêm trọng)</span></h3>${reportItems(s.issues, true)}
+    <h3 class="sent-tich_cuc">Điểm tích cực</h3>${reportItems(s.positives)}`;
+  if (s.limitations) html += `<h3>Hạn chế của dữ liệu</h3><p class="muted" style="font-size:14px">${esc(s.limitations)}</p>`;
+  const q = Object.entries(a.quotes || {});
+  if (q.length) html += `<h3 style="margin-top:28px">Thư được trích dẫn</h3><p class="muted">Bấm vào mã như <span class="code">T12</span> ở trên để nhảy tới thư tương ứng.</p>` +
+    q.map(([code, t]) => `<div class="theme" id="ev-${esc(code)}"><div class="theme-head"><span><span class="code">${esc(code)}</span>${esc(t.box)} · ${esc(t.topic)}</span>
+      <span style="font-size:13px">${satBadge(t.sat)} · ${fmtDay(t.day)}</span></div><div class="quote" style="white-space:pre-wrap">${esc(t.text)}</div></div>`).join("");
+  return html;
+}
+
 
 // ------------------------------------------------------- bao cao AI ----
 const evChips = (ev) => ev && ev.length
