@@ -1,0 +1,52 @@
+# Tu dong kiem thu va deploy len Cloudflare Pages.
+# - Pull Request vao main: chi chay kiem thu (khong deploy).
+# - Code moi tren main (merge PR): chay kiem thu, dat thi deploy len https://khaosat-ai-490.pages.dev
+# Can 2 secret tren GitHub (Settings > Secrets and variables > Actions):
+#   CLOUDFLARE_API_TOKEN  : token Cloudflare co quyen "Cloudflare Pages: Edit"
+#   CLOUDFLARE_ACCOUNT_ID : ma tai khoan Cloudflare
+name: Kiem thu va deploy
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    name: Kiem thu
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+      - run: npm ci
+      - run: npm test
+
+  deploy:
+    name: Deploy len Cloudflare
+    needs: test
+    if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    # Khong cho 2 lan deploy chay cung luc; lan moi nhat thang
+    concurrency:
+      group: deploy-production
+      cancel-in-progress: false
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+      - run: npm ci
+      - name: Deploy
+        run: npx wrangler pages deploy --project-name khaosat-ai --branch main --commit-hash "$GITHUB_SHA" --commit-dirty=true
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
