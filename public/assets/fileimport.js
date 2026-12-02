@@ -1,0 +1,379 @@
+// Doc file Excel / CSV ngay trong trinh duyet, tu nhan dien kieu cot va tinh thong ke bang code (khong dung AI).
+// Dung chung cho: (1) "Tai file khao sat len" o trang Khao sat cua toi, (2) trang "Phan tich ket qua".
+// Gan vao globalThis.FileImport de dung duoc ca trong trinh duyet lan khi kiem thu bang Node.
+(function () {
+  "use strict";
+  const LIMITS = { rows: 5000, cols: 200, cell: 2000, bytes: 10 * 1024 * 1024 };
+  const MIN_GROUP = 8; // nhom < 8 nguoi: chi hien so lieu, AI khong ket luan (giong phan tich khao sat)
+  const SHEETJS = "https://cdnjs.cloudflare.com/ajax/libs/xlsx/0.18.5/xlsx.full.min.js";
+
+  // Bo dau tieng Viet + chu thuong
+  const nrm = (t) => String(t ?? "").normalize("NFD").replace(/[̀-ͯ]/g, "").toLowerCase().replace(/đ/g, "d").replace(/\s+/g, " ").trim();
+  const r2 = (x) => Math.round(x * 100) / 100;
+  const avg = (a) => a.reduce((s, x) => s + x, 0) / a.length;
+  const isDate = (v) => Object.prototype.toString.call(v) === "[object Date]";
+
+  // ---------------------------------------------------------------- doc file ----
+  let sheetjs = null;
+  function loadSheetJS() {
+    if (globalThis.XLSX) return Promise.resolve(globalThis.XLSX);
+    if (!sheetjs) {
+      sheetjs = new Promise((resolve, reject) => {
+        const s = document.createElement("script");
+        s.src = SHEETJS;
+        s.onload = () => resolve(globalThis.XLSX);
+        s.onerror = () => { sheetjs = null; reject(new Error("Không tải được thư viện đọc Excel. Kiểm tra kết nối mạng rồi thử lại.")); };
+        document.head.append(s);
+      });
+    }
+    return sheetjs;
+  }
+
+  // -> [{ name, rows: mang 2 chieu }] (moi sheet mot phan tu)
+  async function readFile(file) {
+    if (!file) throw new Error("Chưa chọn file.");
+    if (file.size > LIMITS.bytes) throw new Error("File quá lớn (tối đa 10 MB).");
+    const name = file.name || "file";
+    if (/\.txt$/i.test(name)) {
+      const lines = (await file.text()).split(/\r?\n/).map(l => l.trim()).filter(Boolean);
+      return [{ name: "Văn bản", rows: lines.map(l => [l]) }];
+    }
+    if (!/\.(xlsx|xlsm|xls|csv|tsv)$/i.test(name)) throw new Error("Chỉ nhận file Excel (.xlsx, .xls), .csv hoặc .txt.");
+    const XLSX = await loadSheetJS();
+    let wb;
+    try {
+      wb = /\.(csv|tsv)$/i.test(name) ? XLSX.read(await file.text(), { type: "string", cellDates: true })
+        : XLSX.read(await file.arrayBuffer(), { type: "array", cellDates: true });
+    } catch { throw new Error("Không đọc được file. File có thể bị hỏng hoặc có mật khẩu."); }
+    const sheets = wb.SheetNames.map(n => ({ name: n, rows: XLSX.utils.sheet_to_json(wb.Sheets[n], { header: 1, defval: "", raw: true, blankrows: false }) }));
+    if (!sheets.length) throw new Error("File không có trang tính nào.");
+    return sheets;
+  }
+
+  async function downloadTemplate() {
+    const XLSX = await loadSheetJS();
+    const L = ["Rất không đồng ý", "Không đồng ý", "Phân vân", "Đồng ý", "Hoàn toàn đồng ý"];
+    const head = ["Dấu thời gian", "Phần A. Mức độ hài lòng [Tôi hài lòng với chất lượng sản phẩm.]", "Phần A. Mức độ hài lòng [Tôi hài lòng với giá cả sản phẩm.]",
+      "Phần A. Mức độ hài lòng [Tôi sẽ giới thiệu sản phẩm cho người khác.]", "Phần B. Mức độ quan tâm (thang 1–7) [Mức quan tâm đến khuyến mãi]",
+      "Bạn thuộc nhóm tuổi nào?", "Bạn quan tâm đến yếu tố nào? (chọn nhiều)", "Bạn muốn góp ý điều gì thêm?"];
+    const ages = ["Dưới 25 tuổi", "25–35 tuổi", "Trên 35 tuổi"], opts = ["Giá, Chất lượng", "Chất lượng", "Giá, Khuyến mãi, Thương hiệu"];
+    const rows = [head];
+    for (let i = 0; i < 8; i++) {
+      rows.push([`2026-12-0${(i % 5) + 1} 09:${10 + i}:00`, L[(i + 3) % 5], L[(i + 1) % 5], L[(i + 4) % 5], (i % 7) + 1, ages[i % 3], opts[i % 3], i % 2 ? "Giá nên thấp hơn" : "Hài lòng"]);
+    }
+    const guide = [["Hướng dẫn"], ["Dòng 1 của trang đầu tiên là tiêu đề (nội dung câu hỏi). Mỗi dòng bên dưới là câu trả lời của một người."],
+      ["Thang đo tùy ý: chữ (Đồng ý, Hài lòng…), số (1–5, 1–7, 0–10) hoặc dạng \"1 - Rất tệ\". Số câu hỏi và số người trả lời không giới hạn trong 200 cột × 5.000 dòng."],
+      ["Câu nhiều lựa chọn: các lựa chọn cách nhau bằng dấu phẩy hoặc chấm phẩy trong cùng một ô (như xuất từ Google Forms)."],
+      ["Tiêu đề dạng \"Tên phần [Nội dung câu]\" sẽ được gom thành một nhóm câu hỏi để tính điểm trung bình nhóm."],
+      ["Cột thời gian, email, họ tên, số điện thoại được tự động bỏ qua và không gửi cho AI."]];
+    const wb = XLSX.utils.book_new();
+    XLSX.utils.book_append_sheet(wb, XLSX.utils.aoa_to_sheet(rows), "Kết quả");
+    XLSX.utils.book_append_sheet(wb, XLSX.utils.aoa_to_sheet(guide), "Hướng dẫn");
+    XLSX.writeFile(wb, "mau-ket-qua-khao-sat.xlsx");
+  }
+
+  // ------------------------------------------------------------- lam sach bang ----
+  function cell(v) {
+    if (v === null || v === undefined) return "";
+    if (isDate(v)) return isNaN(v) ? "" : v.toISOString();
+    if (typeof v === "number") return Number.isFinite(v) ? v : "";
+    if (typeof v === "boolean") return v ? "Có" : "Không";
+    return String(v).replace(/\r\n/g, "\n").trim().slice(0, LIMITS.cell);
+  }
+
+  // Dong dau = tieu de (cau hoi), cac dong sau = moi dong mot nguoi tra loi
+  function parseTable(aoa) {
+    const rows = (aoa || []).map(r => (Array.isArray(r) ? r : []).map(cell));
+    while (rows.length && rows[0].every(c => c === "")) rows.shift();
+    if (rows.length < 2) throw new Error("File cần có dòng tiêu đề (các câu hỏi) ở dòng đầu và ít nhất 1 dòng trả lời bên dưới.");
+    let width = 0;
+    for (const r of rows) if (r.length > width) width = r.length;
+    const pad = (r) => Array.from({ length: width }, (_, j) => (r[j] === undefined ? "" : r[j]));
+    const head = pad(rows[0]), data = rows.slice(1).map(pad).filter(r => r.some(c => c !== ""));
+    if (!data.length) throw new Error("Không thấy dòng trả lời nào bên dưới dòng tiêu đề.");
+    const keep = head.map((h, j) => h !== "" || data.some(r => r[j] !== ""));
+    const headers = head.map((h, j) => (h === "" ? `Cột ${j + 1}` : String(h))).filter((_, j) => keep[j]);
+    const out = data.map(r => r.filter((_, j) => keep[j]));
+    if (headers.length > LIMITS.cols) throw new Error(`File có ${headers.length} cột, tối đa ${LIMITS.cols} cột.`);
+    if (out.length > LIMITS.rows) throw new Error(`File có ${out.length} dòng trả lời, tối đa ${LIMITS.rows} dòng.`);
+    return { headers, rows: out };
+  }
+
+  // ------------------------------------------------------------- nhan dien cot ----
+  const LIK = {
+    1: ["hoan toan khong dong y", "rat khong dong y", "hoan toan khong hai long", "rat khong hai long", "khong bao gio", "rat khong quan trong", "rat khong thuong xuyen",
+      "strongly disagree", "very dissatisfied", "never", "rat thap", "rat te", "rat kem", "rat yeu", "rat khong tot"],
+    2: ["khong dong y", "khong hai long", "hiem khi", "khong quan trong", "it quan trong", "disagree", "dissatisfied", "rarely", "thap", "te", "kem", "yeu", "khong tot", "it khi"],
+    3: ["phan van", "trung lap", "binh thuong", "khong y kien", "khong co y kien", "thinh thoang", "neutral", "sometimes", "trung binh", "tam duoc", "tam on", "khong chac", "tuong doi"],
+    4: ["dong y", "hai long", "thuong xuyen", "quan trong", "agree", "satisfied", "often", "cao", "tot", "kha", "kha tot"],
+    5: ["hoan toan dong y", "rat dong y", "rat hai long", "hoan toan hai long", "luon luon", "rat quan trong", "strongly agree", "very satisfied", "always", "rat cao", "rat tot", "xuat sac", "rat thuong xuyen"],
+  };
+  const LIK_MAP = new Map();
+  for (const [s, arr] of Object.entries(LIK)) for (const l of arr) LIK_MAP.set(l, +s);
+
+  const PERSONAL_RE = /(^|[^a-z0-9])(dau thoi gian|timestamp|e-?mail|ho va ten|ho ten|so dien thoai|dien thoai|sdt|phone|zalo|cccd|stt|submitted)([^a-z0-9]|$)/;
+  const PERSONAL_EXACT = new Set(["ten", "name", "id", "ma so", "thoi gian", "ngay", "ngay gui", "ten cua ban"]);
+  const skipByHeader = (h) => { const n = nrm(h); return PERSONAL_EXACT.has(n) || (n.length <= 28 && PERSONAL_RE.test(n)); };
+
+  const isNum = (v) => typeof v === "number" || (typeof v === "string" && /^-?\d+([.,]\d+)?$/.test(v));
+  const toNum = (v) => (typeof v === "number" ? v : parseFloat(v.replace(",", ".")));
+  const isDateish = (v) => typeof v === "string" && (/^\d{4}-\d{2}-\d{2}([T ]\d{1,2}:\d{2}(:\d{2})?(\.\d+)?Z?)?$/.test(v)
+    || /^\d{1,2}[/.-]\d{1,2}[/.-]\d{2,4}([ T]\d{1,2}:\d{2}(:\d{2})?)?$/.test(v));
+  const isEmail = (v) => typeof v === "string" && /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(v);
+
+  // Quy diem ve 5: 1 + (v - lo) * 4 / (hi - lo)
+  const to5 = (v, lo, hi) => 1 + ((v - lo) * 4) / (hi - lo);
+
+  // Thang diem co thu tu: "1 - Rat te", "Dong y", ... -> { scores: Map(nhan -> diem), lo, hi } hoac null
+  function likertInfo(vals) {
+    const strs = vals.map(String);
+    const distinct = [...new Set(strs)];
+    if (distinct.length < 2 || distinct.length > 12) return null;
+    const lead = /^(\d{1,2})\s*[-–—:.)=]\s*[^\d\s]/;
+    const leadHit = strs.filter(v => lead.test(v)).length;
+    if (leadHit / strs.length >= 0.8) {
+      const scores = new Map();
+      for (const l of distinct) { const m = lead.exec(l); if (m) scores.set(l, +m[1]); }
+      const nums = [...scores.values()];
+      const mx = Math.max(...nums), mn = Math.min(...nums);
+      if (mx > mn) return { scores, lo: mn >= 1 ? 1 : 0, hi: mx };
+    }
+    const dictHit = strs.filter(v => LIK_MAP.has(nrm(v))).length;
+    if (dictHit / strs.length >= 0.8) {
+      const scores = new Map();
+      for (const l of distinct) if (LIK_MAP.has(nrm(l))) scores.set(l, LIK_MAP.get(nrm(l)));
+      if (new Set(scores.values()).size >= 2) return { scores, lo: 1, hi: 5 };
+    }
+    return null;
+  }
+
+  // Khoang thang diem cua cot so nguyen nho (1-5, 1-7, 1-10, 0-10); null neu la so lien tuc.
+  // Tieu de co ghi "(1-7)", "thang 0-10"... thi uu tien khoang do (neu du lieu nam trong khoang).
+  function scaleRange(nums, header = "") {
+    if (!nums.length || !nums.every(Number.isInteger)) return null;
+    const mn = Math.min(...nums), mx = Math.max(...nums);
+    const m = /(?:^|[^\d])(\d{1,2})\s*(?:[-–—]|đến|den)\s*(\d{1,2})(?!\d)/.exec(String(header));
+    if (m && [0, 1].includes(+m[1]) && [5, 7, 10].includes(+m[2]) && mn >= +m[1] && mx <= +m[2]) return [+m[1], +m[2]];
+    if (mn < 0 || mx > 10) return null;
+    if (mx <= 5) return mn >= 1 ? [1, 5] : [0, 5];
+    if (mx <= 7) return mn >= 1 ? [1, 7] : null;
+    return mn >= 1 ? [1, 10] : [0, 10];
+  }
+
+  // Tach o "A, B; C" thanh cac lua chon, khong tach dau phay trong ngoac
+  function splitMulti(v) {
+    const out = []; let depth = 0, cur = "";
+    for (const ch of String(v)) {
+      if (ch === "(" || ch === "[") depth++;
+      else if (ch === ")" || ch === "]") depth = Math.max(0, depth - 1);
+      if (depth === 0 && (ch === ";" || ch === "," || ch === "\n")) { if (cur.trim()) out.push(cur.trim()); cur = ""; } else cur += ch;
+    }
+    if (cur.trim()) out.push(cur.trim());
+    return out;
+  }
+
+  function inferColumn(table, header, j) {
+    const vals = table.rows.map(r => r[j]).filter(v => v !== "");
+    const strs = vals.map(String);
+    const set = new Set(strs);
+    const col = { idx: j, header, group: "", label: header, answered: vals.length, distinct: set.size,
+      sample: [...set].slice(0, 4).map(x => x.slice(0, 40)), likert: likertInfo(vals), kind: "text", reason: "" };
+    const set_ = (kind, reason) => { col.kind = kind; col.reason = reason; return col; };
+    const n = vals.length;
+    if (skipByHeader(header)) return set_("skip", "Cột thời gian / thông tin cá nhân (không phân tích, không gửi cho AI)");
+    if (!n) return set_("skip", "Cột trống");
+    if (vals.filter(isDateish).length / n >= 0.8) return set_("skip", "Cột ngày giờ");
+    if (vals.filter(isEmail).length / n >= 0.6) return set_("skip", "Cột email (không gửi cho AI)");
+    const nums = vals.filter(isNum);
+    if (nums.length / n >= 0.9) {
+      const digits = strs.every(s => /^\d{7,}$/.test(s));
+      if (n > 20 && set.size / n > 0.9 && digits) return set_("skip", "Giống số điện thoại / mã định danh");
+      return set_("numeric", "Dữ liệu dạng số");
+    }
+    if (col.likert) return set_("likert", "Thang đo có thứ tự");
+    const parts = strs.map(splitMulti), tok = parts.flat(), tokSet = new Set(tok);
+    if (parts.filter(p => p.length > 1).length / n >= 0.15 && tokSet.size >= 2 && tokSet.size <= 30
+      && tok.length / tokSet.size >= 2 && set.size > tokSet.size) return set_("multi", "Nhiều lựa chọn trong một ô");
+    const avgLen = strs.reduce((s, x) => s + x.length, 0) / n;
+    if (set.size <= 25 && set.size <= Math.max(3, n * 0.5) && avgLen <= 80) return set_("choice", "Chọn một đáp án");
+    return set_("text", "Câu trả lời tự do");
+  }
+
+  // -> mang cot { idx, header, group, label, kind, reason, answered, distinct, sample, likert }
+  function infer(table) {
+    const cols = table.headers.map((h, j) => inferColumn(table, h, j));
+    const re = /^(.*?)\s*\[(.+)\]\s*$/, cnt = new Map();
+    for (const c of cols) { const m = re.exec(c.header); if (m && m[1].trim()) cnt.set(m[1].trim(), (cnt.get(m[1].trim()) || 0) + 1); }
+    for (const c of cols) {
+      const m = re.exec(c.header);
+      if (m && m[1].trim() && cnt.get(m[1].trim()) >= 2) { c.group = m[1].trim(); c.label = m[2].trim(); }
+    }
+    return cols;
+  }
+
+  const segmentCandidates = (cols) => cols.filter(c => c.kind === "choice" && c.distinct >= 2 && c.distinct <= 10);
+
+  // ------------------------------------------------------------------ thong ke ----
+  const variance = (a) => { const m = avg(a); return a.reduce((s, x) => s + (x - m) ** 2, 0) / (a.length - 1); };
+  function cronbach(mat) {
+    const k = mat[0]?.length || 0;
+    if (k < 2 || mat.length < 5) return null;
+    const total = variance(mat.map(r => r.reduce((a, b) => a + b, 0)));
+    if (!(total > 0)) return null;
+    let sum = 0;
+    for (let j = 0; j < k; j++) sum += variance(mat.map(r => r[j]));
+    return r2((k / (k - 1)) * (1 - sum / total));
+  }
+  const countMap = (arr) => { const m = new Map(); for (const v of arr) m.set(v, (m.get(v) || 0) + 1); return m; };
+  const topDist = (m, max = 30) => {
+    const all = [...m.entries()].sort((a, b) => b[1] - a[1]);
+    if (all.length <= max) return all.map(([l, c]) => [l, c, null]);
+    const rest = all.slice(max).reduce((s, [, c]) => s + c, 0);
+    return [...all.slice(0, max).map(([l, c]) => [l, c, null]), [`Khác (${all.length - max} lựa chọn)`, rest, null]];
+  };
+  const fmt = (x) => String(r2(x));
+
+  function analyze(table, columns, opts = {}) {
+    const N = table.rows.length;
+    const stats = [], scored = [], skipped = [];
+    let seq = 0;
+    for (const c of columns) {
+      if (c.kind === "skip") { skipped.push({ idx: c.idx, header: c.header, reason: c.reason }); continue; }
+      const present = table.rows.map(r => r[c.idx]).filter(v => v !== "");
+      if (!present.length) { skipped.push({ idx: c.idx, header: c.header, reason: "Không có câu trả lời" }); continue; }
+      let kind = c.kind;
+      if (kind === "likert" && !c.likert) kind = "choice";
+      let nums = [];
+      if (kind === "numeric") { nums = present.filter(isNum).map(toNum); if (!nums.length) kind = "choice"; }
+      const st = { id: `q${++seq}`, idx: c.idx, question: c.label, group: c.group, kind, answered: kind === "numeric" ? nums.length : present.length };
+      let get = null;
+      if (kind === "likert") {
+        const { scores, lo, hi } = c.likert, strs = present.map(String), cnt = countMap(strs);
+        const labels = [...cnt.keys()].sort((a, b) => (scores.has(a) ? scores.get(a) : 1e9) - (scores.has(b) ? scores.get(b) : 1e9));
+        st.dist = labels.map(l => [l, cnt.get(l), scores.has(l) ? r2(to5(scores.get(l), lo, hi)) : null]);
+        const sc = strs.filter(v => scores.has(v)).map(v => scores.get(v));
+        st.scale = [lo, hi];
+        if (sc.length) {
+          st.mean = r2(avg(sc));
+          st.high_pct = Math.round(100 * sc.filter(v => to5(v, lo, hi) >= 4).length / sc.length);
+          st.low_pct = Math.round(100 * sc.filter(v => to5(v, lo, hi) <= 2).length / sc.length);
+          get = (row) => { const v = row[c.idx]; return v !== "" && scores.has(String(v)) ? to5(scores.get(String(v)), lo, hi) : null; };
+        }
+      } else if (kind === "numeric") {
+        const sorted = [...nums].sort((a, b) => a - b), mid = sorted.length >> 1;
+        st.mean = r2(avg(nums)); st.min = sorted[0]; st.max = sorted[sorted.length - 1];
+        st.median = sorted.length % 2 ? sorted[mid] : r2((sorted[mid - 1] + sorted[mid]) / 2);
+        st.sd = nums.length > 1 ? r2(Math.sqrt(variance(nums))) : 0;
+        const range = scaleRange(nums, c.header);
+        if (nums.every(Number.isInteger) && st.max - st.min <= 10) {
+          const cnt = countMap(nums);
+          st.dist = [...cnt.keys()].sort((a, b) => a - b).map(v => [String(v), cnt.get(v), range ? r2(to5(v, range[0], range[1])) : null]);
+        } else if (st.max > st.min) {
+          const bins = Array.from({ length: 6 }, () => 0), w = (st.max - st.min) / 6;
+          for (const v of nums) bins[Math.min(5, Math.floor((v - st.min) / w))]++;
+          st.dist = bins.map((c, i) => [`${fmt(st.min + i * w)}–${fmt(st.min + (i + 1) * w)}`, c, null]);
+        } else st.dist = [[String(st.min), nums.length, null]];
+        if (range) {
+          st.scale = range;
+          st.high_pct = Math.round(100 * nums.filter(v => to5(v, range[0], range[1]) >= 4).length / nums.length);
+          st.low_pct = Math.round(100 * nums.filter(v => to5(v, range[0], range[1]) <= 2).length / nums.length);
+          get = (row) => (isNum(row[c.idx]) ? to5(toNum(row[c.idx]), range[0], range[1]) : null);
+        }
+      } else if (kind === "multi") {
+        st.dist = topDist(countMap(present.flatMap(v => [...new Set(splitMulti(v))])));
+      } else if (kind === "choice") {
+        st.dist = topDist(countMap(present.map(String)));
+      } else {
+        st.kind = "text";
+        st.texts = present.map(String);
+      }
+      stats.push(st);
+      if (get && st.mean !== undefined) { st.mean5 = r2(to5(st.mean, st.scale[0], st.scale[1])); scored.push({ st, get }); }
+    }
+
+    // Diem tong hop moi nguoi (quy ve thang 5)
+    const comp = table.rows.map(row => { const v = scored.map(s => s.get(row)).filter(x => x !== null); return v.length ? avg(v) : null; });
+    const compOk = comp.filter(x => x !== null);
+    const overall = scored.length ? { mean: r2(avg(compOk)), items: scored.length } : null;
+
+    // Nhom cau hoi (tieu de dang "Ten phan [Noi dung]") + he so Cronbach alpha
+    const byGroup = new Map();
+    for (const s of scored) if (s.st.group) { if (!byGroup.has(s.st.group)) byGroup.set(s.st.group, []); byGroup.get(s.st.group).push(s); }
+    const sections = [];
+    for (const [name, items] of byGroup) {
+      if (items.length < 2) continue;
+      const mat = table.rows.map(row => items.map(s => s.get(row))).filter(r => r.every(x => x !== null));
+      sections.push({ id: `S${sections.length + 1}`, name, items: items.length, mean: r2(avg(items.map(s => s.st.mean5))), alpha: cronbach(mat), _items: items });
+    }
+
+    // So sanh giua cac nhom nguoi tra loi
+    let segments = null;
+    const sc = opts.segIdx !== null && opts.segIdx !== undefined ? columns.find(c => c.idx === opts.segIdx) : null;
+    if (sc) {
+      const cnt = countMap(table.rows.map(r => r[sc.idx]).filter(v => v !== "").map(String));
+      const names = [...cnt.entries()].sort((a, b) => b[1] - a[1]).slice(0, 12).map(([k]) => k);
+      if (names.length >= 2) {
+        const parts = sections.length ? sections.map(s => ({ id: s.id, name: s.name, items: s._items }))
+          : scored.length <= 12 ? scored.map(s => ({ id: s.st.id, name: s.st.question, items: [s] })) : [];
+        const groups = names.map(g => {
+          const rowsIdx = []; table.rows.forEach((r, i) => { if (String(r[sc.idx]) === g) rowsIdx.push(i); });
+          const idx = rowsIdx.map(i => comp[i]).filter(x => x !== null);
+          const values = {};
+          for (const p of parts) {
+            const per = rowsIdx.map(i => { const v = p.items.map(s => s.get(table.rows[i])).filter(x => x !== null); return v.length ? avg(v) : null; }).filter(x => x !== null);
+            if (per.length) values[p.id] = r2(avg(per));
+          }
+          return { group: g, n: rowsIdx.length, index: idx.length ? r2(avg(idx)) : null, enough: rowsIdx.length >= MIN_GROUP, values };
+        });
+        segments = { idx: sc.idx, question: sc.label, min_group: MIN_GROUP, cols: parts.map(p => ({ id: p.id, name: p.name })), groups };
+      }
+    }
+    return { n: N, stats, sections: sections.map(({ _items, ...s }) => s), overall, segments, skipped };
+  }
+
+  // ---------------------------------------- tom tat file cho "Tao khao sat tu file" ----
+  const KIND_VI = { likert: "thang đo có thứ tự", numeric: "số", choice: "chọn một", multi: "chọn nhiều", text: "câu hỏi mở (trả lời tự do)" };
+  function describeCol(table, c, i) {
+    const head = `Cột ${i + 1}: "${c.header.slice(0, 250)}"`;
+    if (c.kind === "skip") return head + " — (thời gian / thông tin cá nhân / trống, bỏ qua)";
+    const vals = table.rows.map(r => r[c.idx]).filter(v => v !== "");
+    const short = (x) => String(x).slice(0, 80);
+    if (c.kind === "likert" && c.likert) {
+      const order = [...new Set(vals.map(String))].sort((a, b) => (c.likert.scores.get(a) ?? 1e9) - (c.likert.scores.get(b) ?? 1e9));
+      return `${head} — ${KIND_VI.likert}, các mức từ thấp đến cao: ${order.slice(0, 12).map(short).join(" < ")}`;
+    }
+    if (c.kind === "numeric") {
+      const nums = vals.filter(isNum).map(toNum);
+      return `${head} — ${KIND_VI.numeric}, từ ${Math.min(...nums)} đến ${Math.max(...nums)}`;
+    }
+    if (c.kind === "choice" || c.kind === "multi") {
+      const m = c.kind === "multi" ? countMap(vals.flatMap(v => [...new Set(splitMulti(v))])) : countMap(vals.map(String));
+      const list = [...m.entries()].sort((a, b) => b[1] - a[1]).slice(0, 14).map(([l]) => short(l));
+      return `${head} — ${KIND_VI[c.kind]}, các lựa chọn xuất hiện: ${list.join(" | ")}`;
+    }
+    return `${head} — ${KIND_VI.text}`;
+  }
+
+  // Chuyen toan bo file thanh doan van ban gui AI. Cot thoi gian / ca nhan bi che.
+  function digest(sheets, filename) {
+    const parts = [`Tên file: ${filename || "(không rõ)"}`];
+    for (const sh of (sheets || []).slice(0, 5)) {
+      let table;
+      try { table = parseTable(sh.rows); } catch {
+        const lines = (sh.rows || []).slice(0, 300).map(r => (Array.isArray(r) ? r : []).map(cell).filter(x => x !== "").join(" | ")).filter(Boolean);
+        if (lines.length) parts.push(`\n### Trang "${sh.name}" (văn bản)\n${lines.join("\n")}`);
+        continue;
+      }
+      const cols = infer(table);
+      parts.push(`\n### Trang "${sh.name}": ${table.rows.length} dòng dữ liệu, ${cols.length} cột. Dòng đầu là tiêu đề.`);
+      cols.forEach((c, i) => parts.push(describeCol(table, c, i)));
+      if (table.rows.length <= 200 && table.headers.length <= 15) {
+        const mask = (r) => r.map((v, j) => (cols[j].kind === "skip" ? "" : String(v).slice(0, 150))).join(" | ");
+        parts.push("Các dòng dữ liệu:", table.headers.join(" | "), ...table.rows.slice(0, 120).map(mask));
+      }
+    }
+    return parts.join("\n").slice(0, 15000);
+  }
+
+  globalThis.FileImport = { LIMITS, MIN_GROUP, nrm, readFile, loadSheetJS, downloadTemplate, parseTable, infer, analyze, segmentCandidates, digest, splitMulti };
+})();

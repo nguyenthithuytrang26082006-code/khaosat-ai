@@ -1,0 +1,67 @@
+// Kiem thu doc file + thong ke + lam sach phia may chu (khong can jsdom / mang).
+import assert from "node:assert/strict";
+import fs from "node:fs";
+import "../public/assets/fileimport.js";
+import { sanitizeFileStats, describeFileStats, cleanTexts } from "../src/fileanalysis.js";
+const FI = globalThis.FileImport;
+
+// ---- 1. file mau that (neu co): chuyen xlsx -> json bang python truoc
+const sample = process.env.SAMPLE_JSON;
+if (sample && fs.existsSync(sample)) {
+  const sheets = JSON.parse(fs.readFileSync(sample, "utf8"));
+  const t = FI.parseTable(sheets[0].rows), cols = FI.infer(t);
+  assert.equal(cols[0].kind, "skip", "Dấu thời gian bị bỏ qua");
+  const lik = cols.filter(c => c.kind === "likert").length;
+  console.log(`  file mẫu: ${t.rows.length} người, ${cols.length} cột, ${lik} thang đo, loại:`, cols.map(c => c.kind[0]).join(""));
+  assert.ok(lik >= 30, "nhận ra các câu thang đo");
+  const a = FI.analyze(t, cols, { segIdx: cols.find(c => c.kind === "choice")?.idx });
+  assert.equal(a.n, t.rows.length);
+  assert.ok(a.sections.length >= 4 && a.sections.every(s => s.mean >= 1 && s.mean <= 5), "nhóm Phần A–E");
+  assert.ok(a.overall.mean >= 1 && a.overall.mean <= 5);
+  const san = sanitizeFileStats(JSON.parse(JSON.stringify(a)));
+  assert.equal(san.n, a.n);
+  const txt = describeFileStats(san);
+  assert.ok(!/@/.test(txt) && txt.length < 60000, "mô tả gọn, không có email");
+  console.log("  điểm tổng hợp", a.overall.mean, "| nhóm", a.sections.map(s => `${s.name.slice(0, 8)}=${s.mean}/α${s.alpha}`).join(", "));
+  const d = FI.digest(sheets, "mau.xlsx");
+  assert.ok(d.length <= 15000 && !/\d{4}-\d{2}-\d{2}T/.test(d), "digest không chứa thời gian");
+}
+
+// ---- 2. thang do khac nhau, so nguoi khac nhau, cot tuy y
+const L7 = [1, 2, 3, 4, 5, 6, 7], names = ["An", "Bình", "Chi", "Dũng", "Em", "Phúc", "Giang", "Hà", "Khoa", "Lan", "Minh", "Nam"];
+const head = ["Timestamp", "Email", "Họ và tên", "Hài lòng chung (1-7)", "Khuyên dùng 0-10", "1 - Rất tệ / 5 - Rất tốt", "Phòng ban", "Kênh biết đến (chọn nhiều)", "Góp ý"];
+const mk = (n) => [head, ...Array.from({ length: n }, (_, i) => [`2026-12-01 10:${String(i % 60).padStart(2, "0")}:00`, `u${i}@x.vn`, names[i % 12],
+  L7[i % 7], i % 11, `${(i % 5) + 1} - mức`, ["Kinh doanh", "Kỹ thuật", "Nhân sự"][i % 3], ["Facebook, Zalo", "Bạn bè (người quen), Zalo", "Google"][i % 3], i % 4 ? "Giá cao quá" : "Tạm ổn"])];
+for (const n of [1, 3, 10, 200]) {
+  const t = FI.parseTable(mk(n)), cols = FI.infer(t), k = Object.fromEntries(cols.map(c => [c.header.slice(0, 6), c.kind]));
+  assert.equal(k.Timest, "skip"); assert.equal(k.Email, "skip"); assert.equal(k["Họ và "], "skip");
+  assert.equal(k["Hài lò"], "numeric"); assert.equal(k["Phòng "], n >= 6 ? "choice" : k["Phòng "]);
+  const a = FI.analyze(t, cols, { segIdx: cols.find(c => c.header === "Phòng ban").idx });
+  assert.equal(a.n, n);
+  const hl = a.stats.find(s => s.question.startsWith("Hài lòng"));
+  assert.deepEqual(hl.scale, [1, 7], "thang 1-7 nhận đúng");
+  const nps = a.stats.find(s => s.question.startsWith("Khuyên"));
+  if (n >= 11) assert.deepEqual(nps.scale, [0, 10]);
+  const san = sanitizeFileStats(a);
+  assert.equal(san.n, n);
+  assert.ok(a.skipped.length >= 3);
+  JSON.stringify(a);
+}
+// dau phay trong ngoac khong tach
+assert.deepEqual(FI.splitMulti("Bạn bè (người quen, đồng nghiệp), Zalo; Google"), ["Bạn bè (người quen, đồng nghiệp)", "Zalo", "Google"]);
+// nhom < 8 nguoi bi danh dau
+{ const t = FI.parseTable(mk(20)), cols = FI.infer(t), a = FI.analyze(t, cols, { segIdx: cols.find(c => c.header === "Phòng ban").idx });
+  assert.ok(a.segments.groups.every(g => g.enough === (g.n >= 8)) && a.segments.groups.length === 3); }
+// loi file
+assert.throws(() => FI.parseTable([["a", "b"]]), /ít nhất 1 dòng/);
+assert.throws(() => FI.parseTable([]), /dòng tiêu đề/);
+// chuoi Likert chu + khong chuoi nao cung nhan
+{ const rows = [["Tôi hài lòng"], ...["Đồng ý", "Rất đồng ý", "Phân vân", "Không đồng ý", "Hoàn toàn đồng ý", "Đồng ý"].map(v => [v])];
+  const t = FI.parseTable(rows), c = FI.infer(t)[0]; assert.equal(c.kind, "likert");
+  const a = FI.analyze(t, [c], {}); assert.equal(a.stats[0].mean5, a.stats[0].mean); }
+// may chu: lam sach du lieu doc hai
+{ const bad = { n: 5, stats: [{ id: "q1", kind: "evil", question: "x" }, { id: "../x", kind: "choice", question: "<b>Hỏi</b>", answered: 9999, dist: [["a", -5, null], ["b", "x", 1]] }], sections: [{ name: "S", mean: "abc" }] };
+  const s = sanitizeFileStats(bad); assert.equal(s.stats.length, 1); assert.equal(s.stats[0].id, "q1"); assert.equal(s.stats[0].answered, 5);
+  assert.ok(s.stats[0].dist.every(d => d[1] >= 0)); assert.equal(s.sections.length, 0);
+  assert.throws(() => sanitizeFileStats({ n: 0, stats: [] })); assert.equal(cleanTexts(["a", "", 5, "x".repeat(999)]).length, 3); }
+console.log("fileanalysis: OK");

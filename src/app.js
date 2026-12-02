@@ -7,6 +7,7 @@ import { hashPassword, verifyPassword, DUMMY_HASH, normEmail, USERNAME_RE, usern
 import { TOPICS, CHOICE_TYPES, NUMERIC_TYPES, searchNorm, validateMeta, assertPublishable, cleanAnswers } from "./questions.js";
 import { config, listModels, LLMError, WaitSignal } from "./llm.js";
 import { suggestQuestions, computeStats, analyzeOpenText, summarize } from "./survey.js";
+import { surveyFromFile, analyzeFile, cleanTexts, FILE_LIMITS } from "./fileanalysis.js";
 import { TEMPLATES } from "./templates.js";
 import { googleEnabled, googleStart, googleCallback, redirect } from "./google.js";
 import { handleFeedback } from "./feedback.js";
@@ -108,6 +109,17 @@ async function checkRun(db, runId, s, user) {
   }
   const maxSteps = s.questions.filter(q => q.type === "open_text").length * 2 + 3;
   if (run.steps >= maxSteps) throw new HttpError(429, "Phiên phân tích đã dùng quá số bước cho phép. Hãy bấm phân tích lại.");
+  return run;
+}
+
+// Phien phan tich file ket qua (khong gan voi khao sat nao): survey_id = "file:<id nguoi dung>"
+const FILE_MAX_STEPS = FILE_LIMITS.openQuestions + 3;
+async function checkFileRun(db, runId, user) {
+  const run = await db.prepare("SELECT * FROM analysis_runs WHERE id = ?").bind(String(runId || "")).first();
+  if (!run || run.survey_id !== `file:${user.id}` || run.user_id !== user.id || run.created < now() - 3600) {
+    throw new HttpError(400, "Phiên phân tích không hợp lệ hoặc đã hết hạn. Hãy bấm phân tích lại.");
+  }
+  if (run.steps >= FILE_MAX_STEPS) throw new HttpError(429, "Phiên phân tích đã dùng quá số bước cho phép. Hãy bấm phân tích lại.");
   return run;
 }
 
@@ -400,6 +412,52 @@ async function route(request, env) {
     });
     await addUsage(db, user.id, "gen", 1, usage.tokens);
     return json({ ...out, quota: await quotaInfo(db, env, user) });
+  }
+
+  // Tao khao sat tu file tai len (trinh duyet doc file, chi gui ban tom tat da bo cot ca nhan)
+  if (path === "/api/ai/from-file" && method === "POST") {
+    await assertQuota(db, env, user, "gen");
+    const b = await readJson(request);
+    const usage = { tokens: 0, calls: 0 };
+    const out = await surveyFromFile({ db, cfg, usage }, llm, String(b.digest || ""));
+    await addUsage(db, user.id, "gen", 1, usage.tokens);
+    return json({ ...out, quota: await quotaInfo(db, env, user) });
+  }
+
+  // Phan tich file ket qua: start -> themes (moi cau mo) -> summary
+  if (path.startsWith("/api/file/analyze/") && method === "POST") {
+    const action = path.slice("/api/file/analyze/".length);
+    const b = await readJson(request, 2 * 1024 * 1024);
+    if (action === "start") {
+      await assertQuota(db, env, user, "ana");
+      const run = randomHex(8);
+      await db.batch([
+        db.prepare("INSERT INTO analysis_runs (id, survey_id, user_id, created) VALUES (?, ?, ?, ?)").bind(run, `file:${user.id}`, user.id, now()),
+        db.prepare("DELETE FROM analysis_runs WHERE created < ?").bind(now() - 86400),
+      ]);
+      await addUsage(db, user.id, "ana", 1, 0);
+      return json({ run, quota: await quotaInfo(db, env, user) });
+    }
+    if (action !== "themes" && action !== "summary") throw new HttpError(404, "Không tìm thấy.");
+    const run = await checkFileRun(db, b.run, user);
+    const purpose = String(b.purpose || "").trim().slice(0, 1000);
+    if (action === "themes") {
+      const texts = cleanTexts(b.texts);
+      if (!texts.length) return json({ themes: [], no_content: 0, usage: { tokens: 0, calls: 0 } });
+      const question = String(b.question || "Câu hỏi mở").trim().slice(0, 300);
+      const { result, usage } = await runStep(db, run, user, (usage) => analyzeOpenText({ db, cfg, usage }, llm, purpose || question, question, texts));
+      return json({ ...result, usage });
+    }
+    if (action === "summary") {
+      const { result, usage } = await runStep(db, run, user, (usage) => analyzeFile({ db, cfg, usage }, llm, b));
+      const prev = b.usage || {};
+      result.usage = {
+        tokens: usage.tokens + (parseInt(prev.tokens, 10) || 0), calls: usage.calls + (parseInt(prev.calls, 10) || 0),
+        waited: Math.max(0, parseFloat(prev.waited) || 0), seconds: Math.max(0, parseFloat(prev.seconds) || 0),
+      };
+      return json(result);
+    }
+    throw new HttpError(404, "Không tìm thấy.");
   }
 
   if (path === "/api/surveys" && method === "POST") {
