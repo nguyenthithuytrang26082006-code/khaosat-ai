@@ -1,0 +1,238 @@
+<!doctype html>
+<html lang="vi">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Phân tích kết quả – KhảoSát AI</title>
+<link rel="preconnect" href="https://fonts.googleapis.com"><link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Be+Vietnam+Pro:wght@400;500;600;700;800&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="/assets/app.css">
+<style>
+.dz { border: 2px dashed var(--line); border-radius: 14px; padding: 1.6rem 1rem; text-align: center; background: #fff; cursor: pointer; }
+.dz.over, .dz:hover { border-color: var(--b); background: var(--bl); }
+.cols td select { max-width: 190px; }
+.cols td.hd { max-width: 340px; word-break: break-word; }
+.cols tr.skip td { color: var(--muted, #7a8794); background: #f7f9fb; }
+.smp { font-size: .82rem; color: var(--muted, #7a8794); }
+@media print { .noprint, header.ab, .sd { display: none !important; } }
+</style>
+</head>
+<body>
+<main>
+  <h1 style="margin-bottom:.2rem">Phân tích kết quả khảo sát</h1>
+  <p class="muted" style="margin-top:0">Tải lên file kết quả (Excel/CSV xuất từ Google Forms hoặc công cụ khác). Dòng 1 là các câu hỏi, mỗi dòng sau là một người trả lời. Thang đo và số người trả lời tùy ý.</p>
+  <div class="err" id="err"></div>
+
+  <div class="card noprint" id="stepFile">
+    <div class="row" style="margin-bottom:.6rem"><b style="flex:1">1. Chọn file kết quả</b><button class="ghost small" id="btnTpl">⬇ Tải file mẫu</button></div>
+    <div class="dz" id="dz" tabindex="0" role="button" aria-label="Chọn file">
+      <div style="font-size:1.6rem">⬆</div>
+      <p style="margin:.3rem 0"><b>Bấm để chọn file</b> hoặc kéo thả vào đây</p>
+      <p class="muted" style="margin:0">.xlsx, .xls, .csv · tối đa 10 MB, 5.000 dòng, 200 cột</p>
+    </div>
+    <input type="file" id="fileIn" accept=".xlsx,.xlsm,.xls,.csv,.tsv" class="hidden">
+    <p class="muted" style="margin-bottom:0;font-size:.85rem">🔒 File được đọc ngay trên trình duyệt của bạn. Các cột thời gian, email, họ tên, số điện thoại được tự động bỏ qua, AI chỉ nhận số liệu tổng hợp và ý kiến mở.</p>
+  </div>
+
+  <div class="card hidden noprint" id="stepCols">
+    <div class="row" style="margin-bottom:.4rem"><b style="flex:1">2. Kiểm tra cách hiểu các cột</b><span class="muted" id="fileInfo"></span></div>
+    <div class="row hidden" id="sheetRow" style="margin-bottom:.6rem"><label for="sheetSel" class="muted">Trang tính:</label><select id="sheetSel"></select></div>
+    <p class="muted" style="margin-top:0">Chương trình tự nhận dạng loại câu hỏi. Nếu cột nào bị hiểu sai, hãy đổi loại ở cột “Cách phân tích”.</p>
+    <div class="tbl-wrap"><table class="cols"><thead><tr><th>#</th><th>Câu hỏi (tiêu đề cột)</th><th class="n">Trả lời</th><th>Ví dụ</th><th>Cách phân tích</th></tr></thead><tbody id="colBody"></tbody></table></div>
+
+    <div class="grid2" style="margin-top:1rem;display:grid;grid-template-columns:repeat(auto-fit,minmax(260px,1fr));gap:.8rem">
+      <div><label for="purpose">Mục đích khảo sát (tùy chọn)</label><input id="purpose" maxlength="1000" placeholder="VD: Đo mức hài lòng của khách hàng về sản phẩm"></div>
+      <div><label for="decision">Quyết định cần đưa ra (tùy chọn)</label><input id="decision" maxlength="500" placeholder="VD: Có nên giảm giá không?"></div>
+      <div><label for="segSel">So sánh giữa các nhóm theo</label><select id="segSel"><option value="">Không so sánh</option></select></div>
+    </div>
+    <div class="actions" style="margin-top:1rem"><button class="btn" id="btnRun">✨ Phân tích bằng AI</button><span class="muted" id="quotaNote"></span></div>
+    <div class="progress hidden" id="prog"></div>
+  </div>
+
+  <div id="result"></div>
+</main>
+<script src="/assets/app.js"></script>
+<script src="/assets/fileimport.js"></script>
+<script>
+const KIND_OPTS = [["likert", "Thang đo có thứ tự"], ["numeric", "Số"], ["choice", "Chọn một"], ["multi", "Chọn nhiều"], ["text", "Câu hỏi mở"], ["skip", "Bỏ qua"]];
+const MAX_OPEN = 5;
+let SHEETS = [], TABLE = null, COLS = [], FILE_NAME = "";
+
+function setErr(m) { $("err").textContent = m || ""; }
+
+async function loadFile(f) {
+  setErr("");
+  try {
+    SHEETS = await FileImport.readFile(f);
+    FILE_NAME = f.name;
+    const ok = SHEETS.map((s, i) => { try { return [i, FileImport.parseTable(s.rows)]; } catch { return null; } }).filter(Boolean);
+    if (!ok.length) { FileImport.parseTable(SHEETS[0].rows); }   // nem loi cu the cua trang dau
+    $("sheetSel").innerHTML = ok.map(([i, t]) => `<option value="${i}">${esc(SHEETS[i].name)} (${t.rows.length} dòng)</option>`).join("");
+    $("sheetRow").classList.toggle("hidden", ok.length < 2);
+    pickSheet(ok[0][0]);
+  } catch (e) { setErr(e.message); }
+}
+
+function pickSheet(i) {
+  TABLE = FileImport.parseTable(SHEETS[i].rows);
+  COLS = FileImport.infer(TABLE);
+  $("fileInfo").textContent = `${FILE_NAME} · ${fmtInt(TABLE.rows.length)} người trả lời · ${COLS.length} cột`;
+  $("stepCols").classList.remove("hidden");
+  renderCols(); fillSeg();
+  $("result").innerHTML = "";
+}
+
+function renderCols() {
+  $("colBody").innerHTML = COLS.map((c, i) => {
+    const opts = KIND_OPTS.filter(([k]) => k !== "likert" || c.likert)
+      .map(([k, t]) => `<option value="${k}" ${c.kind === k ? "selected" : ""}>${t}</option>`).join("");
+    return `<tr class="${c.kind === "skip" ? "skip" : ""}"><td>${i + 1}</td><td class="hd">${esc(c.group ? `${c.group} – ${c.label}` : c.label)}</td>
+      <td class="n">${fmtInt(c.answered)}</td><td class="smp">${c.sample.map(esc).join(" · ")}</td>
+      <td><select data-i="${i}" aria-label="Cách phân tích cột ${i + 1}">${opts}</select>${c.kind === "skip" ? `<div class="smp">${esc(c.reason)}</div>` : ""}</td></tr>`;
+  }).join("");
+}
+
+function fillSeg() {
+  const keep = $("segSel").value;
+  const cand = FileImport.segmentCandidates(COLS);
+  $("segSel").innerHTML = `<option value="">Không so sánh</option>` + cand.map(c => `<option value="${c.idx}">${esc(c.label.slice(0, 80))} (${c.distinct} nhóm)</option>`).join("");
+  if ([...$("segSel").options].some(o => o.value === keep)) $("segSel").value = keep;
+}
+
+// ------------------------------------------------------------ ket qua ----
+const scoreColor = (s5) => (s5 === null || s5 === undefined ? undefined : SAT_COLOR[Math.max(1, Math.min(5, Math.round(s5)))]);
+const KIND_LABEL = { likert: "Thang đo", numeric: "Số", choice: "Chọn một", multi: "Chọn nhiều", text: "Câu mở" };
+
+function statBlock(st) {
+  if (st.kind === "text") return "";
+  const bits = [];
+  if (st.mean !== undefined) bits.push(`Trung bình: <b style="color:var(--bd);font-size:1.05rem">${st.mean}</b>${st.scale ? ` (thang ${st.scale[0]}–${st.scale[1]})` : ""}`);
+  if (st.median !== undefined) bits.push(`trung vị ${st.median}`);
+  if (st.sd !== undefined) bits.push(`độ lệch chuẩn ${st.sd}`);
+  if (st.high_pct !== undefined) bits.push(`${st.high_pct}% mức cao`);
+  if (st.low_pct !== undefined) bits.push(`${st.low_pct}% mức thấp`);
+  const rows = st.dist.map(d => [d[0], d[1], scoreColor(d[2])]);
+  return (bits.length ? `<div class="muted" style="margin-bottom:.3rem">${bits.join(" · ")}</div>` : "") + chart(rows, st.kind === "multi" || st.kind === "choice" ? st.answered : rows.reduce((s, r) => s + r[1], 0));
+}
+
+function segTable(sg) {
+  if (!sg) return "";
+  let h = `<h3>So sánh theo nhóm</h3><p class="muted">Theo câu: ${esc(sg.question)}. Điểm quy về thang 5. Nhóm dưới ${sg.min_group} người được làm mờ: chỉ để tham khảo, AI không kết luận dựa trên các nhóm này.</p>
+    <div class="tbl-wrap"><table><thead><tr><th>Nhóm</th><th class="n">Số người</th><th class="n">Điểm chung</th>` +
+    sg.cols.map(c => `<th class="n" title="${esc(c.name)}">${esc(c.name.length > 28 ? c.name.slice(0, 27) + "…" : c.name)} [${esc(c.id)}]</th>`).join("") + `</tr></thead><tbody>`;
+  for (const g of sg.groups) {
+    h += `<tr class="${g.enough ? "" : "dim"}"><td>${esc(g.group)}</td><td class="n">${g.n}</td><td class="n">${g.index ?? "–"}</td>` +
+      sg.cols.map(c => `<td class="n">${g.values[c.id] ?? "–"}</td>`).join("") + `</tr>`;
+  }
+  return h + `</tbody></table></div>`;
+}
+
+function renderResult(a) {
+  const s = a.summary, u = a.usage;
+  let html = `<div class="row noprint" style="margin-top:1.4rem"><h2 style="flex:1;margin:0">Kết quả phân tích</h2><button class="ghost small" id="btnPrint">🖨 In / lưu PDF</button></div>
+    <p class="muted">${esc(a.filename)} · phân tích bởi <b>${esc(a.model)}</b> · ${fmtDate(a.at)}` +
+    (u ? ` · ${fmtInt(u.tokens)} token, ${u.calls} lần gọi AI` + (u.waited ? ` (chờ giới hạn ${Math.round(u.waited)} giây)` : "") : "") + `</p>`;
+  html += `<div class="stat-grid" style="margin-bottom:1rem"><div class="stat"><div class="label">Số người trả lời</div><div class="kpi">${fmtInt(a.n)}</div></div>
+    <div class="stat"><div class="label">Số câu hỏi phân tích</div><div class="kpi">${a.stats.length}</div></div>` +
+    (a.overall ? `<div class="stat"><div class="label">Điểm tổng hợp (thang 5)</div><div class="kpi">${a.overall.mean}</div></div>` : "") + `</div>`;
+  if (a.purpose) html += `<p class="muted">Mục đích: <b>${esc(a.purpose)}</b></p>`;
+  if (a.decision) html += `<p class="muted">Quyết định cần đưa ra: <b>${esc(a.decision)}</b></p>`;
+  if (s.note) html += `<div class="notice warn">${esc(s.note)}</div>`;
+  html += `<h3>Tóm tắt</h3><p class="summary">${esc(s.summary)}</p>
+    <h3>Điểm nổi bật</h3>${reportItems(s.highlights)}
+    <h3 class="sent-tieu_cuc">Vấn đề <span class="muted" style="font-weight:400">(xếp theo mức nghiêm trọng)</span></h3>${reportItems(s.issues, true)}
+    <h3 class="sent-tich_cuc">Điểm tích cực</h3>${reportItems(s.positives)}
+    <h3>Ý kiến đáng chú ý</h3>${reportItems(s.notable)}
+    <h3>Đề xuất</h3>${reportItems(s.recommendations)}`;
+  if (s.limitations) html += `<h3>Hạn chế của dữ liệu</h3><p class="muted" style="font-size:14px">${esc(s.limitations)}</p>`;
+
+  if (a.sections.length) {
+    html += `<h3>Nhóm câu hỏi</h3><p class="muted">Điểm trung bình quy về thang 5. Hệ số Cronbach alpha cho biết các câu trong nhóm có nhất quán không (≥ 0,7 là tốt).</p>
+      <div class="tbl-wrap"><table><thead><tr><th>Mã</th><th>Nhóm</th><th class="n">Số câu</th><th class="n">Điểm TB</th><th class="n">Alpha</th></tr></thead><tbody>` +
+      a.sections.map(x => `<tr id="ev-${esc(x.id)}"><td><span class="code">${esc(x.id)}</span></td><td>${esc(x.name)}</td><td class="n">${x.items}</td><td class="n">${x.mean}</td>
+        <td class="n">${x.alpha === null ? "–" : String(x.alpha).replace(".", ",")}</td></tr>`).join("") + `</tbody></table></div>`;
+  }
+  html += segTable(a.segments);
+  html += `<h3 style="margin-top:28px">Bằng chứng chi tiết</h3><p class="muted">Bấm vào mã như <span class="code">q3</span>, <span class="code">C1</span> ở trên để nhảy tới đây.</p>`;
+  for (const st of a.stats) {
+    html += `<div class="qc" id="ev-${esc(st.id)}"><div class="qh"><small><span class="code">${esc(st.id)}</span>${KIND_LABEL[st.kind]} · ${fmtInt(st.answered)} trả lời</small></div>
+      <h3>${esc(st.group ? `${st.group} – ${st.question}` : st.question)}</h3>`;
+    if (st.kind === "text") {
+      html += (st.themes || []).length ? st.themes.map(t => `<div class="theme" id="ev-${esc(t.code)}">
+        <div class="theme-head"><span><span class="code">${esc(t.code)}</span>${esc(t.name)}</span>
+        <span class="sent-${esc(t.sentiment)}" style="font-size:13px">${SENT[t.sentiment] || ""} · ${t.count} người</span></div>
+        ${t.description ? `<div class="theme-desc">${esc(t.description)}</div>` : ""}
+        ${t.examples.map(e => `<div class="quote">“${esc(e)}”</div>`).join("")}</div>`).join("") : `<p class="muted">Không có ý kiến cụ thể.</p>`;
+      if (st.no_content) html += `<p class="muted">${st.no_content} người trả lời không có nội dung cụ thể.</p>`;
+    } else html += statBlock(st);
+    html += `</div>`;
+  }
+  if (a.skipped?.length) html += `<h3>Cột đã bỏ qua</h3><ul class="list">${a.skipped.map(k => `<li>${esc(k.header)} <span class="muted">— ${esc(k.reason)}</span></li>`).join("")}</ul>`;
+  $("result").innerHTML = html;
+  $("btnPrint").onclick = () => window.print();
+  $("result").scrollIntoView({ behavior: "smooth" });
+}
+
+async function runAnalysis() {
+  setErr("");
+  const cols = COLS.map(c => ({ ...c }));
+  // Toi da MAX_OPEN cau mo gui AI: giu cac cau co nhieu tra loi nhat
+  const texts = cols.filter(c => c.kind === "text").sort((a, b) => b.answered - a.answered);
+  texts.slice(MAX_OPEN).forEach(c => { c.kind = "skip"; c.reason = `Chỉ phân tích tối đa ${MAX_OPEN} câu hỏi mở (các câu có nhiều trả lời nhất)`; });
+  if (!cols.some(c => c.kind !== "skip")) throw new Error("Chưa có cột nào được phân tích. Hãy đổi “Cách phân tích” của ít nhất một cột.");
+  const segIdx = $("segSel").value === "" ? null : +$("segSel").value;
+  const a = FileImport.analyze(TABLE, cols, { segIdx });
+  const purpose = $("purpose").value.trim(), decision = $("decision").value.trim();
+  const t0 = Date.now(), prog = (m) => { $("prog").classList.remove("hidden"); $("prog").innerHTML = `<span class="spinner"></span> ${esc(m)}`; };
+  prog("Đang bắt đầu…");
+  const start = await api("/api/file/analyze/start", {});
+  let tokens = 0, calls = 0, waited = 0;
+  const themes = {}, texts_ = a.stats.filter(st => st.kind === "text");
+  for (let i = 0; i < texts_.length; i++) {
+    const st = texts_[i];
+    prog(`Đang nhóm ý kiến mở ${i + 1}/${texts_.length}…`);
+    const { r, waited: w } = await aiStep("/api/file/analyze/themes", { run: start.run, question: st.question, purpose, texts: st.texts.map(t => t.slice(0, 300)) }, prog);
+    themes[st.id] = r; tokens += r.usage?.tokens || 0; calls += r.usage?.calls || 0; waited += w;
+  }
+  prog("AI đang viết nhận xét…");
+  const analysis = { n: a.n, overall: a.overall, sections: a.sections, segments: a.segments,
+    stats: a.stats.map(({ texts, ...rest }) => rest) };
+  const { r: res, waited: w2 } = await aiStep("/api/file/analyze/summary", { run: start.run, analysis, themes, purpose, decision, filename: FILE_NAME,
+    usage: { tokens, calls, waited, seconds: Math.round((Date.now() - t0) / 1000) } }, prog);
+  res.skipped = a.skipped;
+  res.usage.waited += w2;
+  res.usage.seconds = Math.round((Date.now() - t0) / 1000);
+  $("prog").classList.add("hidden");
+  renderResult(res);
+  loadQuota();
+}
+
+function loadQuota() {
+  api("/api/my/quota").then(q => {
+    $("quotaNote").textContent = q.ana.limit === null ? "" : `Còn ${Math.max(0, q.ana.limit - q.ana.used)}/${q.ana.limit} lượt phân tích AI hôm nay`;
+  }).catch(() => {});
+}
+
+(async () => {
+  await initPage({ active: "analyze", requireLogin: true, sidebar: "analyze" });
+  loadQuota();
+  const pick = () => $("fileIn").click();
+  $("dz").onclick = pick;
+  $("dz").onkeydown = (e) => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); pick(); } };
+  $("dz").ondragover = (e) => { e.preventDefault(); $("dz").classList.add("over"); };
+  $("dz").ondragleave = () => $("dz").classList.remove("over");
+  $("dz").ondrop = (e) => { e.preventDefault(); $("dz").classList.remove("over"); if (e.dataTransfer.files[0]) loadFile(e.dataTransfer.files[0]); };
+  $("fileIn").onchange = () => { const f = $("fileIn").files[0]; $("fileIn").value = ""; if (f) loadFile(f); };
+  $("sheetSel").onchange = () => { try { pickSheet(+$("sheetSel").value); } catch (e) { setErr(e.message); } };
+  $("colBody").onchange = (e) => {
+    const sel = e.target.closest("select[data-i]"); if (!sel) return;
+    const c = COLS[+sel.dataset.i]; c.kind = sel.value;
+    if (c.kind === "skip") c.reason = "Bạn chọn bỏ qua cột này";
+    renderCols(); fillSeg();
+  };
+  $("btnTpl").onclick = () => busy($("btnTpl"), "Đang tạo…", () => FileImport.downloadTemplate().catch(e => setErr(e.message)));
+  $("btnRun").onclick = () => busy($("btnRun"), "Đang phân tích…", () => runAnalysis().catch(e => { $("prog").classList.add("hidden"); setErr(e.message); }));
+})();
+</script>
+</body>
+</html>

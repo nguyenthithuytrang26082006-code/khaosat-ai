@@ -12,6 +12,8 @@
 <main>
   <div class="row">
     <h1 style="flex:1;margin:0">Khảo sát của tôi</h1>
+    <button class="btn ol" id="btnFile" title="AI đọc file Excel/CSV/văn bản và tự tạo bản khảo sát">⬆ Tải file khảo sát lên</button>
+    <input type="file" id="fileIn" accept=".xlsx,.xls,.csv,.tsv,.txt" class="hidden">
     <a class="btn" href="/create" id="btnNew">+ Tạo khảo sát</a>
   </div>
   <div class="row sf">
@@ -31,6 +33,7 @@
   </div>
 </main>
 <script src="/assets/app.js"></script>
+<script src="/assets/fileimport.js"></script>
 <script>
 let ITEMS = [];
 const norm = (t) => String(t || "").normalize("NFD").replace(/[̀-ͯ]/g, "").replace(/đ/g, "d").toLowerCase();
@@ -66,6 +69,23 @@ function render() {
 (async () => {
   await initPage({ active: "dashboard", requireLogin: true, sidebar: "dashboard" });
   $("fText").addEventListener("input", render);
+  // Tai file khao sat len -> AI dung lai thanh ban khao sat nhap -> mo trang sua
+  $("btnFile").onclick = () => $("fileIn").click();
+  $("fileIn").onchange = async () => {
+    const f = $("fileIn").files[0]; $("fileIn").value = "";
+    if (!f) return;
+    $("err").textContent = "";
+    await busy($("btnFile"), "AI đang đọc file…", async () => {
+      try {
+        const sheets = await FileImport.readFile(f);
+        const digest = FileImport.digest(sheets, f.name);
+        const { r } = await aiStep("/api/ai/from-file", { digest }, (t) => { $("btnFile").lastChild.textContent = " " + t; });
+        const made = await api("/api/surveys", { title: r.title || f.name.replace(/\.[^.]+$/, ""), description: r.description, topic: r.topic,
+          purpose: r.description, questions: r.questions, anonymous: true });
+        location.href = `/edit?id=${made.id}`;
+      } catch (err) { $("err").textContent = err.message; }
+    });
+  };
   $("fStatus").onchange = render;
   $("list").onclick = async (e) => {
     const c = e.target.closest("[data-copy]");
