@@ -98,7 +98,7 @@ $("form").onsubmit = (e) => {
     $("err").textContent = "";
     try {
       await api(`/api/public/surveys/${id}/responses`, { answers, duration: Math.round((Date.now() - startedAt) / 1000) });
-      show("✓", "Cảm ơn bạn!", "Câu trả lời của bạn đã được ghi nhận.", `<a class="btn" href="/">Tìm khảo sát khác</a><a class="btn ghost" href="/answered">Khảo sát đã trả lời</a>`);
+      show("✓", "Cảm ơn bạn!", "Câu trả lời của bạn đã được ghi nhận.", `<a class="btn" href="/">Tìm khảo sát khác</a>` + (S.viewer.logged_in ? `<a class="btn ghost" href="/answered">Khảo sát đã trả lời</a>` : ""));
     } catch (err) {
       if (err.status === 409) show("✓", "Bạn đã trả lời rồi", esc(err.message));
       else if (err.status === 401) location.href = `/login?next=${encodeURIComponent(location.pathname)}`;
@@ -107,7 +107,9 @@ $("form").onsubmit = (e) => {
   });
 };
 
-$("btnReport").onclick = () => { $("reportErr").textContent = ""; $("reportDialog").showModal(); };
+$("btnReport").onclick = () => {
+  if (!S.viewer.logged_in) { location.href = `/login?next=${encodeURIComponent(location.pathname)}`; return; }   // bao cao can tai khoan
+  $("reportErr").textContent = ""; $("reportDialog").showModal(); };
 $("btnSendReport").onclick = () => busy($("btnSendReport"), "Đang gửi…", async () => {
   try {
     await api(`/api/public/surveys/${id}/report`, { reason: $("reason").value });
@@ -133,10 +135,6 @@ $("btnSendReport").onclick = () => busy($("btnSendReport"), "Đang gửi…", as
     return show("🔒", "Khảo sát đã đóng", S.successor ? "Khảo sát này đã có phiên bản mới." : "Khảo sát không còn nhận câu trả lời. Cảm ơn bạn đã quan tâm.",
       (S.successor ? `<a class="btn" href="/s/${S.successor}">Đến phiên bản mới</a>` : "") + `<a class="btn ghost" href="/">Tìm khảo sát khác</a>`);
   }
-  if (!v.logged_in) {
-    return show("👋", S.title, `${esc(S.description) || ""}<br><br>Khảo sát gồm ${S.questions.length} câu hỏi, do <b>${esc(S.owner_name)}</b> tạo.<br>Bạn cần đăng nhập để trả lời.`,
-      `<a class="btn" href="/login?next=${next}">Đăng nhập</a><a class="btn ghost" href="/register?next=${next}">Đăng ký</a>`);
-  }
   if (v.is_owner) {
     renderSurvey();
     $("previewNote").innerHTML = "Bạn là <b>người tạo</b> khảo sát này nên không thể tự trả lời. Đây là giao diện người trả lời sẽ thấy.";
@@ -147,6 +145,7 @@ $("btnSendReport").onclick = () => busy($("btnSendReport"), "Đang gửi…", as
   if (v.answered) return show("✓", "Bạn đã trả lời khảo sát này", "Cảm ơn bạn đã tham gia!", `<a class="btn" href="/">Tìm khảo sát khác</a>`);
   renderSurvey();
   if (v.reported) { $("btnReport").textContent = "Đã gửi báo cáo"; $("btnReport").disabled = true; }
+  if (!v.logged_in) $("btnReport").title = "Đăng nhập để báo cáo khảo sát vi phạm";
 })();
 </script>
 </body>

@@ -1,6 +1,6 @@
 // Router API (Cloudflare Pages Functions).
 // Vai tro: Khach (chua dang nhap) | Nguoi dung | HR (tao hop thu gop y) | Admin. Vai tro luu o cot users.role.
-import { HttpError, json, readJson, now, randomHex, sha256, vnDay } from "./http.js";
+import { HttpError, json, readJson, now, randomHex, sha256, vnDay, cookies, randomToken, isHttps } from "./http.js";
 import { ensureSchema } from "./db.js";
 import { hashPassword, verifyPassword, DUMMY_HASH, normEmail, USERNAME_RE, usernameEmail, createSession, sessionCookie,
   currentUser, requireUser, requireAdmin, ipKey, countHits, addHit, limit } from "./auth.js";
@@ -51,6 +51,18 @@ async function getResponses(db, id) {
   const { results } = await db.prepare("SELECT answers FROM responses WHERE survey_id = ? ORDER BY id").bind(id).all();
   return results.map(r => JSON.parse(r.answers));
 }
+
+// Nguoi tra loi KHONG dang nhap: nhan dien bang cookie ngau nhien tren trinh duyet (khong luu ten/email).
+// user_id luu so AM rieng cho (khao sat, trinh duyet) nen UNIQUE (survey_id, user_id) van chan tra loi 2 lan tren cung trinh duyet.
+const GUEST_COOKIE = "ks_guest";
+const guestToken = (request) => { const t = cookies(request)[GUEST_COOKIE]; return t && /^[A-Za-z0-9_-]{20,64}$/.test(t) ? t : null; };
+async function guestUserId(env, token, surveyId) {
+  const d = new Uint8Array(await crypto.subtle.digest("SHA-256", new TextEncoder().encode(`${env.APP_SECRET || "khaosat"}|guest|${token}|${surveyId}`)));
+  let n = 0; for (let i = 0; i < 6; i++) n = n * 256 + d[i];   // 48 bit < 2^53
+  return -(n + 1);
+}
+const guestCookie = (request, token) => `${GUEST_COOKIE}=${token}; Path=/; HttpOnly; SameSite=Lax; Max-Age=${365 * 86400}${isHttps(request) ? "; Secure" : ""}`;
+const GUEST_LABEL = "Khách (không đăng nhập)";
 
 // Loc theo ngay (gio Viet Nam): "YYYY-MM-DD" -> moc giay; sai dinh dang -> loi 400
 function dayStart(v, name) {
@@ -327,14 +339,15 @@ async function route(request, env) {
         const nx = await db.prepare("SELECT id, status FROM surveys WHERE id = ?").bind(s.successor_id).first();
         if (nx && nx.status !== "draft") successor = nx.id;
       }
-      const answered = user ? !!await db.prepare("SELECT 1 FROM responses WHERE survey_id = ? AND user_id = ?").bind(id, user.id).first() : false;
+      const gt = user ? null : guestToken(request);
+      const answered = user ? !!await db.prepare("SELECT 1 FROM responses WHERE survey_id = ? AND user_id = ?").bind(id, user.id).first()
+        : gt ? !!await db.prepare("SELECT 1 FROM responses WHERE survey_id = ? AND user_id = ?").bind(id, await guestUserId(env, gt, id)).first() : false;
       const reported = user ? !!await db.prepare("SELECT 1 FROM reports WHERE survey_id = ? AND user_id = ?").bind(id, user.id).first() : false;
       return json({ id, title: s.title, description: s.description, topic_label: topicLabel(s.topic), questions: s.questions,
         status: s.status, anonymous: s.anonymous, owner_name: s.owner_name, successor, preview: s.status === "draft", closes_at: s.closes_at,
         viewer: { logged_in: !!user, is_owner: owner, answered, reported } });
     }
     if (method !== "POST") throw new HttpError(405, "Phương thức không hỗ trợ.");
-    if (!user) throw new HttpError(401, "Bạn cần đăng nhập để trả lời khảo sát.");
 
     if (sub === "responses") {
       if (owner) throw new HttpError(403, "Bạn là người tạo khảo sát nên không thể tự trả lời. Hãy dùng chế độ Xem trước.");
@@ -343,12 +356,28 @@ async function route(request, env) {
       const answers = cleanAnswers(s.questions, body.answers);
       const d = parseInt(body.duration, 10);
       const duration = Number.isFinite(d) && d > 0 ? Math.min(d, 86400) : null; // do trinh duyet do, chi de tham khao
+      // Khong dang nhap: dung cookie rieng cua trinh duyet; gioi han theo IP de chong spam (so lon vi ca van phong co the dung chung 1 IP)
+      let rid = user?.id, token = null, setCookie = {};
+      const hitKeys = [];
+      if (!user) {
+        const ipk = await ipKey(env, request);
+        hitKeys.push(`guest:${ipk}:${id}`, `guest-all:${ipk}`);
+        await limit(db, hitKeys[0], 150, 3600, "Có quá nhiều câu trả lời từ mạng của bạn trong 1 giờ. Hãy thử lại sau.");
+        await limit(db, hitKeys[1], 400, 3600, "Có quá nhiều câu trả lời từ mạng của bạn trong 1 giờ. Hãy thử lại sau.");
+        token = guestToken(request);
+        const fresh = !token;
+        if (fresh) token = randomToken(24);
+        rid = await guestUserId(env, token, id);
+        if (fresh) setCookie = { "Set-Cookie": guestCookie(request, token) };
+      }
       const r = await db.prepare("INSERT OR IGNORE INTO responses (survey_id, user_id, answers, created, duration) VALUES (?, ?, ?, ?, ?)")
-        .bind(id, user.id, JSON.stringify(answers), now(), duration).run();
+        .bind(id, rid, JSON.stringify(answers), now(), duration).run();
       if (!r.meta.changes) throw new HttpError(409, "Bạn đã trả lời khảo sát này rồi. Cảm ơn bạn!");
-      return json({ ok: true });
+      for (const k of hitKeys) await addHit(db, k);
+      return json({ ok: true }, 200, setCookie);
     }
     if (sub === "report") {
+      if (!user) throw new HttpError(401, "Bạn cần đăng nhập để báo cáo khảo sát.");
       const reason = String((await readJson(request)).reason || "").trim().slice(0, 500);
       if (reason.length < 5) throw new HttpError(400, "Hãy mô tả lý do báo cáo (ít nhất 5 ký tự).");
       const r = await db.prepare("INSERT OR IGNORE INTO reports (survey_id, user_id, reason, created) VALUES (?, ?, ?, ?)")
@@ -644,31 +673,31 @@ async function route(request, env) {
       const page = Math.max(0, parseInt(url.searchParams.get("page"), 10) || 0), size = 50;
       const total = await countResponses(db, id);
       const { results } = await db.prepare(
-        `SELECT r.answers, r.created, r.duration, u.name, u.email FROM responses r JOIN users u ON u.id = r.user_id
+        `SELECT r.answers, r.created, r.duration, u.name, u.email FROM responses r LEFT JOIN users u ON u.id = r.user_id
          WHERE r.survey_id = ? ORDER BY r.id DESC LIMIT ? OFFSET ?`).bind(id, size, page * size).all();
       return json({ total, page, more: (page + 1) * size < total, anonymous: s.anonymous,
         items: results.map((r, i) => ({ no: total - page * size - i, created: r.created, duration: r.duration,
-          answers: JSON.parse(r.answers), ...(s.anonymous ? {} : { name: r.name, email: r.email }) })) });
+          answers: JSON.parse(r.answers), ...(s.anonymous ? {} : { name: r.name ?? GUEST_LABEL, email: r.email ?? "" }) })) });
     }
 
     if (method === "GET" && action === "respondents") {
       assertManage(user, s);
       if (s.anonymous) throw new HttpError(403, "Khảo sát ẩn danh: không hiển thị danh tính người trả lời.");
       const { results } = await db.prepare(
-        "SELECT u.name, u.email, r.created FROM responses r JOIN users u ON u.id = r.user_id WHERE r.survey_id = ? ORDER BY r.created DESC")
+        "SELECT u.name, u.email, r.created FROM responses r LEFT JOIN users u ON u.id = r.user_id WHERE r.survey_id = ? ORDER BY r.created DESC")
         .bind(id).all();
-      return json(results);
+      return json(results.map(r => ({ ...r, name: r.name ?? GUEST_LABEL, email: r.email ?? "" })));
     }
 
     if (method === "GET" && action === "export") {
       assertManage(user, s);
       const { results } = await db.prepare(
-        "SELECT r.answers, r.created, u.name, u.email FROM responses r JOIN users u ON u.id = r.user_id WHERE r.survey_id = ? ORDER BY r.id")
+        "SELECT r.answers, r.created, u.name, u.email FROM responses r LEFT JOIN users u ON u.id = r.user_id WHERE r.survey_id = ? ORDER BY r.id")
         .bind(id).all();
       const head = ["Thời gian", ...(s.anonymous ? [] : ["Họ tên", "Email"]), ...s.questions.map((q, i) => `${i + 1}. ${q.question}`)];
       const rows = results.map(r => {
         const a = JSON.parse(r.answers);
-        return [fmtTime(r.created), ...(s.anonymous ? [] : [r.name, r.email]), ...s.questions.map(q => a[q.id] ?? "")];
+        return [fmtTime(r.created), ...(s.anonymous ? [] : [r.name ?? GUEST_LABEL, r.email ?? ""]), ...s.questions.map(q => a[q.id] ?? "")];
       });
       const csv = "﻿" + [head, ...rows].map(row => row.map(csvCell).join(",")).join("\r\n");
       return new Response(csv, { headers: { "Content-Type": "text/csv; charset=utf-8", "Cache-Control": "no-store",

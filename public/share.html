@@ -94,8 +94,8 @@ function render() {
     `${S.anonymous ? " · Ẩn danh" : ""} · ${fmtInt(S.responses)} câu trả lời · Đăng lúc ${fmtDate(S.published_at)}` +
     (S.closed_at ? ` · Đóng lúc ${fmtDate(S.closed_at)}` : S.closes_at ? ` · Tự đóng lúc ${fmtDate(S.closes_at)}` : "") + (S.hidden ? " · Bị quản trị viên ẩn khỏi trang tìm kiếm" : "");
   $("howTo").innerHTML = S.status === "closed" ? "Khảo sát không còn nhận câu trả lời. Bạn vẫn xem và phân tích được kết quả."
-    : `Gửi link qua email, Zalo, nhóm chat nội bộ hoặc in mã QR dán ở văn phòng. Người trả lời cần <b>đăng nhập</b> và mỗi người chỉ trả lời <b>một lần</b>.` +
-      (S.anonymous ? " Khảo sát <b>ẩn danh</b>: bạn sẽ không thấy tên hay email của họ." : " Bạn sẽ thấy tên và email người trả lời.");
+    : `Gửi link qua email, Zalo, nhóm chat nội bộ hoặc in mã QR dán ở văn phòng. Người trả lời <b>không cần đăng nhập</b>, chỉ cần mở link và trả lời; mỗi trình duyệt chỉ trả lời <b>một lần</b>.` +
+      (S.anonymous ? " Khảo sát <b>ẩn danh</b>: bạn sẽ không thấy tên hay email của họ." : " Người có đăng nhập hiện tên và email, người không đăng nhập hiện là “Khách”.");
   $("btnResults").href = `/results?id=${S.id}`;
   $("btnCSV").href = `/api/surveys/${S.id}/export`;
   $("btnClose").classList.toggle("hidden", S.status !== "published");
