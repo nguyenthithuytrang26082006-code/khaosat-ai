@@ -44,19 +44,23 @@
       <div><label for="purpose">Mục đích khảo sát (tùy chọn)</label><input id="purpose" maxlength="1000" placeholder="VD: Đo mức hài lòng của khách hàng về sản phẩm"></div>
       <div><label for="decision">Quyết định cần đưa ra (tùy chọn)</label><input id="decision" maxlength="500" placeholder="VD: Có nên giảm giá không?"></div>
       <div><label for="segSel">So sánh giữa các nhóm theo</label><select id="segSel"><option value="">Không so sánh</option></select></div>
+      <div><label for="prevIn">File kỳ trước để so sánh (tùy chọn)</label><input type="file" id="prevIn" accept=".xlsx,.xlsm,.xls,.csv,.tsv">
+        <div class="smp" id="prevInfo">Cùng định dạng với file kỳ này. Các câu hỏi được ghép theo nội dung.</div></div>
     </div>
     <div class="actions" style="margin-top:1rem"><button class="btn" id="btnRun">✨ Phân tích bằng AI</button><span class="muted" id="quotaNote"></span></div>
     <div class="progress hidden" id="prog"></div>
   </div>
 
+  <div class="card hidden noprint" id="editor"></div>
   <div id="result"></div>
 </main>
 <script src="/assets/app.js"></script>
 <script src="/assets/fileimport.js"></script>
+<script src="/assets/insights.js"></script>
 <script>
 const KIND_OPTS = [["likert", "Thang đo có thứ tự"], ["numeric", "Số"], ["choice", "Chọn một"], ["multi", "Chọn nhiều"], ["text", "Câu hỏi mở"], ["skip", "Bỏ qua"]];
 const MAX_OPEN = 5;
-let SHEETS = [], TABLE = null, COLS = [], FILE_NAME = "";
+let SHEETS = [], TABLE = null, COLS = [], FILE_NAME = "", PREV = null, RES = null, RAW_TEXTS = [], editWired = false;
 
 function setErr(m) { $("err").textContent = m || ""; }
 
@@ -127,9 +131,20 @@ function segTable(sg) {
   return h + `</tbody></table></div>`;
 }
 
+// Du lieu phu cho khoi chi so: y kien mo goc (chi o trinh duyet) + ky truoc neu co
+function ixOpts(a) {
+  const cur = roundOf(a, "Kỳ này");
+  return { title: FILE_NAME, texts: RAW_TEXTS, prev: PREV, rounds: PREV ? [{ ...PREV, label: "Kỳ trước" }, cur] : null,
+    compareHint: `<p class="muted">Muốn so sánh với kỳ trước? Ở bước 2, chọn thêm “File kỳ trước để so sánh” rồi phân tích lại.</p>` };
+}
+function roundOf(a, label) {
+  const v = Insights.viewFromFile(a), c = Insights.criteria(v.items);
+  return { label, n: a.n, index: c ? c.index : null, nps: null, items: v.items.filter(i => i.kind === "scale" && i.mean5 !== null).map(i => ({ question: i.question, mean5: i.mean5 })) };
+}
 function renderResult(a) {
+  RES = a;
   const s = a.summary, u = a.usage;
-  let html = `<div class="row noprint" style="margin-top:1.4rem"><h2 style="flex:1;margin:0">Kết quả phân tích</h2><button class="ghost small" id="btnPrint">🖨 In / lưu PDF</button></div>
+  let html = `<div class="row noprint" style="margin-top:1.4rem"><h2 style="flex:1;margin:0">Kết quả phân tích</h2><button class="ghost small" id="btnEdit">✎ Chỉnh sửa kết quả AI</button><button class="ghost small" id="btnXlsx">⤓ Xuất Excel</button><button class="ghost small" id="btnPrint">🖨 In / lưu PDF</button></div>
     <p class="muted">${esc(a.filename)} · phân tích bởi <b>${esc(a.model)}</b> · ${fmtDate(a.at)}` +
     (u ? ` · ${fmtInt(u.tokens)} token, ${u.calls} lần gọi AI` + (u.waited ? ` (chờ giới hạn ${Math.round(u.waited)} giây)` : "") : "") + `</p>`;
   html += `<div class="stat-grid" style="margin-bottom:1rem"><div class="stat"><div class="label">Số người trả lời</div><div class="kpi">${fmtInt(a.n)}</div></div>
@@ -138,6 +153,7 @@ function renderResult(a) {
   if (a.purpose) html += `<p class="muted">Mục đích: <b>${esc(a.purpose)}</b></p>`;
   if (a.decision) html += `<p class="muted">Quyết định cần đưa ra: <b>${esc(a.decision)}</b></p>`;
   if (s.note) html += `<div class="notice warn">${esc(s.note)}</div>`;
+  if (a.edited) html += `<div class="notice">✎ Phần chữ của bản phân tích này đã được chỉnh sửa lúc ${fmtDate(a.edited.at)}. Số liệu vẫn do hệ thống tính.</div>`;
   html += `<h3>Tóm tắt</h3><p class="summary">${esc(s.summary)}</p>
     <h3>Điểm nổi bật</h3>${reportItems(s.highlights)}
     <h3 class="sent-tieu_cuc">Vấn đề <span class="muted" style="font-weight:400">(xếp theo mức nghiêm trọng)</span></h3>${reportItems(s.issues, true)}
@@ -153,6 +169,7 @@ function renderResult(a) {
         <td class="n">${x.alpha === null ? "–" : String(x.alpha).replace(".", ",")}</td></tr>`).join("") + `</tbody></table></div>`;
   }
   html += segTable(a.segments);
+  html += `<h3 style="margin-top:28px">Chỉ số nhân sự</h3>` + Insights.panelHtml(Insights.viewFromFile(a), ixOpts(a));
   html += `<h3 style="margin-top:28px">Bằng chứng chi tiết</h3><p class="muted">Bấm vào mã như <span class="code">q3</span>, <span class="code">C1</span> ở trên để nhảy tới đây.</p>`;
   for (const st of a.stats) {
     html += `<div class="qc" id="ev-${esc(st.id)}"><div class="qh"><small><span class="code">${esc(st.id)}</span>${KIND_LABEL[st.kind]} · ${fmtInt(st.answered)} trả lời</small></div>
@@ -170,7 +187,28 @@ function renderResult(a) {
   if (a.skipped?.length) html += `<h3>Cột đã bỏ qua</h3><ul class="list">${a.skipped.map(k => `<li>${esc(k.header)} <span class="muted">— ${esc(k.reason)}</span></li>`).join("")}</ul>`;
   $("result").innerHTML = html;
   $("btnPrint").onclick = () => window.print();
+  $("btnXlsx").onclick = () => busy($("btnXlsx"), "Đang tạo…", () => Insights.exportXlsx(Insights.viewFromFile(a), ixOpts(a)).catch(e => setErr(e.message)));
+  $("btnEdit").onclick = () => {
+    const box = $("editor");
+    box.innerHTML = Insights.editorHtml(a) + `<div class="actions"><button id="edSave">Áp dụng chỉnh sửa</button><button class="ghost" id="edCancel">Hủy</button></div>`;
+    box.classList.remove("hidden");
+    if (!editWired) { Insights.wireEditor(box); editWired = true; }
+    box.scrollIntoView({ behavior: "smooth" });
+    $("edCancel").onclick = () => box.classList.add("hidden");
+    $("edSave").onclick = () => { RES = Insights.applyEdit(a, Insights.readEditor(box), "Bạn"); box.classList.add("hidden"); renderResult(RES); };
+  };
   $("result").scrollIntoView({ behavior: "smooth" });
+}
+
+async function loadPrev(f) {
+  PREV = null; $("prevInfo").textContent = "";
+  if (!f) { $("prevInfo").textContent = "Cùng định dạng với file kỳ này. Các câu hỏi được ghép theo nội dung."; return; }
+  try {
+    const sh = await FileImport.readFile(f), t = FileImport.parseTable(sh[0].rows), cols = FileImport.infer(t);
+    const a = FileImport.analyze(t, cols, {});
+    PREV = roundOf({ ...a, stats: a.stats, sections: a.sections, segments: null, summary: null }, "Kỳ trước");
+    $("prevInfo").textContent = `Đã đọc ${f.name}: ${fmtInt(a.n)} người trả lời, ${PREV.items.length} câu thang điểm.`;
+  } catch (e) { $("prevInfo").textContent = ""; setErr("File kỳ trước: " + e.message); }
 }
 
 async function runAnalysis() {
@@ -200,6 +238,7 @@ async function runAnalysis() {
   const { r: res, waited: w2 } = await aiStep("/api/file/analyze/summary", { run: start.run, analysis, themes, purpose, decision, filename: FILE_NAME,
     usage: { tokens, calls, waited, seconds: Math.round((Date.now() - t0) / 1000) } }, prog);
   res.skipped = a.skipped;
+  RAW_TEXTS = a.stats.filter(st => st.kind === "text").flatMap(st => st.texts);
   res.usage.waited += w2;
   res.usage.seconds = Math.round((Date.now() - t0) / 1000);
   $("prog").classList.add("hidden");
@@ -230,6 +269,7 @@ function loadQuota() {
     if (c.kind === "skip") c.reason = "Bạn chọn bỏ qua cột này";
     renderCols(); fillSeg();
   };
+  $("prevIn").onchange = () => { const f = $("prevIn").files[0]; loadPrev(f); };
   $("btnTpl").onclick = () => busy($("btnTpl"), "Đang tạo…", () => FileImport.downloadTemplate().catch(e => setErr(e.message)));
   $("btnRun").onclick = () => busy($("btnRun"), "Đang phân tích…", () => runAnalysis().catch(e => { $("prog").classList.add("hidden"); setErr(e.message); }));
 })();

@@ -743,6 +743,68 @@ async function fileTests() {
   ok("file: tạo khảo sát từ file, phân tích file (run riêng, làm sạch dữ liệu, bỏ mã sai, nhóm <8 người), hạn mức, giới hạn bước & dung lượng");
 }
 
+async function insightTests() {
+  console.log("== Lọc theo thời gian, so sánh các kỳ, chỉnh sửa kết quả AI");
+  const own = await register("Chủ Chỉ số", "chiso@test.vn", "10.0.7.1"), other = await register("Người Lạ", "la@test.vn", "10.0.7.2");
+  const { data: { id } } = await own.post("/api/surveys", { template: "pulse" });
+  await own.post(`/api/surveys/${id}/publish`);
+  const sv = (await own.get(`/api/surveys/${id}`)).data;
+  const mkAnswers = (k) => Object.fromEntries(sv.questions.map(q => [q.id, q.type === "scale" || q.type === "rating" ? (k % 5) + 1 : q.type === "nps" ? k % 11
+    : q.options?.length ? (q.type === "multiple_choice" ? [q.options[0]] : q.options[0]) : "Lương thấp quá"]));
+  const people = [];
+  for (let i = 0; i < 4; i++) {
+    const r = await register(`Người ${i}`, `ci${i}@test.vn`, `10.0.7.${10 + i}`); people.push(r);
+    await expect(r.post(`/api/public/surveys/${id}/responses`, { answers: mkAnswers(i) }), 200, "trả lời");
+  }
+  const rows = env.DB.db.prepare("SELECT id FROM responses WHERE survey_id = ? ORDER BY id").all(id);
+  const day = (iso) => Math.floor(Date.parse(iso) / 1000);
+  [["2026-11-01T05:00:00+07:00"], ["2026-11-10T05:00:00+07:00"], ["2026-11-10T23:59:00+07:00"], ["2026-11-20T05:00:00+07:00"]]
+    .forEach(([t], i) => env.DB.db.prepare("UPDATE responses SET created = ? WHERE id = ?").run(day(t), rows[i].id));
+  // ---- loc theo thoi gian (gio Viet Nam, "den ngay" tinh het ngay do)
+  const R = async (qs) => (await own.get(`/api/surveys/${id}/results${qs}`)).data;
+  assert.equal((await R("")).n, 4); assert.equal((await R("")).range, null);
+  assert.equal((await R("?from=2026-11-10")).n, 3);
+  assert.equal((await R("?from=2026-11-10&to=2026-11-10")).n, 2, "gồm cả 23:59 của ngày cuối");
+  assert.equal((await R("?to=2026-11-09")).n, 1);
+  const rr = await R("?from=2026-11-10&to=2026-11-10"); assert.equal(rr.total, 4); assert.deepEqual(rr.range, { from: "2026-11-10", to: "2026-11-10" });
+  assert.equal((await R("?from=2030-01-01")).n, 0);
+  await expect(own.get(`/api/surveys/${id}/results?from=abc`), 400, "ngày sai định dạng");
+  await expect(own.get(`/api/surveys/${id}/results?from=2026-11-12&to=2026-11-10`), 400, "từ > đến");
+  await expect(other.get(`/api/surveys/${id}/results?from=2026-11-10`), 403, "người khác không xem");
+  // ---- so sanh cac ky
+  await expect(other.get(`/api/surveys/${id}/compare`), 403, "người khác không so sánh");
+  let cmp = (await own.get(`/api/surveys/${id}/compare`)).data.rounds;
+  assert.equal(cmp.length, 1); assert.equal(cmp[0].current, true); assert.equal(cmp[0].n, 4); assert.ok(cmp[0].items.length >= 1 && cmp[0].index !== null);
+  const v2 = (await own.post(`/api/surveys/${id}/revise`)).data.id;
+  assert.equal((await own.get(`/api/surveys/${v2}/compare`)).data.rounds.length, 1, "bản nháp chưa tính là kỳ");
+  await own.post(`/api/surveys/${v2}/publish`);
+  const sv2 = (await own.get(`/api/surveys/${v2}`)).data;
+  for (let i = 0; i < 2; i++) await expect(people[i].post(`/api/public/surveys/${v2}/responses`, { answers: Object.fromEntries(sv2.questions.map(q => [q.id, mkAnswers(4)[sv.questions[sv2.questions.indexOf(q)].id]])) }), 200, "trả lời v2");
+  cmp = (await own.get(`/api/surveys/${v2}/compare`)).data.rounds;
+  assert.deepEqual(cmp.map(r => [r.version, r.current, r.n]), [[1, false, 4], [2, true, 2]], "2 kỳ theo thứ tự, đánh dấu kỳ hiện tại");
+  assert.equal((await own.get(`/api/surveys/${id}/compare`)).data.rounds.find(r => r.current).version, 1);
+  // ---- chinh sua ket qua AI
+  await expect(own.post(`/api/surveys/${id}/analysis/edit`, { summary: { summary: "x" } }), 404, "chưa có bản phân tích");
+  const st = (await own.post(`/api/surveys/${id}/analyze/start`)).data;
+  const themes = {};
+  for (const qid of st.open_questions) themes[qid] = await (async () => { const r = (await own.ai(`/api/surveys/${id}/analyze/themes`, { run: st.run, qid })).data; return { themes: r.themes, no_content: r.no_content }; })();
+  const a = (await own.ai(`/api/surveys/${id}/analyze/summary`, { run: st.run, themes })).data;
+  const code = a.stats.flatMap(x => x.themes || [])[0]?.code; assert.ok(code, "có chủ đề để sửa");
+  const total0 = a.stats.flatMap(x => x.themes || [])[0].count;
+  await expect(other.post(`/api/surveys/${id}/analysis/edit`, { summary: { summary: "hack" } }), 403, "người khác không sửa");
+  const ed = (await expect(own.post(`/api/surveys/${id}/analysis/edit`, { summary: { summary: " HR viết lại ", issues: [{ text: "Vấn đề HR thêm", severity: "cao", evidence: [code, "zzz"] }] },
+    themes: { [code]: { name: "Tên mới", sentiment: "tich_cuc" } } }), 200, "HR sửa kết quả")).data;
+  assert.equal(ed.summary.summary, "HR viết lại"); assert.equal(ed.summary.issues.length, 1); assert.deepEqual(ed.summary.issues[0].evidence, [code]);
+  const th = ed.stats.flatMap(x => x.themes || []).find(t => t.code === code);
+  assert.equal(th.name, "Tên mới"); assert.equal(th.sentiment, "tich_cuc"); assert.equal(th.count, total0, "không sửa được số người");
+  assert.equal(ed.edited.by, "Chủ Chỉ số");
+  const saved = (await own.get(`/api/surveys/${id}`)).data.analysis;
+  assert.equal(saved.summary.summary, "HR viết lại", "đã lưu"); assert.equal(saved.n, a.n);
+  const del = (await own.post(`/api/surveys/${id}/analysis/edit`, { themes: { [code]: { deleted: true } } })).data;
+  assert.ok(!del.stats.flatMap(x => x.themes || []).some(t => t.code === code)); assert.ok(!del.summary.issues.some(i => i.evidence.includes(code)));
+  ok("lọc theo thời gian (giờ VN), so sánh các kỳ (phiên bản), HR chỉnh sửa kết quả AI (chỉ phần chữ, lọc mã bằng chứng, giữ số liệu)");
+}
+
 async function realRun() {
   console.log("== Groq THẬT: AI gợi ý 10 câu → đăng → 30 người trả lời → phân tích");
   const alice = await register("Alice", "alice@test.vn", "10.0.0.1");
@@ -790,5 +852,5 @@ async function realRun() {
   assert.equal(a.hr, sug.topic !== "khac");
 }
 
-if (REAL) await realRun(); else { await mainTests(); await feedbackTests(); await accountTests(); await deadlineTests(); await fileTests(); }
+if (REAL) await realRun(); else { await mainTests(); await feedbackTests(); await accountTests(); await deadlineTests(); await fileTests(); await insightTests(); }
 console.log("\nTất cả kiểm thử đều đạt.");

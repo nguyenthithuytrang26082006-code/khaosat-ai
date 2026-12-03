@@ -19,6 +19,7 @@
   <article id="doc" class="pdoc"></article>
 </main>
 <script src="/assets/app.js"></script>
+<script src="/assets/insights.js"></script>
 <script>
 const id = qs("id");
 const MAX_QUOTES = 20; // cau hoi mo: chi in toi da 20 y kien moi nhat
@@ -59,6 +60,14 @@ $("back").href = `/results?id=${id}`;
     } else {
       $("doc").innerHTML = html + `<p class="muted">Chưa có bản phân tích AI. Vào trang kết quả → tab “✨ Phân tích bằng AI” để tạo, rồi xuất lại báo cáo.</p>`;
     }
+    try {
+      let rounds = null;
+      try { rounds = (await api(`/api/surveys/${id}/compare`)).rounds; } catch { /* khong co ky de so sanh */ }
+      const cur = rounds ? rounds.findIndex(r => r.current) : -1;
+      const view = Insights.viewFromSurvey(R, S.analysis);
+      const list = rounds && rounds.length >= 2 ? rounds.map(r => ({ ...r, label: `Kỳ ${r.version}${r.current ? " (hiện tại)" : ""}` })) : null;
+      $("doc").insertAdjacentHTML("beforeend", `<h2 class="pbreak">3. Chỉ số nhân sự</h2>` + Insights.panelHtml(view, { texts: R.stats.flatMap(st => st.texts || []), prev: cur > 0 ? rounds[cur - 1] : null, rounds: list }));
+    } catch { /* bo qua phan chi so neu loi */ }
     $("doc").insertAdjacentHTML("beforeend", `<footer class="pfoot">Báo cáo tạo bởi KhảoSát AI · ${esc(location.host)} · Phân tích AI chỉ mang tính tham khảo.</footer>`);
   } catch (e) { $("err").textContent = e.message; }
 })();
