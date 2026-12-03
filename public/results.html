@@ -18,9 +18,11 @@
       <button class="active" data-tab="sum">Tóm tắt câu hỏi</button>
       <button data-tab="ind">Phản hồi cá nhân</button>
       <button data-tab="ai">✨ Phân tích bằng AI</button>
+      <button data-tab="ix">📊 Chỉ số nhân sự</button>
     </nav>
     <div class="row">
       <a class="btn ghost small" id="btnCSV">⤓ Xuất CSV</a>
+      <button class="ghost small" id="btnXlsx">⤓ Xuất Excel</button>
       <a class="btn ghost small" id="btnPdf" target="_blank" rel="noopener">⤓ Báo cáo PDF</a>
       <a class="btn small" id="btnShare">Chia sẻ</a>
     </div>
@@ -36,6 +38,11 @@
         <select id="fq" style="width:auto;max-width:300px"><option value="">— Không lọc —</option></select>
         <select id="fv" style="width:auto;max-width:240px" class="hidden"></select>
         <button class="small ghost hidden" id="fClear">Bỏ lọc</button>
+      </div>
+      <div class="row" style="margin-top:.5rem">
+        <span class="muted">Lọc theo thời gian trả lời:</span>
+        <label for="fFrom" class="muted" style="margin:0">từ</label><input type="date" id="fFrom" style="width:auto">
+        <label for="fTo" class="muted" style="margin:0">đến</label><input type="date" id="fTo" style="width:auto">
       </div>
     </div>
     <div id="stats"></div>
@@ -67,12 +74,23 @@
         <span id="hrNote"></span></p>
     </div>
     <div class="card hidden" id="report"></div>
+    <div class="actions hidden" id="editBar"><button class="ghost" id="btnEdit">✎ Chỉnh sửa kết quả AI</button>
+      <span class="muted">Chỉ sửa được phần chữ do AI viết, số liệu giữ nguyên. Phân tích lại bằng AI sẽ ghi đè chỉnh sửa.</span></div>
+    <div class="card hidden" id="editor"></div>
+  </section>
+
+  <!-- Chi so nhan su -->
+  <section id="tab-ix" class="hidden">
+    <div class="notice hidden" id="ixNote"></div>
+    <div id="ixBody"><div class="card"><span class="spinner"></span> Đang tính các chỉ số…</div></div>
   </section>
 </main>
 
 <aside class="dr hidden" id="drawer" aria-label="Câu trả lời đầy đủ"></aside>
 
 <script src="/assets/app.js"></script>
+<script src="/assets/fileimport.js"></script>
+<script src="/assets/insights.js"></script>
 <script>
 const id = qs("id");
 let S = null, IND = [], indPage = 0, indMore = false, one = 0, view = "tbl";
@@ -84,10 +102,10 @@ let lastStats = null;
 function renderStats() {
   const r = lastStats;
   $("kpis").innerHTML = `<div class="stat"><div class="label">Tổng câu trả lời</div><div class="kpi">${fmtInt(r.total)}</div></div>` +
-    (r.filter ? `<div class="stat"><div class="label">Khớp bộ lọc</div><div class="kpi">${fmtInt(r.n)}</div></div>` : "") +
+    (r.filter || r.range ? `<div class="stat"><div class="label">Khớp bộ lọc</div><div class="kpi">${fmtInt(r.n)}</div></div>` : "") +
     `<div class="stat"><div class="label">Thời gian làm bài TB</div><div class="kpi" style="font-size:1.35rem;padding:.35rem 0">${r.avg_duration ? fmtDuration(r.avg_duration) : "–"}</div></div>` +
     `<div class="stat"><div class="label">Số câu hỏi</div><div class="kpi">${S.questions.length}</div></div>`;
-  $("fClear").classList.toggle("hidden", !r.filter);
+  $("fClear").classList.toggle("hidden", !r.filter && !r.range);
   $("stats").innerHTML = r.n ? r.stats.map((st, i) => `<div class="qc">
       <div class="qh"><small>Câu ${i + 1} · ${TYPE_LABEL[st.type]} · ${st.answered} phản hồi</small>
         ${st.type === "open_text" ? "" : `<select data-ct="${st.id}" aria-label="Kiểu biểu đồ"><option value="h">Thanh ngang</option>
@@ -102,9 +120,13 @@ $("stats").addEventListener("change", (e) => {
 });
 
 async function loadStats() {
-  const fq = $("fq").value, fv = $("fv").value;
-  lastStats = await api(`/api/surveys/${id}/results` + (fq && fv ? `?fq=${encodeURIComponent(fq)}&fv=${encodeURIComponent(fv)}` : ""));
+  const fq = $("fq").value, fv = $("fv").value, p = new URLSearchParams();
+  if (fq && fv) { p.set("fq", fq); p.set("fv", fv); }
+  if ($("fFrom").value) p.set("from", $("fFrom").value);
+  if ($("fTo").value) p.set("to", $("fTo").value);
+  lastStats = await api(`/api/surveys/${id}/results` + (p.toString() ? `?${p}` : ""));
   renderStats();
+  renderIx();
 }
 
 function setupFilter() {
@@ -119,7 +141,9 @@ function setupFilter() {
     loadStats();
   };
   $("fv").onchange = () => loadStats();
-  $("fClear").onclick = () => { $("fq").value = ""; $("fq").onchange(); };
+  const dateChange = () => loadStats().catch(e => { $("err").textContent = e.message; });
+  $("fFrom").onchange = dateChange; $("fTo").onchange = dateChange;
+  $("fClear").onclick = () => { $("fFrom").value = ""; $("fTo").value = ""; $("fq").value = ""; $("fq").onchange(); };
 }
 
 // ------------------------------------------------------------ phan hoi ca nhan ----
@@ -217,16 +241,61 @@ $("btnAnalyze").onclick = () => busy($("btnAnalyze"), "Đang phân tích…", as
     S.analysis = a;
     $("report").classList.remove("hidden");
     renderReport($("report"), a);
+    showEditBar(); renderIx();
   } catch (e) { $("anaErr").textContent = e.message; }
   finally { prog.classList.add("hidden"); showAnaQuota(); }
 });
+
+// ------------------------------------------------- chi so nhan su (36,34,47,38,52,54,41,50) ----
+let rounds = null; // cac ky khao sat (phien ban), tai khi mo tab
+function ixContext() {
+  const view = Insights.viewFromSurvey(lastStats, S.analysis);
+  const texts = lastStats.stats.flatMap(st => st.texts || []);
+  const cur = rounds ? rounds.findIndex(r => r.current) : -1;
+  const list = rounds ? rounds.map(r => ({ ...r, label: `Kỳ ${r.version}${r.current ? " (hiện tại)" : ""}` })) : null;
+  return { view, opts: { title: S.title, texts, prev: cur > 0 ? rounds[cur - 1] : null, rounds: list && list.length >= 2 ? list : null } };
+}
+function renderIx() {
+  if (!loaded.ix || !lastStats) return;
+  const { view, opts } = ixContext();
+  const f = lastStats.filter || lastStats.range;
+  $("ixNote").classList.toggle("hidden", !f);
+  $("ixNote").textContent = "Đang áp dụng bộ lọc ở tab “Tóm tắt câu hỏi”: số liệu bên dưới chỉ tính các câu trả lời khớp bộ lọc. Chủ đề ý kiến mở và vấn đề AI lấy từ lần phân tích gần nhất (toàn bộ câu trả lời).";
+  $("ixBody").innerHTML = lastStats.total ? Insights.panelHtml(view, opts) : `<div class="card empty"><p>Chưa có câu trả lời nào.</p></div>`;
+}
+async function loadRounds() {
+  try { rounds = (await api(`/api/surveys/${id}/compare`)).rounds; } catch { rounds = null; }
+  renderIx();
+}
+$("btnXlsx").onclick = () => busy($("btnXlsx"), "Đang tạo…", async () => {
+  try { if (!rounds) await loadRounds(); const c = ixContext(); await Insights.exportXlsx(c.view, c.opts); }
+  catch (e) { $("err").textContent = e.message; }
+});
+
+// ------------------------------------------------------ chinh sua ket qua AI (42) ----
+function showEditBar() { $("editBar").classList.toggle("hidden", !S.analysis); }
+let editWired = false;
+$("btnEdit").onclick = () => {
+  const box = $("editor");
+  box.innerHTML = Insights.editorHtml(S.analysis) + `<div class="actions"><button id="edSave">Lưu chỉnh sửa</button><button class="ghost" id="edCancel">Hủy</button><span class="err" id="edErr"></span></div>`;
+  box.classList.remove("hidden"); $("editBar").classList.add("hidden");
+  if (!editWired) { Insights.wireEditor(box); editWired = true; }
+  $("edCancel").onclick = () => { box.classList.add("hidden"); showEditBar(); };
+  $("edSave").onclick = () => busy($("edSave"), "Đang lưu…", async () => {
+    try {
+      S.analysis = await api(`/api/surveys/${id}/analysis/edit`, Insights.readEditor(box));
+      renderReport($("report"), S.analysis); box.classList.add("hidden"); showEditBar(); renderIx();
+    } catch (e) { $("edErr").textContent = e.message; }
+  });
+};
 
 // ------------------------------------------------------------------ khoi dong ----
 const loaded = {};
 document.querySelector(".stab").onclick = (e) => {
   const b = e.target.closest("button[data-tab]"); if (!b) return;
   document.querySelectorAll(".stab button").forEach(x => x.classList.toggle("active", x === b));
-  for (const t of ["sum", "ind", "ai"]) $(`tab-${t}`).classList.toggle("hidden", t !== b.dataset.tab);
+  for (const t of ["sum", "ind", "ai", "ix"]) $(`tab-${t}`).classList.toggle("hidden", t !== b.dataset.tab);
+  if (b.dataset.tab === "ix" && !loaded.ix) { loaded.ix = true; renderIx(); loadRounds(); }
   if (b.dataset.tab === "ind" && !loaded.ind) { loaded.ind = true; loadInd().catch(err => $("err").textContent = err.message); }
 };
 
@@ -250,6 +319,7 @@ document.querySelector(".stab").onclick = (e) => {
     $("segment").value = S.analysis?.segments?.qid || (["single_choice", "dropdown"].includes(S.questions[0]?.type) ? S.questions[0].id : "");
     $("hrNote").textContent = S.topic !== "khac" ? "Khảo sát nhân sự: báo cáo có thêm mức nguy cơ nghỉ việc và việc nên làm ngay." : "";
     if (S.analysis) { $("report").classList.remove("hidden"); renderReport($("report"), S.analysis); }
+    showEditBar();
     showAnaQuota();
   } catch (e) {
     document.querySelector("main").innerHTML = `<div class="card empty">${esc(e.message)}<br><a href="/dashboard">← Về khảo sát của tôi</a></div>`;

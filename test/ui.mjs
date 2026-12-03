@@ -310,6 +310,14 @@ await alice.waitFor(() => alice.text("#report").includes("Tóm tắt kiểm th�
 assert.ok(alice.$('#report a[data-ev="C1"]'), "mã bằng chứng C1");
 assert.ok(alice.$("#report .risk"), "khối nguy cơ nghỉ việc");
 assert.ok(alice.$("#btnPdf").href.endsWith(`/report?id=${sid}`), "nút báo cáo PDF");
+alice.click('.stab button[data-tab="ix"]');
+await alice.waitFor(() => alice.text("#ixBody").includes("Vấn đề ưu tiên"), "tab chỉ số nhân sự");
+for (const t of ["Điểm gắn kết", "Biểu đồ cảm xúc", "Từ khóa nổi bật", "Cảnh báo", "So sánh các kỳ khảo sát"]) assert.ok(alice.text("#ixBody").includes(t), `chỉ số: ${t}`);
+assert.ok(alice.$("#btnXlsx"), "nút xuất Excel");
+alice.click('.stab button[data-tab="ai"]');
+alice.click("#btnEdit");
+assert.ok(alice.$("#editor .ie") && !alice.$("#editor").classList.contains("hidden"), "form chỉnh sửa kết quả AI");
+alice.click("#edCancel");
 await alice.open(`/report?id=${sid}`);
 await alice.waitFor(() => alice.text("#doc").includes("Tóm tắt kiểm thử."), "trang báo cáo in: có phân tích AI");
 assert.match(alice.text("#doc"), /Kết quả từng câu hỏi/); assert.match(alice.text(".pmeta"), /Số câu trả lời\s*1/);

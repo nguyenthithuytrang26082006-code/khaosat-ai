@@ -334,7 +334,7 @@
   // ---------------------------------------- tom tat file cho "Tao khao sat tu file" ----
   const KIND_VI = { likert: "thang đo có thứ tự", numeric: "số", choice: "chọn một", multi: "chọn nhiều", text: "câu hỏi mở (trả lời tự do)" };
   function describeCol(table, c, i) {
-    const head = `Cột ${i + 1}: "${c.header.slice(0, 250)}"`;
+    const head = `Cột ${i + 1}: "${c.header.slice(0, 160)}"`;
     if (c.kind === "skip") return head + " — (thời gian / thông tin cá nhân / trống, bỏ qua)";
     const vals = table.rows.map(r => r[c.idx]).filter(v => v !== "");
     const short = (x) => String(x).slice(0, 80);

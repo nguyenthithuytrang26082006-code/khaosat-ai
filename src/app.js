@@ -8,6 +8,7 @@ import { TOPICS, CHOICE_TYPES, NUMERIC_TYPES, searchNorm, validateMeta, assertPu
 import { config, listModels, LLMError, WaitSignal } from "./llm.js";
 import { suggestQuestions, computeStats, analyzeOpenText, summarize } from "./survey.js";
 import { surveyFromFile, analyzeFile, cleanTexts, FILE_LIMITS } from "./fileanalysis.js";
+import { roundSummary, applyAnalysisEdit } from "./insights.js";
 import { TEMPLATES } from "./templates.js";
 import { googleEnabled, googleStart, googleCallback, redirect } from "./google.js";
 import { handleFeedback } from "./feedback.js";
@@ -48,6 +49,19 @@ const topicLabel = (t) => TOPICS[t] || TOPICS.khac;
 
 async function getResponses(db, id) {
   const { results } = await db.prepare("SELECT answers FROM responses WHERE survey_id = ? ORDER BY id").bind(id).all();
+  return results.map(r => JSON.parse(r.answers));
+}
+
+// Loc theo ngay (gio Viet Nam): "YYYY-MM-DD" -> moc giay; sai dinh dang -> loi 400
+function dayStart(v, name) {
+  if (v === null || v === undefined || v === "") return null;
+  const t = /^\d{4}-\d{2}-\d{2}$/.test(v) ? Date.parse(`${v}T00:00:00+07:00`) : NaN;
+  if (!Number.isFinite(t)) throw new HttpError(400, `Ngày "${name}" không hợp lệ (cần dạng năm-tháng-ngày).`);
+  return Math.floor(t / 1000);
+}
+async function getResponsesRange(db, id, from, to) {
+  const { results } = await db.prepare("SELECT answers FROM responses WHERE survey_id = ? AND created >= ? AND created < ? ORDER BY id")
+    .bind(id, from ?? 0, to ?? 4e9).all();
   return results.map(r => JSON.parse(r.answers));
 }
 
@@ -585,11 +599,43 @@ async function route(request, env) {
       assertManage(user, s);
       const all = await getResponses(db, id);
       const fq = url.searchParams.get("fq"), fv = url.searchParams.get("fv");
-      const filtered = filterResponses(all, s.questions, fq, fv);
+      const fromDay = url.searchParams.get("from") || null, toDay = url.searchParams.get("to") || null;
+      const from = dayStart(fromDay, "từ ngày"), toS = dayStart(toDay, "đến ngày"), to = toS === null ? null : toS + 86400; // "den ngay" tinh het ngay do
+      if (from !== null && to !== null && from >= to) throw new HttpError(400, "“Từ ngày” phải trước hoặc bằng “đến ngày”.");
+      const ranged = from === null && to === null ? all : await getResponsesRange(db, id, from, to);
+      const filtered = filterResponses(ranged, s.questions, fq, fv);
       const stats = computeStats(s.questions, filtered).map(st => (st.texts ? { ...st, texts: st.texts.slice(-200).reverse() } : st));
       const dur = await db.prepare("SELECT AVG(duration) AS avg FROM responses WHERE survey_id = ? AND duration IS NOT NULL").bind(id).first();
       return json({ total: all.length, n: filtered.length, filter: fq && fv ? { qid: fq, value: fv } : null,
+        range: from !== null || to !== null ? { from: fromDay, to: toDay } : null,
         avg_duration: dur?.avg ? Math.round(dur.avg) : null, stats });
+    }
+
+    // So sanh cac ky: moi phien ban (cung root_id) la mot ky; chi tinh cau thang diem / sao / NPS
+    if (method === "GET" && action === "compare") {
+      assertManage(user, s);
+      const { results: vs } = await db.prepare(
+        `SELECT id, title, status, published_at, created, ROW_NUMBER() OVER (ORDER BY created) AS version
+         FROM surveys WHERE root_id = ? ORDER BY created`).bind(s.root_id).all();
+      const rounds = [];
+      for (const v of vs.filter(v => v.status !== "draft").slice(-6)) {
+        const sv = v.id === id ? s : await loadSurvey(db, v.id);
+        if (!sv) continue;
+        const rs = await getResponses(db, v.id);
+        if (!rs.length) continue;
+        rounds.push(roundSummary({ id: v.id, version: v.version, title: v.title, at: v.published_at || v.created, current: v.id === id }, sv.questions, rs));
+      }
+      return json({ rounds });
+    }
+
+    // HR chinh sua ket qua phan tich AI (chi loi viet, khong sua so lieu)
+    if (method === "POST" && action === "analysis/edit") {
+      assertManage(user, s);
+      const row = await db.prepare("SELECT data FROM analyses WHERE survey_id = ?").bind(id).first();
+      if (!row) throw new HttpError(404, "Khảo sát này chưa có bản phân tích AI để chỉnh sửa.");
+      const updated = applyAnalysisEdit(JSON.parse(row.data), await readJson(request), user.name);
+      await db.prepare("UPDATE analyses SET data = ? WHERE survey_id = ?").bind(JSON.stringify(updated), id).run();
+      return json(updated);
     }
 
     // Tung cau tra loi (moi nhat truoc). Khao sat an danh: khong co ten/email.

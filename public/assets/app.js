@@ -393,6 +393,7 @@ function renderReport(el, a) {
     (u ? ` · ${fmtInt(u.tokens)} token, ${u.calls} lần gọi AI, ${u.seconds} giây` + (u.waited ? ` (chờ giới hạn ${Math.round(u.waited)} giây)` : "") : "") + `</p>`;
   if (a.decision) html += `<p class="muted">Quyết định cần đưa ra: <b>${esc(a.decision)}</b></p>`;
   if (s.note) html += `<div class="notice warn">${esc(s.note)}</div>`;
+  if (a.edited) html += `<div class="notice">✎ Phần chữ của bản phân tích này đã được <b>${esc(a.edited.by)}</b> chỉnh sửa lúc ${fmtDate(a.edited.at)}. Số liệu vẫn do hệ thống tính.</div>`;
   if (s.retention_risk) {
     const r = s.retention_risk;
     html += `<div class="risk ${esc(r.level)}"><b>Mức nguy cơ nghỉ việc:</b><span class="lvl">${RISK[r.level] || "Không rõ"}</span>
