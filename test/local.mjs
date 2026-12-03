@@ -305,7 +305,7 @@ async function mainTests() {
   ok("đăng: khóa nội dung; tìm kiếm không dấu + lọc chủ đề; 'chỉ ai có link' không hiện khi tìm nhưng mở bằng link được");
 
   // ---------- Tra loi ----------
-  await expect(anon.post(`/api/public/surveys/${sid}/responses`, { answers: { q1: "Năm 1", q2: 4 } }), 401, "khách phải đăng nhập");
+  await expect(anon.post(`/api/public/surveys/${sid}/responses`, { answers: { q1: "Năm 1" } }), 400, "khách không đăng nhập vẫn được trả lời, nhưng phải đủ câu bắt buộc");
   await expect(alice.post(`/api/public/surveys/${sid}/responses`, { answers: { q1: "Năm 1", q2: 4 } }), 403, "không tự trả lời");
   await expect(bob.post(`/api/public/surveys/${sid}/responses`, { answers: { q1: "Năm 1" } }), 400, "thiếu câu bắt buộc");
   await expect(bob.post(`/api/public/surveys/${sid}/responses`, { answers: { q1: "Năm 1", q2: 4, q3: ["Cơm", "Hack"], q4: "B",
@@ -317,7 +317,7 @@ async function mainTests() {
   assert.equal(pub.viewer.answered, true);
   assert.equal((await bob.get("/api/search?q=cang")).data.items[0].answered, true);
   assert.deepEqual((await bob.get("/api/my/answered")).data.map(r => r.id), [sid]);
-  ok("trả lời: bắt buộc đăng nhập, người tạo không tự trả lời, kiểm tra câu bắt buộc, mỗi người 1 lần, trang 'đã trả lời'");
+  ok("trả lời: không cần đăng nhập, người tạo không tự trả lời, kiểm tra câu bắt buộc, mỗi người 1 lần, trang 'đã trả lời'");
 
   const res = (await alice.get(`/api/surveys/${sid}/results`)).data;
   const st = Object.fromEntries(res.stats.map(s => [s.id, s]));
@@ -414,7 +414,7 @@ async function mainTests() {
   await alice.post(`/api/surveys/${rv.id}/publish`);
   const old = (await anon.get(`/api/public/surveys/${sid}`)).data;
   assert.equal(old.status, "closed"); assert.equal(old.successor, rv.id);
-  await expect(new Client("10.5.0.1").post(`/api/public/surveys/${sid}/responses`, {}), 401, "");
+  await expect(new Client("10.5.0.1").post(`/api/public/surveys/${sid}/responses`, {}), 403, "");
   await expect(carol.post(`/api/public/surveys/${sid}/responses`, { answers: { q1: "Năm 1", q2: 3 } }), 403, "bản cũ đã đóng");
   const v2 = (await alice.get(`/api/surveys/${rv.id}`)).data;
   assert.equal(v2.version, 2); assert.equal(v2.responses, 0); assert.deepEqual(v2.versions.map(v => v.version), [1, 2]);
@@ -695,6 +695,30 @@ async function deadlineTests() {
   ok("hạn chót: kiểm tra thời điểm, tự đóng khi quá hạn (không cần tác vụ định kỳ), mở lại + gia hạn, bỏ hạn chót; bản cũ có bản mới thì không mở lại");
 }
 
+async function guestTests() {
+  console.log("== Trả lời không cần đăng nhập");
+  const own = await register("Chủ Khách", "chukhach@test.vn", "10.0.8.1");
+  const { data: { id } } = await own.post("/api/surveys", { template: "pulse" });
+  await own.put(`/api/surveys/${id}`, { anonymous: false });
+  await own.post(`/api/surveys/${id}/publish`);
+  const sv = (await own.get(`/api/surveys/${id}`)).data;
+  const answers = Object.fromEntries(sv.questions.filter(q => q.required).map(q => [q.id, q.type === "scale" || q.type === "rating" ? 4 : q.type === "nps" ? 8 : q.options?.[0] ?? "Ổn"]));
+  const g1 = new Client("10.0.8.2"), g2 = new Client("10.0.8.3");
+  assert.equal((await g1.get(`/api/public/surveys/${id}`)).data.viewer.answered, false);
+  const r = await expect(g1.post(`/api/public/surveys/${id}/responses`, { answers }), 200, "khách trả lời");
+  assert.ok(g1.jar.ks_guest, "có cookie khách");
+  await expect(g1.post(`/api/public/surveys/${id}/responses`, { answers }), 409, "cùng trình duyệt chỉ 1 lần");
+  assert.equal((await g1.get(`/api/public/surveys/${id}`)).data.viewer.answered, true);
+  await expect(g2.post(`/api/public/surveys/${id}/responses`, { answers }), 200, "người khách khác trả lời được");
+  await expect(own.post(`/api/public/surveys/${id}/responses`, { answers }), 403, "chủ không tự trả lời");
+  const list = (await own.get(`/api/surveys/${id}/respondents`)).data;
+  assert.equal(list.length, 2); assert.ok(list.every(x => /Khách/.test(x.name)), "hiện là Khách");
+  assert.ok(/Khách/.test((await own.get(`/api/surveys/${id}/export`, { raw: true })).data));
+  assert.equal((await own.get(`/api/surveys/${id}/results`)).data.count ?? 2, 2);
+  await expect(g1.post(`/api/public/surveys/${id}/report`, { reason: "Nội dung không phù hợp" }), 401, "báo cáo cần đăng nhập");
+  ok("khách không đăng nhập trả lời được, mỗi trình duyệt 1 lần, hiện là 'Khách' với chủ khảo sát, báo cáo vi phạm vẫn cần đăng nhập");
+}
+
 async function fileTests() {
   console.log("== Tạo khảo sát từ file, phân tích file kết quả");
   const u = await register("Người File", "file@test.vn", "10.0.6.1"), v = await register("Người Khác", "khac@test.vn", "10.0.6.2");
@@ -852,5 +876,5 @@ async function realRun() {
   assert.equal(a.hr, sug.topic !== "khac");
 }
 
-if (REAL) await realRun(); else { await mainTests(); await feedbackTests(); await accountTests(); await deadlineTests(); await fileTests(); await insightTests(); }
+if (REAL) await realRun(); else { await mainTests(); await feedbackTests(); await accountTests(); await deadlineTests(); await guestTests(); await fileTests(); await insightTests(); }
 console.log("\nTất cả kiểm thử đều đạt.");

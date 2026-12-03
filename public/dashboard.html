@@ -12,8 +12,8 @@
 <main>
   <div class="row">
     <h1 style="flex:1;margin:0">Khảo sát của tôi</h1>
-    <button class="btn ol" id="btnFile" title="AI đọc file Excel/CSV/văn bản và tự tạo bản khảo sát">⬆ Tải file khảo sát lên</button>
-    <input type="file" id="fileIn" accept=".xlsx,.xls,.csv,.tsv,.txt" class="hidden">
+    <button class="btn ol" id="btnFile" title="AI đọc file Word/PDF và tự tạo bản khảo sát">⬆ Tải file khảo sát lên</button>
+    <input type="file" id="fileIn" accept=".docx,.pdf,.txt" class="hidden">
     <a class="btn" href="/create" id="btnNew">+ Tạo khảo sát</a>
   </div>
   <div class="row sf">
@@ -77,8 +77,7 @@ function render() {
     $("err").textContent = "";
     await busy($("btnFile"), "AI đang đọc file…", async () => {
       try {
-        const sheets = await FileImport.readFile(f);
-        const digest = FileImport.digest(sheets, f.name);
+        const digest = FileImport.digestText(await FileImport.readDocument(f), f.name);
         const { r } = await aiStep("/api/ai/from-file", { digest }, (t) => { $("btnFile").lastChild.textContent = " " + t; });
         const made = await api("/api/surveys", { title: r.title || f.name.replace(/\.[^.]+$/, ""), description: r.description, topic: r.topic,
           purpose: r.description, questions: r.questions, anonymous: true });

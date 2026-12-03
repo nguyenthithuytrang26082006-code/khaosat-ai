@@ -5,6 +5,10 @@
   "use strict";
   const LIMITS = { rows: 5000, cols: 200, cell: 2000, bytes: 10 * 1024 * 1024 };
   const MIN_GROUP = 8; // nhom < 8 nguoi: chi hien so lieu, AI khong ket luan (giong phan tich khao sat)
+  const MAMMOTH = "https://cdn.jsdelivr.net/npm/mammoth@1.6.0/mammoth.browser.min.js";
+  const PDFJS = "https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.min.js";
+  const PDFJS_WORKER = "https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.worker.min.js";
+  const DOC_LIMITS = { bytes: 10 * 1024 * 1024, pages: 50, chars: 15000 };
   const SHEETJS = "https://cdnjs.cloudflare.com/ajax/libs/xlsx/0.18.5/xlsx.full.min.js";
 
   // Bo dau tieng Viet + chu thuong
@@ -27,6 +31,80 @@
       });
     }
     return sheetjs;
+  }
+
+  // ---- Word / PDF: doc thanh van ban ngay trong trinh duyet (thu vien nap khi can) ----
+  const libs = {};
+  function loadScript(key, src, check, label) {
+    if (check()) return Promise.resolve(check());
+    if (!libs[key]) {
+      libs[key] = new Promise((resolve, reject) => {
+        const s = document.createElement("script");
+        s.src = src;
+        s.onload = () => resolve(check());
+        s.onerror = () => { libs[key] = null; reject(new Error(`Không tải được thư viện đọc ${label}. Kiểm tra kết nối mạng rồi thử lại.`)); };
+        document.head.append(s);
+      });
+    }
+    return libs[key];
+  }
+  const loadMammoth = () => loadScript("mammoth", MAMMOTH, () => globalThis.mammoth, "Word");
+  const loadPdfJs = () => loadScript("pdfjs", PDFJS, () => globalThis.pdfjsLib, "PDF");
+
+  // Gop cac dong, bo dong trong; giu thu tu
+  function tidyLines(text) {
+    return String(text || "").replace(/\u00a0/g, " ").split(/\r?\n/).map(l => l.replace(/\s+/g, " ").trim()).filter(Boolean);
+  }
+
+  // PDF: gom cac chu theo dong dua vao toa do y
+  function pdfPageLines(items) {
+    const rows = [];
+    for (const it of items || []) {
+      const str = it.str ?? "";
+      if (!str.trim()) continue;
+      const y = Math.round(it.transform?.[5] ?? 0), x = it.transform?.[4] ?? 0;
+      let row = rows.find(r => Math.abs(r.y - y) <= 3);
+      if (!row) rows.push(row = { y, parts: [] });
+      row.parts.push({ x, str });
+    }
+    return rows.sort((a, b) => b.y - a.y).map(r => r.parts.sort((a, b) => a.x - b.x).map(p => p.str).join(" "));
+  }
+
+  // -> chuoi van ban cua file Word (.docx) / PDF / .txt
+  async function readDocument(file) {
+    if (!file) throw new Error("Chưa chọn file.");
+    const name = file.name || "file";
+    if (/\.(xlsx|xlsm|xls|csv|tsv)$/i.test(name)) throw new Error("Mục này chỉ nhận file Word (.docx) hoặc PDF. Để phân tích kết quả bằng Excel, hãy dùng mục “Phân tích kết quả”.");
+    if (/\.doc$/i.test(name)) throw new Error("Chưa đọc được file Word cũ (.doc). Hãy mở file bằng Word rồi lưu lại thành .docx.");
+    if (!/\.(docx|pdf|txt)$/i.test(name)) throw new Error("Chỉ nhận file Word (.docx), PDF hoặc .txt.");
+    if (file.size > DOC_LIMITS.bytes) throw new Error("File quá lớn (tối đa 10 MB).");
+    let lines;
+    if (/\.txt$/i.test(name)) lines = tidyLines(await file.text());
+    else if (/\.docx$/i.test(name)) {
+      const mammoth = await loadMammoth();
+      let res;
+      try { res = await mammoth.extractRawText({ arrayBuffer: await file.arrayBuffer() }); }
+      catch { throw new Error("Không đọc được file Word. File có thể bị hỏng hoặc có mật khẩu."); }
+      lines = tidyLines(res.value);
+    } else {
+      const pdfjs = await loadPdfJs();
+      pdfjs.GlobalWorkerOptions.workerSrc = PDFJS_WORKER;
+      let pdf;
+      try { pdf = await pdfjs.getDocument({ data: new Uint8Array(await file.arrayBuffer()) }).promise; }
+      catch { throw new Error("Không đọc được file PDF. File có thể bị hỏng hoặc có mật khẩu."); }
+      lines = [];
+      for (let i = 1; i <= Math.min(pdf.numPages, DOC_LIMITS.pages); i++) {
+        const content = await (await pdf.getPage(i)).getTextContent();
+        lines.push(...tidyLines(pdfPageLines(content.items).join("\n")));
+      }
+    }
+    if (lines.join("").length < 20) throw new Error("Không tìm thấy chữ trong file. Nếu là PDF scan (ảnh chụp), hãy dùng bản có thể chọn/sao chép chữ.");
+    return lines.join("\n");
+  }
+
+  // Van ban -> doan gui AI
+  function digestText(text, filename) {
+    return `Tên file: ${filename || "(không rõ)"}\nĐây là văn bản của một bản khảo sát/bảng câu hỏi (Word/PDF).\n\n${String(text || "").trim()}`.slice(0, DOC_LIMITS.chars);
   }
 
   // -> [{ name, rows: mang 2 chieu }] (moi sheet mot phan tu)
@@ -375,5 +453,5 @@
     return parts.join("\n").slice(0, 15000);
   }
 
-  globalThis.FileImport = { LIMITS, MIN_GROUP, nrm, readFile, loadSheetJS, downloadTemplate, parseTable, infer, analyze, segmentCandidates, digest, splitMulti };
+  globalThis.FileImport = { LIMITS, MIN_GROUP, nrm, readFile, readDocument, digestText, loadSheetJS, downloadTemplate, parseTable, infer, analyze, segmentCandidates, digest, splitMulti };
 })();

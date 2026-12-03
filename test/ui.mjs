@@ -250,12 +250,11 @@ guest.click('.chip[data-t="gan_ket"]');
 await guest.waitFor(() => guest.d.querySelectorAll(".scard").length === 1, "lọc đúng chủ đề nhân sự");
 ok("trang chủ: hiện khảo sát công khai, tìm không dấu, lọc chủ đề nhân sự");
 
-// Khach mo link -> phai dang nhap
+// Khach mo link -> thay luon bang cau hoi, khong bi bat dang nhap
 await guest.open(`/s/${sid}`);
-await guest.waitFor(() => !guest.$("#message").classList.contains("hidden"), "thông báo cần đăng nhập");
-assert.match(guest.text("#msgText"), /cần đăng nhập/);
-assert.ok(guest.$("#msgActions a").href.includes(`/login?next=${encodeURIComponent(`/s/${sid}`)}`));
-ok("khách mở link: yêu cầu đăng nhập, quay lại đúng khảo sát sau khi đăng nhập");
+await guest.waitFor(() => !guest.$("#surveyView").classList.contains("hidden"), "khách thấy bảng câu hỏi");
+assert.ok(guest.$("#message").classList.contains("hidden"), "không chặn đăng nhập");
+ok("khách mở link: trả lời luôn, không cần đăng nhập");
 
 // Bob tra loi
 await bob.open(`/s/${sid}`);
