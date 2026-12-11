@@ -60,7 +60,7 @@
 <script>
 const KIND_OPTS = [["likert", "Thang đo có thứ tự"], ["numeric", "Số"], ["choice", "Chọn một"], ["multi", "Chọn nhiều"], ["text", "Câu hỏi mở"], ["skip", "Bỏ qua"]];
 const MAX_OPEN = 5;
-let SHEETS = [], TABLE = null, COLS = [], FILE_NAME = "", PREV = null, RES = null, RAW_TEXTS = [], editWired = false;
+let TAX = null, IMPORT = null, SHEETS = [], TABLE = null, COLS = [], FILE_NAME = "", PREV = null, RES = null, RAW_TEXTS = [], editWired = false;
 
 function setErr(m) { $("err").textContent = m || ""; }
 
@@ -141,6 +141,35 @@ function roundOf(a, label) {
   const v = Insights.viewFromFile(a), c = Insights.criteria(v.items);
   return { label, n: a.n, index: c ? c.index : null, nps: null, items: v.items.filter(i => i.kind === "scale" && i.mean5 !== null).map(i => ({ question: i.question, mean5: i.mean5 })) };
 }
+
+// Luu ket qua thanh khao sat co ma (vao "Khao sat cua toi", Dashboard tong quan va so sanh)
+function savePanel(a) {
+  if (!IMPORT || !TAX) return "";
+  if (a.saved) return `<div class="notice noprint" style="margin-top:24px">✓ Đã lưu thành khảo sát <b>${esc(a.saved.code)}</b> (${a.saved.n} câu trả lời). <a href="/results?id=${esc(a.saved.id)}">Xem</a> · <a href="/overview">Dashboard tổng quan</a></div>`;
+  const topic = a.summary?.topic || "khac";
+  const opts = TAX.map(f => `<optgroup label="${esc(f.label)}">${f.topics.map(t => `<option value="${esc(t.key)}"${t.key === topic ? " selected" : ""}>${esc(t.label)} (${esc(t.code)})</option>`).join("")}</optgroup>`).join("");
+  return `<div class="card noprint" style="margin-top:24px" id="savePanel"><h3 style="margin-top:0">Lưu thành khảo sát có mã</h3>
+    <p class="muted">AI đã gợi ý chủ đề; bạn xem lại rồi lưu. Hệ thống tự cấp mã (ví dụ HR-SAT-001) để tìm, lọc và so sánh với các khảo sát khác.</p>
+    <label for="svTitle">Tên khảo sát</label><input id="svTitle" maxlength="200" value="${esc(FILE_NAME.replace(/\.[^.]+$/, ""))}">
+    <div class="grid2"><div><label for="svTopic">Lĩnh vực › Chủ đề</label><select id="svTopic">${opts}</select></div>
+      <div><label for="svInvited">Số người được mời <small>(để tính tỷ lệ phản hồi)</small></label><input id="svInvited" type="number" min="1" max="1000000"></div></div>
+    <div class="grid2"><div><label for="svDept">Phòng ban</label><input id="svDept" maxlength="100"></div>
+      <div><label for="svAud">Đối tượng</label><input id="svAud" maxlength="200"></div></div>
+    <div class="actions"><button id="svBtn">Lưu thành khảo sát</button><span class="muted" id="svErr" style="color:var(--bad,#b3261e)"></span></div></div>`;
+}
+function wireSave(a) {
+  const b = $("svBtn"); if (!b) return;
+  b.onclick = () => busy(b, "Đang lưu…", async () => {
+    $("svErr").textContent = "";
+    try {
+      const { questions, rows } = FileImport.toSurvey(IMPORT.table, IMPORT.cols, IMPORT.a);
+      const inv = $("svInvited").value;
+      const r = await api("/api/surveys/import", { title: $("svTitle").value, topic: $("svTopic").value, filename: FILE_NAME, purpose: a.purpose || "",
+        department: $("svDept").value, audience: $("svAud").value, invited: inv === "" ? null : +inv, questions, rows, analysis: a });
+      a.saved = r; renderResult(a);
+    } catch (e) { $("svErr").textContent = e.message; }
+  });
+}
 function renderResult(a) {
   RES = a;
   const s = a.summary, u = a.usage;
@@ -185,7 +214,9 @@ function renderResult(a) {
     html += `</div>`;
   }
   if (a.skipped?.length) html += `<h3>Cột đã bỏ qua</h3><ul class="list">${a.skipped.map(k => `<li>${esc(k.header)} <span class="muted">— ${esc(k.reason)}</span></li>`).join("")}</ul>`;
+  html += savePanel(a);
   $("result").innerHTML = html;
+  wireSave(a);
   $("btnPrint").onclick = () => window.print();
   $("btnXlsx").onclick = () => busy($("btnXlsx"), "Đang tạo…", () => Insights.exportXlsx(Insights.viewFromFile(a), ixOpts(a)).catch(e => setErr(e.message)));
   $("btnEdit").onclick = () => {
@@ -239,6 +270,7 @@ async function runAnalysis() {
     usage: { tokens, calls, waited, seconds: Math.round((Date.now() - t0) / 1000) } }, prog);
   res.skipped = a.skipped;
   RAW_TEXTS = a.stats.filter(st => st.kind === "text").flatMap(st => st.texts);
+  IMPORT = { table: TABLE, cols, a };
   res.usage.waited += w2;
   res.usage.seconds = Math.round((Date.now() - t0) / 1000);
   $("prog").classList.add("hidden");
@@ -255,6 +287,7 @@ function loadQuota() {
 (async () => {
   await initPage({ active: "analyze", requireLogin: true, sidebar: "analyze" });
   loadQuota();
+  api("/api/taxonomy").then(t => { TAX = t; }).catch(() => {});
   const pick = () => $("fileIn").click();
   $("dz").onclick = pick;
   $("dz").onkeydown = (e) => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); pick(); } };

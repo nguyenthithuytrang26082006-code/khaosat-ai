@@ -199,6 +199,26 @@ try {
   const cb = await pg.locator("body").innerText(); assert.ok(/hài lòng/i.test(cb), cb.slice(0, 800));
   ok("so sánh 2 khảo sát cùng chủ đề hiển thị chỉ số");
 
+  // ---- 5b. Phan tich ket qua -> luu thanh khao sat co ma ---------------------------
+  await pg.goto(BASE + "/analyze"); await pg.waitForSelector("#dz");
+  await pg.waitForFunction(() => typeof TAX !== "undefined" && TAX);
+  await pg.evaluate(() => {
+    const rows = [["Phòng", "Bạn hài lòng với công việc?", "Góp ý"], ["IT", "Hài lòng", "Tốt"], ["IT", "Rất hài lòng", ""], ["Kế toán", "Không hài lòng", "Lương thấp"]];
+    TABLE = FileImport.parseTable(rows); COLS = FileImport.infer(TABLE); FILE_NAME = "ketqua.xlsx";
+    const a = FileImport.analyze(TABLE, COLS, {});
+    IMPORT = { table: TABLE, cols: COLS, a };
+    renderResult({ n: a.n, stats: a.stats.map(({ texts, ...r }) => r), sections: [], overall: a.overall, segments: null, skipped: [], filename: FILE_NAME, model: "m", at: 1,
+      summary: { summary: "Tóm tắt", highlights: [], issues: [], positives: [], notable: [], recommendations: [], topic: "luong_thuong" }, usage: { tokens: 0, calls: 0 } });
+  });
+  await pg.waitForSelector("#savePanel");
+  assert.equal(await pg.inputValue("#svTopic"), "luong_thuong", "AI gợi ý chủ đề được chọn sẵn");
+  await pg.fill("#svInvited", "10"); await pg.click("#svBtn");
+  await pg.waitForFunction(() => /Đã lưu thành khảo sát/.test(document.body.innerText), null, { timeout: 10000 });
+  assert.match(await pg.locator("#result").innerText(), /HR-COB-\d{3}/);
+  await pg.goto(BASE + "/dashboard"); await pg.waitForSelector(".item[data-id]");
+  assert.ok((await pg.locator("body").innerText()).includes("ketqua"), "khảo sát nhập xuất hiện trong danh sách");
+  ok("phân tích file → lưu thành khảo sát có mã, hiện trong 'Khảo sát của tôi'");
+
   // ---- 6. Admin: danh muc ------------------------------------------------------
   const actx = await browser.newContext(); const ap = await newPage(actx);
   await ap.goto(BASE + "/login"); await ap.fill("#email", "Admin_e2e"); await ap.fill("#password", "Admin-pass-1"); await ap.click("#btn");

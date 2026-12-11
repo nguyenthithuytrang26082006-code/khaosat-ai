@@ -79,4 +79,16 @@ assert.throws(() => FI.parseTable([]), /dòng tiêu đề/);
     { str: "A. Cơm", transform: [1, 0, 0, 1, 10, 680] }, { str: "Câu 1.", transform: [1, 0, 0, 1, 10, 700] }, { str: "Bạn thích gì?", transform: [1, 0, 0, 1, 60, 700] }] }) }) }) }) };
   assert.equal(await F.readDocument(mk("k.pdf")), "Câu 1. Bạn thích gì?\nA. Cơm", "PDF: ghép chữ theo dòng, đúng thứ tự");
   assert.ok(F.digestText("Nội dung", "k.pdf").startsWith("Tên file: k.pdf")); }
+// ---- luu ket qua thanh khao sat: toSurvey
+{ const hdr = ["Phòng", "Bạn hài lòng với công việc?", "Điểm gắn kết (1-7)", "Góp ý"];
+  const rows = [["IT", "Hài lòng", "7", "Tốt"], ["IT", "Rất hài lòng", "4", ""], ["Kế toán", "Không hài lòng", "1", "Lương thấp"], ["Kế toán", "Hài lòng", "6", ""]];
+  const t = FI.parseTable([hdr, ...rows]), cols = FI.infer(t), a = FI.analyze(t, cols, {});
+  const out = FI.toSurvey(t, cols, a);
+  assert.ok(out.questions.length >= 3 && out.rows.length === 4, "đủ câu hỏi và 4 người");
+  assert.ok(out.questions.every(q => /^q\d+$/.test(q.id)));
+  const likert = out.questions.find(q => /hài lòng với/.test(q.question)), eng = out.questions.find(q => /gắn kết/.test(q.question));
+  if (likert) assert.equal(likert.type, "rating");
+  if (eng) { assert.equal(eng.type, "rating"); assert.equal(out.rows[0][eng.id], 5, "7/7 -> 5"); assert.equal(out.rows[2][eng.id], 1, "1/7 -> 1"); }
+  assert.ok(out.rows.every(r => Object.values(r).every(v => v !== "" && v !== undefined)), "không có ô rỗng");
+  assert.ok(out.questions.find(q => /Phòng/.test(q.question))?.options?.length === 2, "cột chọn một thành câu có đáp án"); }
 console.log("fileanalysis: OK");

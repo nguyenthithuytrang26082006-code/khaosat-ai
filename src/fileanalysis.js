@@ -153,6 +153,7 @@ const SUMMARY_SCHEMA = {
     highlights: { type: "array", items: ITEM }, issues: { type: "array", items: ISSUE },
     positives: { type: "array", items: ITEM }, notable: { type: "array", items: ITEM },
     recommendations: { type: "array", items: ITEM }, limitations: { type: "string" },
+    topic: { type: "string" }, // chu de khao sat (lay tu danh muc dang dung), de cap ma khi luu thanh khao sat
   },
   required: ["summary", "highlights", "issues", "positives", "notable", "recommendations", "limitations"],
 };
@@ -220,10 +221,13 @@ Hãy viết:
 - recommendations: 3-5 đề xuất cụ thể, mỗi đề xuất giải quyết một vấn đề.
 - limitations: 1-2 câu về hạn chế của dữ liệu (cỡ mẫu, thang đo, câu hỏi thiếu...).
 Mỗi mục có "evidence": danh sách mã làm bằng chứng — mã câu hỏi (vd. "q3"), mã nhóm câu hỏi (vd. "S1") hoặc mã chủ đề (vd. "C1"). Không có bằng chứng thì không viết mục đó.
+- topic: chủ đề phù hợp nhất của khảo sát, chỉ chọn một khóa trong: ${Object.entries(activeTopics()).map(([k, v]) => `${k} (${v})`).join(", ")}.
 Nhóm dưới ${MIN_GROUP} người thì không kết luận. Nếu dữ liệu không đủ để kết luận điều gì, hãy nói rõ "không đủ dữ liệu".`;
   let summary = await llmJson(ctx, llm, system, user, SUMMARY_SCHEMA, { temperature: 0.2 });
   const valid = [...a.stats.map(s => s.id), ...a.sections.map(s => s.id), ...a.stats.flatMap(s => (s.themes || []).map(t => t.code))];
+  const topic = isActiveTopic(summary?.topic) ? summary.topic : "khac";
   summary = cleanSummary(summary, valid, false);
+  summary.topic = topic;
   if (a.n < 5) summary.note = `Chỉ có ${a.n} câu trả lời, kết quả chỉ mang tính tham khảo.`;
   else if (a.n < 30) summary.note = `Mẫu nhỏ (${a.n} người): không nên khái quát cho toàn bộ đối tượng.`;
   return summary;

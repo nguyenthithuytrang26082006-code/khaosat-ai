@@ -6,7 +6,8 @@ import { hashPassword, verifyPassword, DUMMY_HASH, normEmail, USERNAME_RE, usern
   currentUser, requireUser, requireAdmin, ipKey, countHits, addHit, limit } from "./auth.js";
 import { TOPICS, TOPIC_INFO, FIELDS, activeTopics, isActiveTopic, CHOICE_TYPES, NUMERIC_TYPES, searchNorm, validateMeta, assertPublishable, cleanAnswers } from "./questions.js";
 import { loadTaxonomy, nextCode, codePrefix, adminTaxonomy } from "./taxonomy.js";
-import { buildDashboard } from "./dashboard.js";
+import { buildDashboard, MAX_RESPONSES } from "./dashboard.js";
+import { autoMetric } from "./metrics.js";
 import { suggestLabels } from "./labels.js";
 import { buildCompare, compareSummary } from "./compare.js";
 import { validateQuestions } from "./questions.js";
@@ -518,6 +519,50 @@ async function route(request, env) {
       return json(result);
     }
     throw new HttpError(404, "Không tìm thấy.");
+  }
+
+  // Luu ket qua da phan tich tu file thanh mot khao sat (da dong) co ma, de vao Dashboard va so sanh
+  if (path === "/api/surveys/import" && method === "POST") {
+    const b = await readJson(request, 12 * 1024 * 1024);
+    const rows = Array.isArray(b.rows) ? b.rows : [];
+    if (!rows.length) throw new HttpError(400, "Không có câu trả lời nào để lưu.");
+    if (rows.length > MAX_RESPONSES) throw new HttpError(400, `Chỉ lưu tối đa ${MAX_RESPONSES.toLocaleString("vi-VN")} câu trả lời cho mỗi khảo sát.`);
+    const fname = String(b.filename || "").slice(0, 120);
+    const meta = validateMeta({ title: b.title || fname || "Khảo sát nhập từ file", topic: isActiveTopic(b.topic) ? b.topic : "khac",
+      description: `Nhập từ file ${fname || "kết quả"}. Điểm các câu thang đo đã quy về thang 5.`, purpose: b.purpose || "",
+      questions: b.questions, anonymous: true, visibility: "link",
+      ...["audience", "department", "invited"].filter(k => k in b).reduce((o, k) => ({ ...o, [k]: b[k] }), {}) });
+    if (!meta.questions.length) throw new HttpError(400, "Không có câu hỏi nào để lưu.");
+    for (const q of meta.questions) { // gan nhan chi so tu dong theo noi dung; nguoi tao co the sua o trang chi so/so sanh sau
+      if (!q.metric) { const m = autoMetric(q); if (m !== "none") { q.metric = m; q.label_by = "ai"; } }
+    }
+    const byId = new Map(meta.questions.map(q => [q.id, q]));
+    const clean = rows.map(r => {
+      const a = {};
+      for (const [k, v] of Object.entries(r || {})) {
+        const q = byId.get(k); if (!q) continue;
+        if (q.type === "rating") { const n = Number(v); if (Number.isFinite(n) && n >= 1 && n <= 5) a[k] = Math.round(n * 10) / 10; }
+        else if (q.type === "multiple_choice") { const l = (Array.isArray(v) ? v : []).filter(o => q.options.includes(o)); if (l.length) a[k] = l; }
+        else if (CHOICE_TYPES.includes(q.type)) { if (q.options.includes(v)) a[k] = v; }
+        else { const t = String(v ?? "").trim(); if (t) a[k] = t.slice(0, 2000); }
+      }
+      return a;
+    }).filter(a => Object.keys(a).length);
+    if (!clean.length) throw new HttpError(400, "Không có câu trả lời hợp lệ để lưu.");
+    const id = randomHex(5), t = now();
+    const code = await nextCode(db, meta.topic);
+    const stmts = [db.prepare(`INSERT INTO surveys (id, owner_id, status, title, description, topic, visibility, anonymous, purpose, questions, search_text, root_id,
+                                 created, updated, published_at, closed_at, code, audience, department, invited)
+                      VALUES (?, ?, 'closed', ?, ?, ?, 'link', 1, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`)
+      .bind(id, user.id, meta.title, meta.description, meta.topic, meta.purpose, JSON.stringify(meta.questions), searchText({ ...meta, code }), id,
+        t, t, t, t, code, meta.audience ?? "", meta.department ?? "", meta.invited ?? null)];
+    clean.forEach((a, i) => stmts.push(db.prepare("INSERT INTO responses (survey_id, user_id, answers, created, duration) VALUES (?, ?, ?, ?, NULL)")
+      .bind(id, -(i + 1), JSON.stringify(a), t)));
+    if (b.analysis && typeof b.analysis === "object" && b.analysis.summary) {
+      stmts.push(db.prepare("INSERT INTO analyses (survey_id, data, created) VALUES (?, ?, ?)").bind(id, JSON.stringify(b.analysis).slice(0, 900000), t));
+    }
+    await db.batch(stmts);
+    return json({ id, code, n: clean.length });
   }
 
   if (path === "/api/surveys" && method === "POST") {

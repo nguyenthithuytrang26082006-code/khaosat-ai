@@ -75,9 +75,10 @@ function fakeResult(props, prompt = "") {
     return { themes: [{ name: "Giá cả", description: "Giá cao", sentiment: "tieu_cuc", ids: [0, 99] },
       { name: "Vệ sinh", description: "Bàn bẩn", sentiment: "tieu_cuc", ids: [1] }] };
   }
+  const topicHint = props.topic && props.highlights ? { topic: "luong_thuong" } : {};
   const hr = props.retention_risk ? { retention_risk: { level: "cao", reason: "eNPS âm", evidence: ["q6", "zzz"] },
     quick_actions: [{ text: "Gặp riêng nhóm năm 2", evidence: ["q1"] }, { text: "", evidence: [] }] } : {};
-  return { ...hr, summary: "Tóm tắt.", limitations: "Mẫu nhỏ",
+  return { ...hr, ...topicHint, summary: "Tóm tắt.", limitations: "Mẫu nhỏ",
     highlights: [{ text: "Giá là vấn đề", evidence: ["C1", "[q2]", "C99"] }, { text: "Không bằng chứng", evidence: ["zzz"] }],
     issues: [{ text: "thấp", severity: "thap", evidence: ["C2"] }, { text: "cao", severity: "cao", evidence: ["c1"] }],
     positives: [], notable: [], recommendations: [{ text: "Giảm giá", evidence: [] }] };
@@ -1022,6 +1023,31 @@ async function metricTests() {
   const dsmall = (await big.get(`/api/dashboard?code=GEN-OTH-905`)).data;
   assert.equal(dsmall.truncated, false, "thu hẹp bộ lọc thì không bị cắt");
   ok("giới hạn Dashboard: 45 khảo sát → tính 40 mới nhất, 8100 phản hồi → tính 8000, báo 'truncated', thu hẹp bộ lọc thì đủ");
+
+  // ---- luu ket qua phan tich tu file thanh khao sat co ma
+  const imp = await register("Chủ Nhập", "chunhap@test.vn", "10.0.26.1");
+  const IQ = [{ id: "q1", question: "Bạn hài lòng với công việc?", type: "rating" }, { id: "q2", question: "Bạn thuộc phòng nào?", type: "single_choice", options: ["IT", "Kế toán"] },
+    { id: "q3", question: "Góp ý", type: "open_text" }, { id: "q4", question: "Chọn nhiều", type: "multiple_choice", options: ["A", "B"] }];
+  const IR = [{ q1: 4.5, q2: "IT", q3: "Tốt", q4: ["A", "B", "Z"] }, { q1: 2, q2: "Kế toán" }, { q1: 9, q2: "Lạ" }, {}];
+  await expect(new Client("10.0.26.2").post("/api/surveys/import", { questions: IQ, rows: IR }), 401, "khách không lưu được");
+  await expect(imp.post("/api/surveys/import", { questions: IQ, rows: [] }), 400, "không có câu trả lời");
+  const im = (await expect(imp.post("/api/surveys/import", { title: "Kết quả nhập", topic: "hai_long", filename: "kq.xlsx", invited: 8, department: "Kỹ thuật", questions: IQ, rows: IR,
+    analysis: { summary: { summary: "x", issues: [{ text: "Lương thấp", severity: "cao" }] }, n: 3 } }), 200, "lưu thành khảo sát")).data;
+  assert.match(im.code, /^HR-SAT-\d{3}$/, "tự cấp mã theo chủ đề"); assert.equal(im.n, 2, "bỏ dòng rỗng và dòng chỉ có dữ liệu sai");
+  const ims = (await imp.get(`/api/surveys/${im.id}`)).data;
+  assert.equal(ims.status, "closed"); assert.equal(ims.code, im.code); assert.equal(ims.department, "Kỹ thuật");
+  const imr = env.DB.db.prepare("SELECT answers FROM responses WHERE survey_id = ? ORDER BY id").all(im.id).map(r => JSON.parse(r.answers));
+  assert.equal(imr.length, 2); assert.deepEqual(imr[0].q4, ["A", "B"], "bỏ đáp án lạ");
+  const imd = (await imp.get(`/api/dashboard?code=${im.code}`)).data;
+  assert.equal(imd.level1.surveys, 1); assert.equal(imd.level1.responses, 2); assert.equal(imd.surveys[0].rate, 25, "2/8 người được mời");
+  assert.equal(imd.level1.satisfaction.mean5, 3.25, "(4.5+2)/2"); assert.ok(imd.level3.surveys_with_analysis === 1 && imd.level3.issues.length === 1, "kết quả AI đã lưu vào AI insights");
+  const im2 = (await imp.post("/api/surveys/import", { title: "Kỳ sau", topic: "chu_de_la", questions: IQ, rows: IR })).data;
+  assert.match(im2.code, /^GEN-OTH-\d{3}$/, "chủ đề lạ → Khác"); assert.notEqual(im2.code, im.code);
+  const im3 = (await imp.post("/api/surveys/import", { title: "Kỳ 3", topic: "hai_long", questions: IQ, rows: IR })).data;
+  assert.equal(im3.code, im.code.replace(/\d{3}$/, String(+im.code.slice(-3) + 1).padStart(3, "0")), "mã tăng dần");
+  const imc = (await expect(imp.get(`/api/compare?ids=${im.id},${im3.id}`), 200, "so sánh hai khảo sát nhập")).data;
+  assert.equal(imc.surveys.length, 2);
+  ok("lưu kết quả phân tích từ file thành khảo sát: có mã, đã đóng, đúng số liệu, vào Dashboard/AI insights/so sánh; dữ liệu lạ bị loại");
 }
 
 async function fileTests() {
@@ -1054,6 +1080,7 @@ async function fileTests() {
   const bad = (await u.post("/api/file/analyze/summary", { run: st.run, analysis: { n: 0, stats: [] } }));
   assert.equal(bad.status, 400, "dữ liệu rỗng bị từ chối");
   const a = (await expect(u.ai("/api/file/analyze/summary", { run: st.run, analysis, themes: { q2: th }, purpose: "Đo hài lòng", filename: "kq.xlsx" }), 200, "tóm tắt")).data;
+  assert.equal(a.summary.topic, "luong_thuong", "AI gợi ý chủ đề hợp lệ để cấp mã khi lưu");
   assert.equal(a.n, 12); assert.equal(a.stats.length, 2); assert.equal(a.stats[1].themes[0].code, "C1");
   assert.deepEqual(a.segments.groups.map(g => g.enough), [true, false], "nhóm dưới 8 người bị đánh dấu");
   assert.ok(a.summary.highlights.every(h => h.evidence.every(c => ["q1", "q2", "S1", "C1", "C2"].includes(c))), "bỏ mã bằng chứng sai");
