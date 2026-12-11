@@ -141,6 +141,7 @@ function setupFilter() {
     $("fv").innerHTML = "";
     if (!q) { $("fv").classList.add("hidden"); return loadStats(); }
     const vals = q.options.length ? q.options : q.type === "nps" ? [...Array(11).keys()].map(String) : ["1", "2", "3", "4", "5"];
+    $("fv").add(new Option("Tất cả", ""));
     for (const v of vals) $("fv").add(new Option(q.type === "rating" ? `${v} sao` : v, v));
     $("fv").classList.remove("hidden");
     loadStats();
