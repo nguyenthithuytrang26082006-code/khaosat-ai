@@ -244,7 +244,7 @@ await guest.open("/");
 await guest.waitFor(() => guest.d.querySelectorAll(".scard").length === 1, "thấy khảo sát trên trang chủ");
 guest.type("#q", "cang tin"); guest.submit("#searchForm");
 await guest.waitFor(() => guest.d.querySelectorAll(".scard").length === 1 && guest.text(".scard h4").includes("căng tin"), "tìm không dấu");
-guest.click('.chip[data-t="suc_khoe"]');
+guest.click('.chip[data-t="can_bang"]');
 await guest.waitFor(() => !guest.$("#empty").classList.contains("hidden"), "lọc chủ đề khác → rỗng");
 guest.click('.chip[data-t="gan_ket"]');
 await guest.waitFor(() => guest.d.querySelectorAll(".scard").length === 1, "lọc đúng chủ đề nhân sự");

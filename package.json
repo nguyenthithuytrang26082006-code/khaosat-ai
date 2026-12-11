@@ -4,6 +4,7 @@
   "type": "module",
   "scripts": {
     "test": "node test/fileanalysis.mjs && node test/insights.mjs && node test/local.mjs && node test/ui.mjs",
+    "e2e": "node test/e2e.mjs",
     "test:real": "node test/local.mjs --real",
     "dev": "wrangler pages dev",
     "deploy": "wrangler pages deploy --project-name khaosat-ai --branch main"

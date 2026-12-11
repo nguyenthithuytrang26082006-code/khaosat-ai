@@ -1,6 +1,6 @@
 // AI goi y cau hoi, thong ke (tinh bang code, khong giao cho LLM), nhom chu de, tom tat.
 import { llmJson, LLMError } from "./llm.js";
-import { QTYPES, CHOICE_TYPES, NUMERIC_TYPES, TOPICS, isHrTopic } from "./questions.js";
+import { QTYPES, CHOICE_TYPES, NUMERIC_TYPES, activeTopics, isActiveTopic, isHrTopic } from "./questions.js";
 
 const SENTIMENTS = ["tich_cuc", "tieu_cuc", "trung_lap"];
 const BATCH = 50;             // so y kien (da gop trung) moi lan gui LLM
@@ -13,7 +13,7 @@ const SUGGEST_SCHEMA = {
   properties: {
     title: { type: "string" },
     description: { type: "string" },
-    topic: { type: "string", enum: Object.keys(TOPICS) },
+    topic: { type: "string" }, // chu de lay tu danh muc trong DB (thay doi duoc) nen kiem tra sau, khong dat enum co dinh
     questions: {
       type: "array",
       items: {
@@ -39,7 +39,7 @@ export async function suggestQuestions(ctx, llm, { purpose, count, audience, dec
   const maxOpen = maxOpenQuestions(count);
   const system = "Bạn là chuyên gia nhân sự và thiết kế bảng khảo sát nhân viên, giúp doanh nghiệp hiểu nhân viên và giữ chân người giỏi. " +
     "Luôn viết bằng tiếng Việt có dấu. Câu hỏi phải rõ ràng, cụ thể, trung lập, không dẫn dắt.";
-  const topics = Object.entries(TOPICS).map(([k, v]) => `${k} (${v})`).join(", ");
+  const topics = Object.entries(activeTopics()).map(([k, v]) => `${k} (${v})`).join(", ");
   const user = `Mục đích khảo sát: "${purpose}"
 Đối tượng trả lời: ${audience || "nhân viên trong công ty"}
 Kết quả sẽ dùng để quyết định: ${decision || "không nêu"}
@@ -76,7 +76,7 @@ Hãy tạo đúng ${count} câu hỏi theo các quy tắc:
   }
   if (!questions.length) throw new LLMError("AI không tạo được câu hỏi nào, hãy thử lại.");
   return { title: String(out.title || "").trim(), description: String(out.description || "").trim(),
-    topic: TOPICS[out.topic] ? out.topic : "khac", questions };
+    topic: isActiveTopic(out.topic) ? out.topic : "khac", questions };
 }
 
 // ------------------------------------------------------ Thong ke ----

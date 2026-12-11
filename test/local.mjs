@@ -64,6 +64,13 @@ function fakeResult(props, prompt = "") {
       { question: "Chọn món", type: "dropdown", options: ["Cơm"], scale_min_label: "", scale_max_label: "" },
       { question: "Bạn muốn cải thiện gì?", type: "open_text", options: [], scale_min_label: "", scale_max_label: "" }] };
   }
+  if (props.labels) {
+    return { labels: [{ id: "q2", metric: "sat", reverse: false }, { id: "q3", metric: "turnover", reverse: true }, { id: "zz", metric: "sat", reverse: false },
+      { id: "q1", metric: "demo", reverse: true }, { id: "q4", metric: "bogus", reverse: false }, { id: "q2", metric: "eng", reverse: false }] };
+  }
+  if (props.changes) {
+    return { summary: "Hài lòng tăng nhẹ.", changes: [{ text: "Hài lòng tăng", evidence: ["__C1__", "KHONG-CO"] }, { text: "Không bằng chứng", evidence: ["KHONG-CO"] }], cautions: ["Mẫu nhỏ"] };
+  }
   if (props.themes) {
     return { themes: [{ name: "Giá cả", description: "Giá cao", sentiment: "tieu_cuc", ids: [0, 99] },
       { name: "Vệ sinh", description: "Bàn bẩn", sentiment: "tieu_cuc", ids: [1] }] };
@@ -95,7 +102,7 @@ function mockFetch(url, init = {}) {
   if (schema.properties.questions && ++mock.suggestCalls === 1) {
     return reply({ error: { message: "Rate limit reached (TPM). Please try again in 1.1s." } }, 429);
   }
-  return reply({ choices: [{ message: { content: JSON.stringify(fakeResult(schema.properties, body.messages[1].content)) } }], usage: { total_tokens: 1000 } }, 200,
+  return reply({ choices: [{ message: { content: JSON.stringify(fakeResult(schema.properties, body.messages[1].content)).replace("__C1__", (/- ([A-Z]+-[A-Z]+-\d{3}):/.exec(body.messages[1].content) || [])[1] || "x") } }], usage: { total_tokens: 1000 } }, 200,
     { "x-ratelimit-remaining-tokens": "7000", "x-ratelimit-reset-tokens": "7.5s", "x-ratelimit-limit-tokens": "8000" });
 }
 
@@ -388,7 +395,7 @@ async function mainTests() {
     assert.ok(t.questions.some(q => q.type === "open_text"), `${t.key}: có câu mở`);
     assert.ok(t.questions.some(q => /phòng ban|bộ phận/.test(q.question)), `${t.key}: có câu phân nhóm`);
   }
-  assert.equal(new Set(Object.keys((await anon.get("/api/topics")).data)).size, 7);
+  assert.equal(new Set(Object.keys((await anon.get("/api/topics")).data)).size, 10);
   await expect(carol.post("/api/surveys", { template: "khong_co" }), 400, "mẫu không tồn tại");
   for (let i = 0; i < 3; i++) await carol.post("/api/surveys", { template: "stay" });
   const { data: { id: fromTpl } } = await expect(carol.post("/api/surveys", { template: "exit" }), 200, "tạo từ mẫu");
@@ -719,6 +726,304 @@ async function guestTests() {
   ok("khách không đăng nhập trả lời được, mỗi trình duyệt 1 lần, hiện là 'Khách' với chủ khảo sát, báo cáo vi phạm vẫn cần đăng nhập");
 }
 
+async function taxonomyTests() {
+  console.log("== Lĩnh vực/chủ đề, mã khảo sát, lưu trữ, Dashboard");
+  const { backfillCodes } = await import("../src/taxonomy.js");
+  await seedAccount("Admin_tax", "Quản trị mã", "matkhau-admin-1", "admin");
+  const admin = await loginAs("Admin_tax", "matkhau-admin-1", "10.0.9.1");
+  const own = await register("Chủ Mã", "chuma@test.vn", "10.0.9.2"), other = await register("Chủ Khác", "chukhac@test.vn", "10.0.9.3");
+  const anon = new Client("10.0.9.4");
+  const Q = [{ question: "Bạn thuộc phòng ban nào?", type: "single_choice", options: ["Kinh doanh", "Kỹ thuật"], required: true },
+    { question: "Bạn hài lòng với công việc hiện tại ở mức nào?", type: "scale" },
+    { question: "Bạn cảm thấy gắn kết với công ty ở mức nào?", type: "scale" },
+    { question: "Bạn có ý định nghỉ việc trong 12 tháng tới không?", type: "single_choice", options: ["Có", "Không", "Chưa chắc"] },
+    { question: "Góp ý thêm?", type: "open_text" }];
+
+  // ---- danh muc
+  const tx = (await own.get("/api/taxonomy")).data;
+  assert.equal(tx[0].code, "HR"); assert.deepEqual(tx[0].topics.slice(0, 7).map(t => t.code), ["SAT", "WEN", "COM", "CAR", "COB", "WLB", "RET"]);
+  assert.ok(!Object.keys((await own.get("/api/topics")).data).includes("dai_ngo"), "chủ đề cũ đã ẩn khỏi danh sách chọn");
+  await expect(own.get("/api/admin/taxonomy"), 403, "người thường không vào danh mục");
+
+  // ---- sinh ma
+  const mk = async (c, extra = {}) => (await expect(c.post("/api/surveys", { title: "KS " + Math.random(), topic: "gan_ket", questions: Q, anonymous: false, ...extra }), 200, "tạo")).data;
+  const a1 = await mk(own);
+  assert.match(a1.code, /^HR-COM-\d{3}$/);
+  const a2 = await mk(own);
+  assert.equal(Number(a2.code.slice(-3)), Number(a1.code.slice(-3)) + 1, "mã tăng dần");
+  const par = await Promise.all(Array.from({ length: 12 }, (_, i) => mk(i % 2 ? own : other, { topic: "nghi_viec" })));
+  assert.equal(new Set(par.map(x => x.code)).size, 12, "tạo đồng thời không trùng mã");
+  assert.ok(par.every(x => /^HR-RET-\d{3}$/.test(x.code)));
+  const d = (await own.get(`/api/surveys/${a1.id}`)).data;
+  assert.equal(d.code, a1.code); assert.equal(d.field, "hr"); assert.match(d.field_label, /HR/);
+  await own.put(`/api/surveys/${a1.id}`, { title: "Tên mới hoàn toàn" });
+  assert.equal((await own.get(`/api/surveys/${a1.id}`)).data.code, a1.code, "mã không đổi khi sửa tên");
+  const ch = (await expect(own.put(`/api/surveys/${a2.id}`, { topic: "can_bang" }), 200, "đổi chủ đề bản nháp")).data;
+  assert.match(ch.code, /^HR-WLB-\d{3}$/, "bản nháp đổi chủ đề → đổi tiền tố mã");
+  assert.ok((await own.get("/api/my/surveys")).data.every(x => /^[A-Z]+-[A-Z]+-\d{3}$/.test(x.code)), "danh sách có mã");
+  // sau khi dang: ma co dinh, ban moi giu ma
+  await own.post(`/api/surveys/${a1.id}/publish`);
+  await own.put(`/api/surveys/${a1.id}`, { topic: "nghi_viec" }).then(r => assert.equal(r.status, 409), () => {});
+  const rev = (await own.post(`/api/surveys/${a1.id}/revise`)).data;
+  assert.equal((await own.get(`/api/surveys/${rev.id}`)).data.code, a1.code, "phiên bản mới dùng chung mã");
+  const found = (await anon.get(`/api/search?q=${a1.code.toLowerCase()}`)).data.items;
+  assert.equal(found.length, 1, "tìm theo mã (không phân biệt hoa thường)"); assert.equal(found[0].code, a1.code);
+  assert.ok((await anon.get("/api/search?field=hr")).data.items.some(x => x.id === a1.id), "lọc theo lĩnh vực");
+  assert.ok(!(await anon.get("/api/search?field=khac")).data.items.some(x => x.id === a1.id));
+  // khao sat cu chua co ma
+  env.DB.db.prepare("UPDATE surveys SET code = NULL WHERE id = ?").run(a2.id);
+  await backfillCodes(env.DB);
+  assert.match((await own.get(`/api/surveys/${a2.id}`)).data.code, /^HR-WLB-\d{3}$/, "khảo sát cũ được cấp mã");
+  ok("danh mục HR 7 chủ đề; mã HR-COM-001 tự cấp, tăng dần, không trùng khi tạo đồng thời, không đổi khi sửa tên, phiên bản dùng chung mã, tìm theo mã, cấp mã cho khảo sát cũ");
+
+  // ---- quan ly danh muc (admin)
+  await expect(admin.post("/api/admin/fields", { label: "Tài chính", code: "fin" }), 200, "thêm lĩnh vực (mã tự viết hoa)");
+  await expect(admin.post("/api/admin/fields", { label: "Tài chính", code: "FIN2" }), 409, "trùng tên lĩnh vực");
+  await expect(admin.post("/api/admin/fields", { label: "Khác nữa", code: "FIN" }), 409, "trùng mã lĩnh vực");
+  await expect(admin.post("/api/admin/fields", { label: "X", code: "1" }), 400, "sai mã");
+  await expect(admin.post("/api/admin/topics", { field: "fin", label: "Chi phí vận hành", code: "OPX" }), 200, "thêm chủ đề");
+  await expect(admin.post("/api/admin/topics", { field: "fin", label: "chi phí vận hành", code: "OPY" }), 409, "trùng tên chủ đề");
+  await expect(admin.post("/api/admin/topics", { field: "fin", label: "Khác tên", code: "OPX" }), 409, "trùng mã chủ đề");
+  await expect(admin.post("/api/admin/topics", { field: "none", label: "Khác tên", code: "ABC" }), 400, "lĩnh vực không tồn tại");
+  const nf = await mk(own, { topic: "chi_phi_van_hanh" });
+  assert.equal(nf.code, "FIN-OPX-001", "chủ đề mới → mã mới");
+  assert.equal((await own.get(`/api/surveys/${nf.id}`)).data.topic_label, "Chi phí vận hành");
+  await expect(admin.post("/api/admin/topics/chi_phi_van_hanh", { delete: true }), 409, "chủ đề đang có khảo sát không xóa");
+  await expect(admin.post("/api/admin/topics/gan_ket", { delete: true }), 409, "chủ đề có sẵn không xóa");
+  await expect(admin.post("/api/admin/topics/khac", { active: false }), 409, "không ẩn 'Khác'");
+  await expect(own.post("/api/admin/topics/gan_ket", { label: "x" }), 403, "người thường không sửa danh mục");
+  await expect(admin.post("/api/admin/topics/chi_phi_van_hanh", { label: "Chi phí vận hành & mua sắm" }), 200, "đổi tên chủ đề");
+  assert.match((await own.get(`/api/surveys/${nf.id}`)).data.code, /^FIN-OPX-001$/, "đổi tên không đổi mã");
+  await expect(admin.post("/api/admin/topics/chi_phi_van_hanh", { active: false }), 200, "ẩn chủ đề");
+  assert.ok(!("chi_phi_van_hanh" in (await own.get("/api/topics")).data), "chủ đề ẩn không còn để chọn");
+  assert.equal((await own.get(`/api/surveys/${nf.id}`)).data.topic_label, "Chi phí vận hành & mua sắm", "khảo sát cũ vẫn hiện đúng nhãn");
+  const nt = (await expect(admin.post("/api/admin/topics", { field: "fin", label: "Tạm", code: "TMP" }), 200, "thêm")).data;
+  await expect(admin.post(`/api/admin/topics/${nt.key}`, { delete: true }), 200, "xóa chủ đề trống");
+  await expect(admin.post("/api/admin/fields/fin", { delete: true }), 409, "lĩnh vực còn chủ đề");
+  ok("quản lý danh mục: chỉ admin, chống trùng tên/mã, đổi tên không đổi mã, ẩn/xóa an toàn (không xóa chủ đề đang dùng), chủ đề mới sinh mã riêng");
+
+  // ---- thong tin mo rong, luu tru
+  const e = await mk(own, { audience: "Nhân viên toàn công ty", department: "Kinh doanh", invited: 20 });
+  const ed = (await own.get(`/api/surveys/${e.id}`)).data;
+  assert.equal(ed.audience, "Nhân viên toàn công ty"); assert.equal(ed.invited, 20);
+  await expect(own.put(`/api/surveys/${e.id}`, { invited: -3 }), 400, "số người mời sai");
+  await expect(own.put(`/api/surveys/${e.id}`, { starts_at: "ngày mai" }), 400, "ngày sai");
+  await expect(own.post(`/api/surveys/${e.id}/archive`), 409, "bản nháp không lưu trữ");
+  const future = new Date(Date.now() + 3 * 86400e3 + 7 * 3600e3).toISOString().slice(0, 10);
+  await own.put(`/api/surveys/${e.id}`, { starts_at: future });
+  await own.post(`/api/surveys/${e.id}/publish`);
+  const ans = { [ed.questions[0].id]: "Kinh doanh", [ed.questions[1].id]: 4 };
+  await expect(new Client("10.0.9.50").post(`/api/public/surveys/${e.id}/responses`, { answers: ans }), 403, "chưa đến ngày bắt đầu");
+  await own.put(`/api/surveys/${e.id}`, { starts_at: null }).then(() => {});
+  env.DB.db.prepare("UPDATE surveys SET starts_at = NULL WHERE id = ?").run(e.id);
+  await expect(new Client("10.0.9.51").post(`/api/public/surveys/${e.id}/responses`, { answers: ans }), 200, "đến ngày: nhận trả lời");
+  await expect(own.post(`/api/surveys/${e.id}/archive`), 200, "lưu trữ");
+  assert.equal((await own.get(`/api/surveys/${e.id}`)).data.status, "archived");
+  assert.equal((await own.get(`/api/surveys/${e.id}`)).data.responses, 1, "lưu trữ không mất phản hồi");
+  await expect(new Client("10.0.9.52").post(`/api/public/surveys/${e.id}/responses`, { answers: ans }), 403, "đã lưu trữ: không nhận trả lời");
+  assert.equal((await anon.get(`/api/search?q=${e.code}`)).data.items.length, 0, "ẩn khỏi trang chủ");
+  await expect(own.post(`/api/surveys/${e.id}/archive`), 409, "đã lưu trữ rồi");
+  await expect(other.post(`/api/surveys/${e.id}/unarchive`), 403, "người khác không bỏ lưu trữ");
+  await expect(own.post(`/api/surveys/${e.id}/unarchive`), 200, "bỏ lưu trữ");
+  assert.equal((await own.get(`/api/surveys/${e.id}`)).data.status, "closed");
+  assert.equal((await own.get(`/api/surveys/${e.id}/results`)).data.n, 1, "vẫn xem được kết quả");
+  ok("thông tin mở rộng (đối tượng, phòng ban, số người được mời), ngày bắt đầu, lưu trữ/bỏ lưu trữ giữ nguyên phản hồi");
+
+  // ---- Dashboard
+  const dsv = await mk(own, { topic: "gan_ket", invited: 20, department: "Kinh doanh", audience: "Toàn công ty" });
+  const dq = (await own.get(`/api/surveys/${dsv.id}`)).data.questions;
+  await own.post(`/api/surveys/${dsv.id}/publish`);
+  const rows = [["Kinh doanh", 5, 5, "Có", "Hay"], ["Kinh doanh", 4, 4, "Không"], ["Kinh doanh", 4, 4, "Có", "Ổn"], ["Kinh doanh", 3, 4, "Không"],
+    ["Kinh doanh", 5, 4, "Không", "Tốt"], ["Kinh doanh", 4, 4, "Chưa chắc"], ["Kinh doanh", 2, 3, "Có", "Tệ"], ["Kinh doanh", 5, 4, "Không"],
+    ["Kỹ thuật", 2, 2, "Không", "Chán"], ["Kỹ thuật", 3, 2, "Không"]];
+  for (const [i, [dp, sat, eng, leave, txt]] of rows.entries()) {
+    const c = new Client(`10.0.10.${i + 1}`);
+    await expect(c.post(`/api/public/surveys/${dsv.id}/responses`, { answers: { [dq[0].id]: dp, [dq[1].id]: sat, [dq[2].id]: eng, [dq[3].id]: leave, ...(txt ? { [dq[4].id]: txt } : {}) } }), 200, "trả lời");
+  }
+  const dash = (await expect(own.get("/api/dashboard?topic=gan_ket&code=" + dsv.code), 200, "dashboard")).data;
+  assert.equal(dash.level1.surveys, 1); assert.equal(dash.level1.responses, 10); assert.equal(dash.level1.active, 1);
+  assert.equal(dash.level1.satisfaction.mean5, 3.7); assert.equal(dash.level1.satisfaction.rate, 60);
+  assert.equal(dash.level1.engagement.mean5, 3.6); assert.equal(dash.level1.turnover.rate, 30);
+  assert.equal(dash.level1.completion, 90); assert.deepEqual(dash.level1.response_rate, { rate: 50, surveys: 1, of: 1 });
+  assert.equal(dash.level2.by_topic[0].topic, "gan_ket"); assert.equal(dash.level2.by_topic[0].n, 10);
+  const kd = dash.level2.by_dept.find(x => x.name === "Kinh doanh"), kt = dash.level2.by_dept.find(x => x.name === "Kỹ thuật");
+  assert.ok(kd.enough && kd.index > 3); assert.ok(!kt.enough && kt.index === null, "phòng dưới 8 người: không kết luận");
+  assert.equal(dash.level2.trend.length, 1); assert.equal(dash.level2.trend[0].n, 10);
+  assert.equal(dash.level3.surveys_with_analysis, 0, "chưa có phân tích AI thì không bịa insight");
+  assert.ok(dash.options.departments.includes("Kỹ thuật") && dash.options.audiences.includes("Toàn công ty"));
+  // bo loc
+  assert.equal((await own.get(`/api/dashboard?code=${dsv.code}&dept=${encodeURIComponent("Kỹ thuật")}`)).data.level1.responses, 2);
+  assert.equal((await own.get(`/api/dashboard?code=${dsv.code}&audience=Khac`)).data.level1.surveys, 0);
+  assert.equal((await own.get(`/api/dashboard?code=${dsv.code}&field=khac`)).data.level1.surveys, 0, "lọc theo lĩnh vực");
+  const tomorrow = new Date(Date.now() + 86400e3 + 7 * 3600e3).toISOString().slice(0, 10);
+  assert.equal((await own.get(`/api/dashboard?code=${dsv.code}&from=${tomorrow}`)).data.level1.responses, 0, "lọc theo thời gian");
+  await expect(own.get(`/api/dashboard?from=2026-12-05&to=2026-12-01`), 400, "khoảng thời gian ngược");
+  // phan quyen: nguoi khac khong thay, admin thay tat ca, khach 401
+  assert.equal((await other.get(`/api/dashboard?code=${dsv.code}`)).data.level1.surveys, 0, "không xem dữ liệu của người khác");
+  assert.ok((await admin.get(`/api/dashboard?code=${dsv.code}`)).data.level1.responses === 10, "admin xem được");
+  await expect(anon.get("/api/dashboard"), 401, "khách không vào dashboard");
+  // AI insights tu ket qua da luu
+  const aiData = { n: 10, summary: { issues: [{ text: "Lương chậm", severity: "cao", evidence: ["q2"] }], positives: [{ text: "Đồng nghiệp tốt", evidence: ["q3"] }],
+    recommendations: [{ text: "Rà soát lương", evidence: [] }], quick_actions: [{ text: "Họp 1:1", evidence: [] }], retention_risk: { level: "cao", reason: "x", evidence: ["q4"] } } };
+  env.DB.db.prepare("INSERT OR REPLACE INTO analyses (survey_id, data, created) VALUES (?, ?, ?)").run(dsv.id, JSON.stringify(aiData), 1);
+  const d3 = (await own.get(`/api/dashboard?code=${dsv.code}`)).data.level3;
+  assert.equal(d3.surveys_with_analysis, 1); assert.equal(d3.issues[0].text, "Lương chậm"); assert.equal(d3.issues[0].code, dsv.code);
+  assert.equal(d3.risk.cao, 1); assert.ok(d3.actions.some(a => a.kind === "làm ngay") && d3.retain[0].text === "Đồng nghiệp tốt");
+  ok("Dashboard 3 cấp tính từ dữ liệu thật (hài lòng, gắn kết, nghỉ việc, hoàn thành, tỷ lệ phản hồi), bộ lọc, nhóm <8 người không kết luận, phân quyền, AI insights lấy từ kết quả đã lưu");
+}
+
+async function metricTests() {
+  console.log("== Nhãn chỉ số, câu đảo chiều, so sánh nhiều khảo sát, độ chính xác dữ liệu");
+  const { surveyMetrics, score5, autoMetric } = await import("../src/metrics.js");
+  const { MAX_SURVEYS, MAX_RESPONSES } = await import("../src/dashboard.js");
+  const own = await register("Chủ Nhãn", "chunhan@test.vn", "10.0.11.1"), other = await register("Chủ Khác 2", "chukhac2@test.vn", "10.0.11.2");
+  await seedAccount("Admin_cmp", "Admin So sánh", "matkhau-admin-2", "admin");
+  const admin = await loginAs("Admin_cmp", "matkhau-admin-2", "10.0.11.3");
+  const anon = new Client("10.0.11.4");
+
+  // ---- tinh toan thuan tuy: nhan uu tien hon tu khoa, dao chieu, nps
+  assert.equal(autoMetric({ question: "Bạn hài lòng với lương không?" }), "sat");
+  assert.equal(autoMetric({ question: "Tôi muốn gắn bó lâu dài" }), "eng");
+  assert.equal(autoMetric({ question: "Bạn có dự định nghỉ việc?" }), "turnover");
+  assert.equal(autoMetric({ question: "Thời tiết hôm nay?" }), "none");
+  assert.equal(score5({ type: "scale", reverse: true }, 2), 4); assert.equal(score5({ type: "scale" }, 2), 2);
+  assert.equal(score5({ type: "nps" }, 10), 5); assert.equal(score5({ type: "nps", reverse: true }, 10), 1);
+  assert.equal(score5({ type: "single_choice" }, 3), null);
+  const QS = [
+    { id: "q1", question: "Mức hài lòng chung?", type: "scale" },                                      // tu nhan dang: sat
+    { id: "q2", question: "Tôi hay thấy kiệt sức vì công việc", type: "scale", metric: "sat", reverse: true },  // nhan + dao chieu
+    { id: "q3", question: "Tôi chắc chắn còn làm ở đây 1 năm nữa", type: "scale", metric: "turnover", reverse: true },
+    { id: "q4", question: "Hài lòng với giờ giấc?", type: "scale", metric: "none" },                  // nhan 'none' thang tu khoa
+    { id: "q5", question: "Bạn có ý định nghỉ việc không?", type: "single_choice", options: ["Có", "Không", "Chưa chắc"] }];
+  const m = surveyMetrics(QS, [
+    { q1: 5, q2: 1, q3: 5, q4: 1, q5: "Không" }, { q1: 3, q2: 3, q3: 1, q4: 1, q5: "Có" }, { q1: 4, q2: 2, q3: 2, q4: 1, q5: "Chưa chắc" }, { q1: 4, q2: 2, q3: 1, q4: 1, q5: "Có" }]);
+  // sat = TB( q1=4.0 , q2 dao: (5+3+4+4)/4=4.0 ) = 4 ; q4 bi bo vi nhan none
+  assert.equal(m.sat.mean5, 4); assert.equal(m.sat.rate, Math.round(100 * (3 / 4 + 3 / 4) / 2));
+  // turnover: q3 dao: values 1,5,4,5 -> >=4: 3/4 ; q5: 'Co' = 2/4 -> TB 62.5 -> 63
+  assert.equal(m.turnover.rate, 63);
+  assert.equal(m.by_metric.none, undefined);
+  ok("công thức chỉ số: nhãn ưu tiên hơn từ khóa, câu đảo chiều được đảo điểm (cả thang điểm lẫn NPS), nhãn 'không tính' bị loại");
+
+  // ---- AI goi y nhan (tai khoan thuong, chi goi y)
+  const Q = [{ question: "Bạn thuộc phòng ban nào?", type: "single_choice", options: ["A", "B"] }, { question: "Bạn hài lòng với công việc?", type: "scale" },
+    { question: "Tôi sẽ còn làm ở đây sang năm", type: "scale" }, { question: "Góp ý?", type: "open_text" }];
+  const mk = async (c, topic, qs = Q, extra = {}) => (await expect(c.post("/api/surveys", { title: "KS " + Math.random(), topic, questions: qs, anonymous: false, ...extra }), 200, "tạo")).data;
+  const lab = await mk(own, "gan_ket");
+  const got = (await expect(own.post(`/api/surveys/${lab.id}/suggest-labels`, { questions: Q.map((q, i) => ({ ...q, id: "q" + (i + 1) })) }), 200, "AI gợi ý nhãn")).data.labels;
+  assert.deepEqual(got.map(l => l.id).sort(), ["q1", "q2", "q3"], "bỏ id lạ, nhãn sai, trùng, câu mở");
+  const g = Object.fromEntries(got.map(l => [l.id, l]));
+  assert.equal(g.q2.metric, "sat"); assert.equal(g.q3.metric, "turnover"); assert.equal(g.q3.reverse, true);
+  assert.equal(g.q1.metric, "demo"); assert.equal(g.q1.reverse, false, "câu phân nhóm không đảo chiều");
+  await expect(other.post(`/api/surveys/${lab.id}/suggest-labels`, {}), 403, "người khác không gắn nhãn");
+  await expect(anon.post(`/api/surveys/${lab.id}/suggest-labels`, {}), 401, "khách");
+  // luu nhan: giu metric/reverse/label_by, bo gia tri sai
+  const saved = (await expect(own.put(`/api/surveys/${lab.id}`, { questions: [
+    { id: "q1", question: "Hài lòng?", type: "scale", metric: "sat", reverse: true, label_by: "ai" },
+    { id: "q2", question: "Phân nhóm", type: "single_choice", options: ["x", "y"], metric: "demo", reverse: true },
+    { id: "q3", question: "Mở", type: "open_text", metric: "sat", reverse: true },
+    { id: "q4", question: "Sai nhãn", type: "scale", metric: "bogus", reverse: true }] }), 200, "lưu nhãn")).data.questions;
+  assert.equal(saved[0].metric, "sat"); assert.equal(saved[0].reverse, true); assert.equal(saved[0].label_by, "ai");
+  assert.equal(saved[1].reverse, undefined, "demo không có đảo chiều"); assert.equal(saved[2].reverse, undefined, "câu mở không đảo chiều");
+  assert.equal(saved[3].metric, undefined, "nhãn sai bị bỏ"); assert.equal(saved[3].reverse, undefined);
+  ok("AI gợi ý nhãn: chỉ chủ khảo sát, lọc kết quả sai, nhãn/đảo chiều được lưu và kiểm tra hợp lệ");
+
+  // ---- so sanh nhieu khao sat
+  const CQ = [{ question: "Bạn hài lòng với công việc ở mức nào?", type: "scale" }, { question: "Bạn gắn kết với công ty ở mức nào?", type: "scale" },
+    { question: "Bạn có ý định nghỉ việc không?", type: "single_choice", options: ["Có", "Không"] }];
+  const answer = async (id, rows, ip) => { const qs = (await own.get(`/api/surveys/${id}`)).data.questions;
+    for (const [i, r] of rows.entries()) await expect(new Client(`10.0.${ip}.${i + 1}`).post(`/api/public/surveys/${id}/responses`, { answers: { [qs[0].id]: r[0], [qs[1].id]: r[1], [qs[2].id]: r[2] } }), 200, "trả lời"); };
+  const mkp = async (extra, rows, ip, qs = CQ) => { const x = await mk(own, "gan_ket", qs, extra); await own.post(`/api/surveys/${x.id}/publish`); await answer(x.id, rows, ip); return x; };
+  const r10a = Array.from({ length: 10 }, (_, i) => [i < 5 ? 3 : 4, 3, i < 6 ? "Có" : "Không"]);   // sat 3.5 ; eng 3 ; nghi viec 60%
+  const r10b = Array.from({ length: 10 }, (_, i) => [i < 5 ? 4 : 5, 4, i < 3 ? "Có" : "Không"]);   // sat 4.5 ; eng 4 ; nghi viec 30%
+  const c1 = await mkp({ invited: 20 }, r10a, 20), c2 = await mkp({ invited: 40 }, r10b, 21);
+  const cmp = (await expect(own.get(`/api/compare?ids=${c1.id},${c2.id}`), 200, "so sánh")).data;
+  assert.deepEqual(cmp.surveys.map(s => s.id), [c1.id, c2.id], "theo thứ tự thời gian");
+  const M = Object.fromEntries(cmp.metrics.map(x => [x.key, x]));
+  assert.deepEqual(M.sat.values.map(v => v.v), [3.5, 4.5]); assert.equal(M.sat.overall.delta, 1); assert.equal(M.sat.overall.dir, "up"); assert.equal(M.sat.overall.good, true);
+  assert.deepEqual(M.eng.values.map(v => v.v), [3, 4]);
+  assert.deepEqual(M.turnover.values.map(v => v.v), [60, 30]); assert.equal(M.turnover.overall.dir, "down"); assert.equal(M.turnover.overall.good, true, "nghỉ việc giảm là tốt");
+  assert.deepEqual(M.rate.values.map(v => v.v), [50, 25], "tỷ lệ phản hồi = số trả lời / số mời"); assert.equal(M.rate.overall.good, false, "tỷ lệ phản hồi giảm là xấu");
+  assert.deepEqual(M.n.values.map(v => v.v), [10, 10]); assert.equal(M.n.overall.dir, "flat");
+  assert.ok(M.sat.comparable && M.turnover.comparable && cmp.warnings.length === 0, "cùng bộ câu hỏi → so sánh được");
+  // khong cung chu de / ban nhap / quyen / so luong
+  const oth = await mk(own, "nghi_viec"); await own.post(`/api/surveys/${oth.id}/publish`);
+  await expect(own.get(`/api/compare?ids=${c1.id},${oth.id}`), 400, "khác chủ đề");
+  const dr = await mk(own, "gan_ket"); await expect(own.get(`/api/compare?ids=${c1.id},${dr.id}`), 400, "bản nháp");
+  await expect(own.get(`/api/compare?ids=${c1.id}`), 400, "cần ≥ 2"); await expect(own.get(`/api/compare?ids=${c1.id},${c1.id}`), 400, "trùng cũng là 1");
+  await expect(other.get(`/api/compare?ids=${c1.id},${c2.id}`), 403, "không so sánh khảo sát của người khác");
+  await expect(anon.get(`/api/compare?ids=${c1.id},${c2.id}`), 401, "khách");
+  assert.equal((await admin.get(`/api/compare?ids=${c1.id},${c2.id}`)).status, 200, "admin xem được");
+  await expect(own.get(`/api/compare?ids=${c1.id},zzzz`), 400, "mã sai");
+  // thang do khong tuong duong -> canh bao, khong ket luan
+  const diffQ = [{ question: "Bạn hài lòng với công việc ở mức nào?", type: "scale", reverse: undefined, metric: "sat", label_by: "owner" },
+    { question: "Mức độ gắn kết?", type: "scale" }, { question: "Bạn có ý định nghỉ việc không?", type: "single_choice", options: ["Có", "Không"] }];
+  diffQ[0] = { ...diffQ[0], question: "Tôi thường thấy chán công việc", reverse: true };
+  const c3 = await mkp({}, Array.from({ length: 3 }, () => [2, 3, "Không"]), 22, diffQ);
+  const cmp2 = (await own.get(`/api/compare?ids=${c1.id},${c3.id}`)).data;
+  const sat2 = cmp2.metrics.find(x => x.key === "sat");
+  assert.equal(sat2.comparable, false); assert.ok(sat2.warnings.some(w => /khác nhau/.test(w)), "cảnh báo thang đo khác");
+  assert.ok(cmp2.warnings.some(w => /dưới 8/.test(w)), "cảnh báo mẫu nhỏ");
+  assert.equal(cmp2.metrics.find(x => x.key === "rate").warnings.length > 0, true, "thiếu số người mời → cảnh báo");
+  // AI tom tat
+  const sm = (await expect(own.post("/api/compare/summary", { ids: [c1.id, c2.id] }), 200, "AI tóm tắt")).data;
+  assert.equal(sm.changes.length, 1, "bỏ ý không có bằng chứng hợp lệ"); assert.equal(sm.changes[0].evidence[0], c1.code); assert.ok(sm.summary && sm.cautions.length);
+  const prompt = mock.prompts.at(-1);
+  assert.ok(prompt.includes("3.5/5") && prompt.includes("60%"), "AI chỉ nhận số liệu đã tính");
+  await expect(other.post("/api/compare/summary", { ids: [c1.id, c2.id] }), 403, "người khác");
+  ok("so sánh nhiều khảo sát: cùng chủ đề, tăng/giảm đúng chiều tốt/xấu, tỷ lệ phản hồi, cảnh báo thang đo khác & mẫu nhỏ, phân quyền, AI tóm tắt chỉ từ số liệu đã tính");
+
+  // ---- dashboard: nhan thay tu khoa, chua co phan hoi, khong dem trung
+  const dd = (await own.get(`/api/dashboard?code=${c1.code}`)).data;
+  assert.equal(dd.level1.satisfaction.mean5, 3.5); assert.equal(dd.level1.turnover.rate, 60);
+  const lblSv = await mk(own, "can_bang", [{ question: "Điểm công việc 1", type: "scale", metric: "sat" }, { question: "Điểm công việc 2", type: "scale", metric: "eng", reverse: true },
+    { question: "Câu gì đó", type: "scale", metric: "none" }]);
+  await own.post(`/api/surveys/${lblSv.id}/publish`);
+  const dEmpty = (await own.get(`/api/dashboard?code=${lblSv.code}`)).data;
+  assert.equal(dEmpty.level1.responses, 0); assert.equal(dEmpty.level1.surveys, 1);
+  assert.equal(dEmpty.level1.satisfaction, null); assert.equal(dEmpty.level1.completion, null); assert.equal(dEmpty.level1.response_rate, null);
+  assert.deepEqual(dEmpty.level2.trend, []); assert.equal(dEmpty.level2.by_topic[0].index, null, "chưa có phản hồi → không có điểm, không phải 0");
+  const lq = (await own.get(`/api/surveys/${lblSv.id}`)).data.questions;
+  await new Client("10.0.23.1").post(`/api/public/surveys/${lblSv.id}/responses`, { answers: { [lq[0].id]: 5, [lq[1].id]: 1, [lq[2].id]: 1 } });
+  const dl = (await own.get(`/api/dashboard?code=${lblSv.code}`)).data;
+  assert.equal(dl.level1.satisfaction.mean5, 5, "câu gắn nhãn 'Hài lòng' dù không có từ khóa"); assert.equal(dl.level1.engagement.mean5, 5, "câu đảo chiều 1 → 5");
+  assert.deepEqual(dl.level2.by_metric.map(x => x.metric).sort(), ["eng", "sat"]);
+  // khong dem trung: 1 tai khoan chi tra loi 1 lan; so nguoi tham gia dem tai khoan 1 lan qua nhieu khao sat
+  const A = await register("Người trả lời", "nguoitl@test.vn", "10.0.24.1");
+  const nq = (id) => own.get(`/api/surveys/${id}`).then(r => r.data.questions);
+  const ids2 = [c1.id, c2.id];
+  for (const id of ids2) { const qs = await nq(id); const ans = { [qs[0].id]: 4, [qs[1].id]: 4, [qs[2].id]: "Không" };
+    await expect(A.post(`/api/public/surveys/${id}/responses`, { answers: ans }), 200, "trả lời");
+    await expect(A.post(`/api/public/surveys/${id}/responses`, { answers: ans }), 409, "trả lời lần 2 bị chặn"); }
+  const dp = (await own.get(`/api/dashboard?topic=gan_ket&code=KS`)).data;
+  const both = (await own.get(`/api/dashboard?topic=gan_ket`)).data.level1;
+  assert.ok(both.participants <= both.responses && both.participants >= 1);
+  const onlyAB = (await own.get(`/api/dashboard?code=${c1.code}`)).data.level1;
+  assert.equal(onlyAB.responses, 11, "10 khách + 1 tài khoản, không trùng");
+  const du = env.DB.db.prepare("SELECT COUNT(*) n FROM (SELECT survey_id, user_id FROM responses GROUP BY survey_id, user_id HAVING COUNT(*) > 1)").get();
+  assert.equal(du.n, 0, "DB: không có (khảo sát, người) trùng");
+  const dpart = (await own.get(`/api/dashboard?topic=gan_ket`)).data.level1;
+  assert.equal(dpart.responses - dpart.participants >= 1, true, "tài khoản trả lời 2 khảo sát = 2 lượt nhưng 1 người");
+  ok("Dashboard: nhãn thay từ khóa, câu đảo chiều, chưa có phản hồi → trống (không phải 0), không đếm trùng người, số người tham gia ≠ số lượt");
+
+  // ---- gioi han 40 khao sat va 8000 phan hoi
+  const big = await register("Chủ Lớn", "chulon@test.vn", "10.0.25.1");
+  const ins = env.DB.db.prepare("INSERT INTO surveys (id, owner_id, title, description, topic, status, questions, search_text, root_id, created, updated, code) VALUES (?, ?, ?, '', 'khac', 'closed', ?, '', ?, ?, ?, ?)");
+  const bigUid = env.DB.db.prepare("SELECT id FROM users WHERE email = ?").get("chulon@test.vn").id;
+  const qjson = JSON.stringify([{ id: "q1", question: "Mức hài lòng?", type: "scale", required: false, options: [] }]);
+  for (let i = 0; i < 45; i++) { const id = (0x1000000000 + i).toString(16); ins.run(id, bigUid, "Big " + i, qjson, id, 1700000000 + i, 1700000000 + i, `GEN-OTH-9${String(i).padStart(2, "0")}`); }
+  const insR = env.DB.db.prepare("INSERT INTO responses (survey_id, user_id, answers, created, duration) VALUES (?, ?, ?, ?, 0)");
+  const firstId = (0x1000000000 + 44).toString(16);   // khao sat moi nhat
+  env.DB.db.exec("BEGIN"); for (let i = 0; i < 8100; i++) insR.run(firstId, -(i + 1), JSON.stringify({ q1: (i % 5) + 1 }), 1790000000 + i); env.DB.db.exec("COMMIT");
+  const dbig = (await expect(big.get("/api/dashboard"), 200, "dashboard dữ liệu lớn")).data;
+  assert.equal(dbig.level1.surveys, 45, "đếm đủ khảo sát khớp bộ lọc"); assert.equal(dbig.surveys.length, MAX_SURVEYS, "chỉ tính 40 khảo sát mới nhất");
+  assert.equal(dbig.truncated, true); assert.equal(dbig.level1.responses, MAX_RESPONSES, "chỉ tính 8000 phản hồi");
+  assert.equal(dbig.limits.surveys, 40); assert.equal(dbig.limits.responses, 8000);
+  assert.equal(dbig.surveys[0].title, "Big 44", "ưu tiên khảo sát mới nhất");
+  const dsmall = (await big.get(`/api/dashboard?code=GEN-OTH-905`)).data;
+  assert.equal(dsmall.truncated, false, "thu hẹp bộ lọc thì không bị cắt");
+  ok("giới hạn Dashboard: 45 khảo sát → tính 40 mới nhất, 8100 phản hồi → tính 8000, báo 'truncated', thu hẹp bộ lọc thì đủ");
+}
+
 async function fileTests() {
   console.log("== Tạo khảo sát từ file, phân tích file kết quả");
   const u = await register("Người File", "file@test.vn", "10.0.6.1"), v = await register("Người Khác", "khac@test.vn", "10.0.6.2");
@@ -876,5 +1181,5 @@ async function realRun() {
   assert.equal(a.hr, sug.topic !== "khac");
 }
 
-if (REAL) await realRun(); else { await mainTests(); await feedbackTests(); await accountTests(); await deadlineTests(); await guestTests(); await fileTests(); await insightTests(); }
+if (REAL) await realRun(); else { await mainTests(); await feedbackTests(); await accountTests(); await deadlineTests(); await guestTests(); await taxonomyTests(); await metricTests(); await fileTests(); await insightTests(); }
 console.log("\nTất cả kiểm thử đều đạt.");

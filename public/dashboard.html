@@ -17,10 +17,20 @@
     <a class="btn" href="/create" id="btnNew">+ Tạo khảo sát</a>
   </div>
   <div class="row sf">
-    <input type="search" id="fText" placeholder="Tìm kiếm" aria-label="Tìm kiếm">
+    <input type="search" id="fText" placeholder="Tìm theo tên hoặc mã (vd. HR-RET-001)" aria-label="Tìm theo tên hoặc mã">
     <select id="fStatus" aria-label="Trạng thái">
-      <option value="">Trạng thái: Tất cả</option><option value="draft">Trạng thái: Nháp</option>
-      <option value="published">Trạng thái: Đang nhận trả lời</option><option value="closed">Trạng thái: Đã đóng</option>
+      <option value="">Trạng thái: Tất cả (không gồm lưu trữ)</option><option value="draft">Trạng thái: Nháp</option>
+      <option value="published">Trạng thái: Đang mở</option><option value="closed">Trạng thái: Đã đóng</option>
+      <option value="archived">Trạng thái: Đã lưu trữ</option><option value="all">Trạng thái: Tất cả, gồm lưu trữ</option>
+    </select>
+    <select id="fTopic" aria-label="Chủ đề"><option value="">Chủ đề: Tất cả</option></select>
+    <select id="fTime" aria-label="Thời gian tạo">
+      <option value="">Thời gian: Tất cả</option><option value="7">7 ngày qua</option><option value="30">30 ngày qua</option>
+      <option value="90">90 ngày qua</option><option value="365">12 tháng qua</option>
+    </select>
+    <select id="fSort" aria-label="Sắp xếp">
+      <option value="updated">Sắp xếp: Cập nhật mới nhất</option><option value="created">Sắp xếp: Ngày tạo mới nhất</option>
+      <option value="created_asc">Sắp xếp: Ngày tạo cũ nhất</option><option value="code">Sắp xếp: Mã khảo sát</option>
     </select>
   </div>
   <div class="err" id="err"></div>
@@ -39,8 +49,12 @@ let ITEMS = [];
 const norm = (t) => String(t || "").normalize("NFD").replace(/[̀-ͯ]/g, "").replace(/đ/g, "d").toLowerCase();
 
 function render() {
-  const q = norm($("fText").value.trim()), st = $("fStatus").value;
-  const list = ITEMS.filter(s => (!st || s.status === st) && (!q || norm(s.title).includes(q)));
+  const q = norm($("fText").value.trim()), st = $("fStatus").value, tp = $("fTopic").value, days = +$("fTime").value, sort = $("fSort").value;
+  const since = days ? Date.now() / 1000 - days * 86400 : 0;
+  const list = ITEMS.filter(s => (st === "all" || (st ? s.status === st : s.status !== "archived")) && (!tp || s.topic === tp) && (!since || s.created >= since)
+    && (!q || norm(`${s.title} ${s.code || ""}`).includes(q)))
+    .sort((a, b) => sort === "created" ? b.created - a.created : sort === "created_asc" ? a.created - b.created
+      : sort === "code" ? String(a.code).localeCompare(String(b.code)) : b.updated - a.updated);
   $("empty").classList.toggle("hidden", ITEMS.length > 0);
   $("noMatch").classList.toggle("hidden", !ITEMS.length || list.length > 0);
   $("count").textContent = ITEMS.length ? `Hiển thị ${list.length} trong tổng số ${ITEMS.length} khảo sát` : "";
@@ -49,18 +63,19 @@ function render() {
     const main = draft ? `/edit?id=${s.id}` : `/results?id=${s.id}`;
     return `<div class="item" data-id="${s.id}">
       <div style="flex:1;min-width:240px">
-        <div class="row" style="gap:.4rem">${statusBadge(s.status)}<a class="tt" href="${main}">${esc(s.title || "(Chưa có tiêu đề)")}</a></div>
+        <div class="row" style="gap:.4rem">${s.code ? `<span class="badge code" title="Mã khảo sát">${esc(s.code)}</span>` : ""}${statusBadge(s.status)}<a class="tt" href="${main}">${esc(s.title || "(Chưa có tiêu đề)")}</a></div>
         ${s.status === "published" ? `<div class="url"><span>${esc(link)}</span><button class="ghost small" data-copy="${esc(link)}">Sao chép URL</button></div>` : ""}
-        <div class="muted">${esc(s.topic_label)} · ${s.visibility === "public" ? "Công khai" : "Chỉ ai có link"}${s.anonymous ? " · Ẩn danh" : ""}${s.version > 1 ? ` · Phiên bản ${s.version}` : ""}
+        <div class="muted">${s.field_label ? esc(s.field_label) + " › " : ""}${esc(s.topic_label)}${s.audience ? ` · Đối tượng: ${esc(s.audience)}` : ""}${s.department ? ` · ${esc(s.department)}` : ""} · ${s.visibility === "public" ? "Công khai" : "Chỉ ai có link"}${s.anonymous ? " · Ẩn danh" : ""}${s.version > 1 ? ` · Phiên bản ${s.version}` : ""}
           ${s.status === "published" && s.closes_at ? ` · <span title="Tự đóng lúc ${fmtDate(s.closes_at)}">⏰ ${fmtLeft(s.closes_at)}</span>` : ""}
+          ${s.starts_at && s.starts_at > Date.now() / 1000 ? ` · Bắt đầu ${fmtDate(s.starts_at)}` : ""}
           · Cập nhật ${fmtDate(s.updated)}${s.hidden ? ' · <span style="color:var(--bad)">Bị ẩn khỏi tìm kiếm</span>' : ""}</div>
       </div>
       <div class="row">
         ${draft ? `<a class="btn ol small" href="/edit?id=${s.id}">Tiếp tục soạn</a>`
-          : `<span class="rbadge">${fmtInt(s.n)} phản hồi</span><a class="btn ol small" href="/results?id=${s.id}">Phân tích kết quả</a>`}
+          : `<span class="rbadge" title="${s.rate !== null ? `Tỷ lệ phản hồi ${s.rate}% (${s.n}/${s.invited} người được mời)` : "Chưa nhập số người được mời"}">${fmtInt(s.n)} phản hồi${s.rate !== null ? ` · ${s.rate}%` : ""}</span><a class="btn ol small" href="/results?id=${s.id}">Phân tích kết quả</a>`}
         <details class="mn2"><summary aria-label="Thêm">⋯</summary><div>
           ${draft ? `<a href="/edit?id=${s.id}">Sửa</a><a href="/s/${s.id}" target="_blank" rel="noopener">Xem trước</a>`
-            : `<a href="/share?id=${s.id}">Chia sẻ, mã QR</a><a href="/s/${s.id}" target="_blank" rel="noopener">Mở trang trả lời</a><a href="/api/surveys/${s.id}/export">Xuất CSV</a>`}
+            : `<a href="/share?id=${s.id}">Chia sẻ, mã QR</a><a href="/s/${s.id}" target="_blank" rel="noopener">Mở trang trả lời</a><a href="/api/surveys/${s.id}/export">Xuất CSV</a>${s.status === "archived" ? `<button data-arch="un" data-id="${s.id}">Bỏ lưu trữ</button>` : `<button data-arch="on" data-id="${s.id}">Lưu trữ</button>`}`}
           <button class="x" data-del="${s.id}">Xóa</button></div></details>
       </div></div>`;
   }).join("");
@@ -85,17 +100,30 @@ function render() {
       } catch (err) { $("err").textContent = err.message; }
     });
   };
-  $("fStatus").onchange = render;
+  $("fStatus").onchange = $("fTopic").onchange = $("fTime").onchange = $("fSort").onchange = render;
   $("list").onclick = async (e) => {
     const c = e.target.closest("[data-copy]");
     if (c) return copyText(c, c.dataset.copy);
+    const ar = e.target.closest("[data-arch]");
+    if (ar) {
+      const s = ITEMS.find(x => x.id === ar.dataset.id), un = ar.dataset.arch === "un";
+      if (!un && !confirm(`Lưu trữ "${s.title}"? Khảo sát sẽ ngừng nhận trả lời và ẩn khỏi trang chủ, nhưng toàn bộ phản hồi được giữ lại. Có thể bỏ lưu trữ bất cứ lúc nào.`)) return;
+      try { await api(`/api/surveys/${s.id}/${un ? "unarchive" : "archive"}`, {}); s.status = un ? "closed" : "archived"; render(); }
+      catch (err) { $("err").textContent = err.message; }
+      return;
+    }
     const b = e.target.closest("[data-del]"); if (!b) return;
     const s = ITEMS.find(x => x.id === b.dataset.del);
     if (!confirm(`Xóa khảo sát "${s.title || "(Chưa có tiêu đề)"}"${s.n ? ` cùng ${s.n} câu trả lời` : ""}? Không thể hoàn tác.`)) return;
     try { await api(`/api/surveys/${s.id}/delete`, {}); ITEMS = ITEMS.filter(x => x !== s); render(); }
     catch (err) { $("err").textContent = err.message; }
   };
-  try { ITEMS = await api("/api/my/surveys"); render(); } catch (e) { $("err").textContent = e.message; }
+  try {
+    ITEMS = await api("/api/my/surveys");
+    const tps = [...new Map(ITEMS.map(s => [s.topic, s.topic_label])).entries()].sort((a, b) => a[1].localeCompare(b[1], "vi"));
+    $("fTopic").innerHTML = `<option value="">Chủ đề: Tất cả</option>` + tps.map(([k, v]) => `<option value="${esc(k)}">${esc(v)}</option>`).join("");
+    render();
+  } catch (e) { $("err").textContent = e.message; }
 })();
 </script>
 </body>

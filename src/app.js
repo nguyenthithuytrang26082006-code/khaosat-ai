@@ -4,7 +4,12 @@ import { HttpError, json, readJson, now, randomHex, sha256, vnDay, cookies, rand
 import { ensureSchema } from "./db.js";
 import { hashPassword, verifyPassword, DUMMY_HASH, normEmail, USERNAME_RE, usernameEmail, createSession, sessionCookie,
   currentUser, requireUser, requireAdmin, ipKey, countHits, addHit, limit } from "./auth.js";
-import { TOPICS, CHOICE_TYPES, NUMERIC_TYPES, searchNorm, validateMeta, assertPublishable, cleanAnswers } from "./questions.js";
+import { TOPICS, TOPIC_INFO, FIELDS, activeTopics, isActiveTopic, CHOICE_TYPES, NUMERIC_TYPES, searchNorm, validateMeta, assertPublishable, cleanAnswers } from "./questions.js";
+import { loadTaxonomy, nextCode, codePrefix, adminTaxonomy } from "./taxonomy.js";
+import { buildDashboard } from "./dashboard.js";
+import { suggestLabels } from "./labels.js";
+import { buildCompare, compareSummary } from "./compare.js";
+import { validateQuestions } from "./questions.js";
 import { config, listModels, LLMError, WaitSignal } from "./llm.js";
 import { suggestQuestions, computeStats, analyzeOpenText, summarize } from "./survey.js";
 import { surveyFromFile, analyzeFile, cleanTexts, FILE_LIMITS } from "./fileanalysis.js";
@@ -46,6 +51,9 @@ function assertManage(u, s) {
 }
 
 const topicLabel = (t) => TOPICS[t] || TOPICS.khac;
+const fieldOf = (t) => { const i = TOPIC_INFO[t] || TOPIC_INFO.khac || {}; return { field: i.field || "khac", field_label: i.field_label || "" }; };
+const withTaxo = (r) => ({ ...r, topic_label: topicLabel(r.topic), ...fieldOf(r.topic) });
+const searchText = (s) => searchNorm(`${s.title} ${s.description} ${s.code || ""}`);
 
 async function getResponses(db, id) {
   const { results } = await db.prepare("SELECT answers FROM responses WHERE survey_id = ? ORDER BY id").bind(id).all();
@@ -195,7 +203,8 @@ async function route(request, env) {
   const method = request.method;
   const db = env.DB;
   if (!db) throw new HttpError(500, "Chưa gắn database D1 (binding DB).");
-  await ensureSchema(db, Object.keys(TOPICS));
+  await ensureSchema(db);
+  await loadTaxonomy(db);
   if (/^\/api\/(search|public\/|my\/|surveys|admin\/)/.test(path)) await closeExpired(db);
   const cfg = config(env);
   const llm = { provider: cfg.defaultProvider, model: cfg.models[cfg.defaultProvider] };
@@ -291,7 +300,11 @@ async function route(request, env) {
   }
 
   // ======================= Cong khai =======================
-  if (path === "/api/topics" && method === "GET") return json(TOPICS);
+  if (path === "/api/topics" && method === "GET") return json(activeTopics());
+  if (path === "/api/taxonomy" && method === "GET") {
+    return json(Object.entries(FIELDS).filter(([, f]) => f.active).map(([key, f]) => ({ key, code: f.code, label: f.label,
+      topics: f.topics.filter(isActiveTopic).map(k => ({ key: k, code: TOPIC_INFO[k].code, label: TOPIC_INFO[k].label })) })));
+  }
 
   if (path === "/api/templates" && method === "GET") {
     const { results } = await db.prepare("SELECT key, value FROM kv WHERE key LIKE 'tpl_used:%'").all();
@@ -306,19 +319,22 @@ async function route(request, env) {
     const user = await currentUser(request, env);
     const terms = likeTerms(url.searchParams.get("q") || "");
     const topic = TOPICS[url.searchParams.get("topic")] ? url.searchParams.get("topic") : "";
+    const fieldKey = FIELDS[url.searchParams.get("field")] ? url.searchParams.get("field") : "";
+    const inField = fieldKey ? FIELDS[fieldKey].topics : null;
     const sort = url.searchParams.get("sort") === "popular" ? "n DESC, s.published_at DESC" : "s.published_at DESC";
     const page = Math.max(0, parseInt(url.searchParams.get("page"), 10) || 0);
     const where = ["s.status = 'published'", "s.visibility = 'public'", "s.hidden = 0", "u.locked = 0",
-      ...terms.map(() => "s.search_text LIKE ? ESCAPE '\\'"), ...(topic ? ["s.topic = ?"] : [])];
+      ...terms.map(() => "s.search_text LIKE ? ESCAPE '\\'"), ...(topic ? ["s.topic = ?"] : []),
+      ...(inField ? [`s.topic IN (${inField.map(() => "?").join(",") || "''"})`] : [])];
     const { results } = await db.prepare(
-      `SELECT s.id, s.title, s.description, s.topic, s.published_at, s.closes_at, s.anonymous, u.name AS owner_name,
+      `SELECT s.id, s.code, s.title, s.description, s.topic, s.published_at, s.closes_at, s.anonymous, u.name AS owner_name,
               (SELECT COUNT(*) FROM responses r WHERE r.survey_id = s.id) AS n,
               EXISTS (SELECT 1 FROM responses r2 WHERE r2.survey_id = s.id AND r2.user_id = ?) AS answered
        FROM surveys s JOIN users u ON u.id = s.owner_id
        WHERE ${where.join(" AND ")} ORDER BY ${sort} LIMIT ? OFFSET ?`)
-      .bind(user?.id || 0, ...terms, ...(topic ? [topic] : []), PAGE_SIZE + 1, page * PAGE_SIZE).all();
+      .bind(user?.id || 0, ...terms, ...(topic ? [topic] : []), ...(inField || []), PAGE_SIZE + 1, page * PAGE_SIZE).all();
     return json({
-      items: results.slice(0, PAGE_SIZE).map(r => ({ ...r, description: r.description.slice(0, 200), topic_label: topicLabel(r.topic),
+      items: results.slice(0, PAGE_SIZE).map(r => ({ ...withTaxo(r), description: r.description.slice(0, 200),
         anonymous: !!r.anonymous, answered: !!r.answered })),
       more: results.length > PAGE_SIZE, page,
     });
@@ -343,7 +359,7 @@ async function route(request, env) {
       const answered = user ? !!await db.prepare("SELECT 1 FROM responses WHERE survey_id = ? AND user_id = ?").bind(id, user.id).first()
         : gt ? !!await db.prepare("SELECT 1 FROM responses WHERE survey_id = ? AND user_id = ?").bind(id, await guestUserId(env, gt, id)).first() : false;
       const reported = user ? !!await db.prepare("SELECT 1 FROM reports WHERE survey_id = ? AND user_id = ?").bind(id, user.id).first() : false;
-      return json({ id, title: s.title, description: s.description, topic_label: topicLabel(s.topic), questions: s.questions,
+      return json({ id, code: s.code, title: s.title, description: s.description, topic_label: topicLabel(s.topic), ...fieldOf(s.topic), starts_at: s.starts_at, questions: s.questions,
         status: s.status, anonymous: s.anonymous, owner_name: s.owner_name, successor, preview: s.status === "draft", closes_at: s.closes_at,
         viewer: { logged_in: !!user, is_owner: owner, answered, reported } });
     }
@@ -352,6 +368,7 @@ async function route(request, env) {
     if (sub === "responses") {
       if (owner) throw new HttpError(403, "Bạn là người tạo khảo sát nên không thể tự trả lời. Hãy dùng chế độ Xem trước.");
       if (s.status !== "published" || (s.closes_at && s.closes_at <= now())) throw new HttpError(403, "Khảo sát này đã đóng, không nhận thêm câu trả lời.");
+      if (s.starts_at && s.starts_at > now()) throw new HttpError(403, "Khảo sát chưa đến ngày bắt đầu nhận trả lời.");
       const body = await readJson(request);
       const answers = cleanAnswers(s.questions, body.answers);
       const d = parseInt(body.duration, 10);
@@ -428,11 +445,11 @@ async function route(request, env) {
 
   if (path === "/api/my/surveys" && method === "GET") {
     const { results } = await db.prepare(
-      `SELECT id, title, status, visibility, anonymous, topic, hidden, created, updated, published_at, closed_at, closes_at, root_id, parent_id,
+      `SELECT id, code, audience, department, starts_at, invited, title, status, visibility, anonymous, topic, hidden, created, updated, published_at, closed_at, closes_at, root_id, parent_id,
               (SELECT COUNT(*) FROM responses r WHERE r.survey_id = s.id) AS n,
               ROW_NUMBER() OVER (PARTITION BY root_id ORDER BY created) AS version
        FROM surveys s WHERE owner_id = ? ORDER BY updated DESC`).bind(user.id).all();
-    return json(results.map(r => ({ ...r, anonymous: !!r.anonymous, hidden: !!r.hidden, topic_label: topicLabel(r.topic) })));
+    return json(results.map(r => ({ ...withTaxo(r), anonymous: !!r.anonymous, hidden: !!r.hidden, rate: r.invited ? Math.min(100, Math.round(100 * r.n / r.invited)) : null })));
   }
 
   if (path === "/api/my/answered" && method === "GET") {
@@ -512,21 +529,38 @@ async function route(request, env) {
       src = { title: t.title, description: t.description, topic: t.topic, purpose: t.description, questions: t.questions, anonymous: true };
     }
     const meta = validateMeta({ title: src.title || "", description: src.description || "", topic: src.topic || "khac",
-      purpose: src.purpose || "", questions: src.questions || [], anonymous: !!src.anonymous });
+      purpose: src.purpose || "", questions: src.questions || [], anonymous: !!src.anonymous,
+      ...(b.template === undefined ? ["audience", "department", "starts_at", "invited"].filter(k => k in b).reduce((o, k) => ({ ...o, [k]: b[k] }), {}) : {}) });
+    if (!isActiveTopic(meta.topic)) meta.topic = TOPICS[meta.topic] && meta.topic === "khac" ? "khac" : (isActiveTopic(src.topic) ? src.topic : "khac");
     const id = randomHex(5);
-    const stmts = [db.prepare(`INSERT INTO surveys (id, owner_id, title, description, topic, anonymous, purpose, questions, search_text, root_id, created, updated)
-                      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`)
+    const code = await nextCode(db, meta.topic); // cap ma tu dong, khong trung ke ca khi nhieu nguoi tao cung luc
+    const stmts = [db.prepare(`INSERT INTO surveys (id, owner_id, title, description, topic, anonymous, purpose, questions, search_text, root_id, created, updated,
+                                 code, audience, department, starts_at, invited)
+                      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`)
       .bind(id, user.id, meta.title, meta.description, meta.topic, meta.anonymous, meta.purpose, JSON.stringify(meta.questions),
-        searchNorm(`${meta.title} ${meta.description}`), id, now(), now())];
+        searchText({ ...meta, code }), id, now(), now(), code, meta.audience ?? "", meta.department ?? "", meta.starts_at ?? null, meta.invited ?? null)];
     if (b.template !== undefined) {
       stmts.push(db.prepare(`INSERT INTO kv (key, value) VALUES (?, '1')
                              ON CONFLICT (key) DO UPDATE SET value = CAST(value AS INTEGER) + 1`).bind(`tpl_used:${b.template}`));
     }
     await db.batch(stmts);
-    return json({ id });
+    return json({ id, code });
   }
 
-  m = /^\/api\/surveys\/([a-f0-9]{10})(?:\/([a-z/]+))?$/.exec(path);
+  if (path === "/api/dashboard" && method === "GET") return json(await buildDashboard(db, user, url.searchParams));
+  if (path === "/api/compare" && method === "GET") return json(await buildCompare(db, user, url.searchParams.get("ids")));
+  if (path === "/api/compare/summary" && method === "POST") {
+    const b = await readJson(request);
+    const data = await buildCompare(db, user, Array.isArray(b.ids) ? b.ids.join(",") : "");
+    await assertQuota(db, env, user, "ana");
+    const usage = { tokens: 0, calls: 0 };
+    const out = await compareSummary({ db, cfg, usage }, llm, data);
+    await addUsage(db, user.id, "ana", 1, usage.tokens);
+    const note = data.surveys.some(x => x.n < data.min_group) ? `Có khảo sát dưới ${data.min_group} người trả lời: chỉ mang tính tham khảo.` : null;
+    return json({ ...out, note, quota: await quotaInfo(db, env, user) });
+  }
+
+  m = /^\/api\/surveys\/([a-f0-9]{10})(?:\/([a-z/-]+))?$/.exec(path);
   if (m) {
     const [, id, action = ""] = m;
     const s = await mustLoad(db, id);
@@ -539,7 +573,7 @@ async function route(request, env) {
          FROM surveys v WHERE root_id = ? ORDER BY created`).bind(s.root_id).all();
       const a = await db.prepare("SELECT data FROM analyses WHERE survey_id = ?").bind(id).first();
       const { search_text, owner_locked, ...rest } = s;
-      return json({ ...rest, topic_label: topicLabel(s.topic), responses: await countResponses(db, id), versions,
+      return json({ ...rest, ...withTaxo(rest), rate: s.invited ? Math.min(100, Math.round(100 * (await countResponses(db, id)) / s.invited)) : null, responses: await countResponses(db, id), versions,
         version: versions.find(v => v.id === id)?.version || 1, is_owner: isOwner(user, s), analysis: a ? JSON.parse(a.data) : null });
     }
 
@@ -547,12 +581,19 @@ async function route(request, env) {
       assertOwner(user, s);
       if (s.status !== "draft") throw new HttpError(409, "Khảo sát đã đăng không thể sửa. Hãy dùng \"Sửa nội dung\" để tạo phiên bản mới.");
       const meta = validateMeta(await readJson(request));
+      if ("topic" in meta && meta.topic !== s.topic && !isActiveTopic(meta.topic)) meta.topic = s.topic; // khong chuyen sang chu de da an
+      // Ban nhap doi chu de -> doi tien to ma (chua ai dung ma nay). Ma khong doi khi sua ten; khong doi sau khi dang.
+      if ("topic" in meta && meta.topic !== s.topic && !s.parent_id) {
+        const i = TOPIC_INFO[meta.topic];
+        if (i && `${FIELDS[i.field]?.code}-${i.code}` !== codePrefix(s.code)) meta.code = await nextCode(db, meta.topic);
+      }
       const merged = { ...s, ...meta };
       const cols = Object.keys(meta);
       const vals = cols.map(c => (c === "questions" ? JSON.stringify(meta.questions) : meta[c]));
       await db.prepare(`UPDATE surveys SET ${[...cols.map(c => `${c} = ?`), "search_text = ?", "updated = ?"].join(", ")} WHERE id = ?`)
-        .bind(...vals, searchNorm(`${merged.title} ${merged.description}`), now(), id).run();
-      return json({ ok: true, questions: merged.questions });
+        .bind(...vals, searchText(merged), now(), id).run();
+      if (meta.code) await db.prepare("UPDATE surveys SET code = ? WHERE root_id = ?").bind(meta.code, s.root_id).run();
+      return json({ ok: true, questions: merged.questions, code: merged.code });
     }
 
     if (method === "POST" && action === "publish") {
@@ -606,11 +647,39 @@ async function route(request, env) {
       if (existing) return json({ id: existing.id, existing: true });
       const nid = randomHex(5);
       await db.prepare(`INSERT INTO surveys (id, owner_id, status, title, description, topic, visibility, anonymous, purpose, decision,
-                          questions, search_text, root_id, parent_id, created, updated)
-                        VALUES (?, ?, 'draft', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`)
+                          questions, search_text, root_id, parent_id, created, updated, code, audience, department, starts_at, invited)
+                        VALUES (?, ?, 'draft', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`)
         .bind(nid, user.id, s.title, s.description, s.topic, s.visibility, s.anonymous ? 1 : 0, s.purpose, s.decision,
-          JSON.stringify(s.questions), s.search_text, s.root_id, id, now(), now()).run();
+          JSON.stringify(s.questions), s.search_text, s.root_id, id, now(), now(), s.code, s.audience, s.department, null, s.invited).run();
       return json({ id: nid, existing: false });
+    }
+
+    // AI goi y nhan chi so cho cau hoi (chi goi y; nguoi tao xem lai roi luu)
+    if (method === "POST" && action === "suggest-labels") {
+      assertManage(user, s);
+      await assertQuota(db, env, user, "gen");
+      const b = await readJson(request);
+      const qs = validateQuestions(Array.isArray(b.questions) ? b.questions : s.questions).filter(q => q.question);
+      if (!qs.length) throw new HttpError(400, "Chưa có câu hỏi nào để gắn nhãn.");
+      const usage = { tokens: 0, calls: 0 };
+      const labels = await suggestLabels({ db, cfg, usage }, llm, qs);
+      await addUsage(db, user.id, "gen", 1, usage.tokens);
+      return json({ labels, quota: await quotaInfo(db, env, user) });
+    }
+
+    // Luu tru: khong nhan them tra loi, an khoi trang chu, GIU NGUYEN phan hoi. Bo luu tru -> quay lai "da dong".
+    if (method === "POST" && action === "archive") {
+      assertManage(user, s);
+      if (s.status === "draft") throw new HttpError(409, "Bản nháp chưa đăng nên chưa cần lưu trữ (có thể xóa).");
+      if (s.status === "archived") throw new HttpError(409, "Khảo sát đã được lưu trữ.");
+      await db.prepare("UPDATE surveys SET status = 'archived', closed_at = COALESCE(closed_at, ?), updated = ? WHERE id = ?").bind(now(), now(), id).run();
+      return json({ ok: true });
+    }
+    if (method === "POST" && action === "unarchive") {
+      assertManage(user, s);
+      if (s.status !== "archived") throw new HttpError(409, "Khảo sát chưa được lưu trữ.");
+      await db.prepare("UPDATE surveys SET status = 'closed', updated = ? WHERE id = ?").bind(now(), id).run();
+      return json({ ok: true });
     }
 
     if (method === "POST" && action === "delete") {
@@ -769,7 +838,8 @@ async function route(request, env) {
         locked_users: await one("SELECT COUNT(*) AS n FROM users WHERE locked = 1"),
         surveys: { draft: await one("SELECT COUNT(*) AS n FROM surveys WHERE status = 'draft'"),
           published: await one("SELECT COUNT(*) AS n FROM surveys WHERE status = 'published'"),
-          closed: await one("SELECT COUNT(*) AS n FROM surveys WHERE status = 'closed'") },
+          closed: await one("SELECT COUNT(*) AS n FROM surveys WHERE status = 'closed'"),
+          archived: await one("SELECT COUNT(*) AS n FROM surveys WHERE status = 'archived'") },
         responses: await one("SELECT COUNT(*) AS n FROM responses"),
         fb_boxes: await one("SELECT COUNT(*) AS n FROM fb_boxes"),
         fb_letters: await one("SELECT COUNT(*) AS n FROM fb_letters"),
@@ -777,6 +847,11 @@ async function route(request, env) {
         ai_today: Object.fromEntries(ai.map(r => [r.kind, { count: r.count, tokens: r.tokens }])),
         day: vnDay(),
       });
+    }
+
+    if (/^\/api\/admin\/(taxonomy|fields|topics)/.test(path)) {
+      const r = await adminTaxonomy(db, { method, path, body: method === "POST" ? await readJson(request) : {} });
+      if (r) return json(r);
     }
 
     if (path === "/api/admin/ai" && method === "GET") {
@@ -855,15 +930,15 @@ async function route(request, env) {
 
     if (path === "/api/admin/surveys" && method === "GET") {
       const terms = likeTerms(url.searchParams.get("q") || "");
-      const status = ["draft", "published", "closed"].includes(url.searchParams.get("status")) ? url.searchParams.get("status") : "";
+      const status = ["draft", "published", "closed", "archived"].includes(url.searchParams.get("status")) ? url.searchParams.get("status") : "";
       const where = [...terms.map(() => "s.search_text LIKE ? ESCAPE '\\'"), ...(status ? ["s.status = ?"] : [])];
       const { results } = await db.prepare(
-        `SELECT s.id, s.title, s.status, s.visibility, s.hidden, s.created, s.published_at, u.name AS owner_name, u.email AS owner_email,
+        `SELECT s.id, s.code, s.topic, s.title, s.status, s.visibility, s.hidden, s.created, s.published_at, u.name AS owner_name, u.email AS owner_email,
                 (SELECT COUNT(*) FROM responses r WHERE r.survey_id = s.id) AS n,
                 (SELECT COUNT(*) FROM reports p WHERE p.survey_id = s.id AND p.resolved = 0) AS reports
          FROM surveys s JOIN users u ON u.id = s.owner_id ${where.length ? "WHERE " + where.join(" AND ") : ""}
          ORDER BY s.updated DESC LIMIT 300`).bind(...terms, ...(status ? [status] : [])).all();
-      return json(results.map(r => ({ ...r, hidden: !!r.hidden })));
+      return json(results.map(r => ({ ...r, hidden: !!r.hidden, topic_label: topicLabel(r.topic) })));
     }
 
     m = /^\/api\/admin\/surveys\/([a-f0-9]{10})$/.exec(path);

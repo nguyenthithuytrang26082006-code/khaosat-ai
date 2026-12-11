@@ -9,7 +9,7 @@ const qs = (k) => new URLSearchParams(location.search).get(k);
 
 const TYPE_LABEL = { single_choice: "Chọn 1", multiple_choice: "Chọn nhiều", dropdown: "Danh sách thả xuống", scale: "Thang 1–5",
   rating: "Đánh giá sao", nps: "NPS 0–10", open_text: "Câu hỏi mở" };
-const STATUS_LABEL = { draft: "Nháp", published: "Đang nhận trả lời", closed: "Đã đóng" };
+const STATUS_LABEL = { draft: "Nháp", published: "Đang nhận trả lời", closed: "Đã đóng", archived: "Đã lưu trữ" };
 const SENT = { tich_cuc: "tích cực", tieu_cuc: "tiêu cực", trung_lap: "trung lập" };
 const SEV = { cao: "Cao", trung_binh: "Trung bình", thap: "Thấp" };
 const RISK = { cao: "Cao", trung_binh: "Trung bình", thap: "Thấp", khong_ro: "Không rõ" };
@@ -55,6 +55,7 @@ const ICON = {
   idea: '<path d="M9 18h6M10 21h4M12 3a6 6 0 00-4 10.5c.7.7 1 1.5 1 2.5h6c0-1 .3-1.8 1-2.5A6 6 0 0012 3z"/>',
   pen: '<path d="M4 20l4-1 11-11-3-3L5 16z"/>',
   search: '<circle cx="11" cy="11" r="7"/><path d="M20 20l-4-4"/>',
+  grid: '<rect x="3" y="3" width="8" height="8" rx="1.5"/><rect x="13" y="3" width="8" height="5" rx="1.5"/><rect x="13" y="11" width="8" height="10" rx="1.5"/><rect x="3" y="14" width="8" height="7" rx="1.5"/>',
   chart: '<path d="M4 20V10M10 20V4M16 20v-7M22 20H2"/>',
   mail: '<rect x="3" y="5" width="18" height="14" rx="2"/><path d="M3 7l9 6 9-6"/>',
 };
@@ -71,13 +72,13 @@ async function initPage({ active = "", requireLogin = false, requireAdmin = fals
   bar.className = "ab";
   bar.innerHTML = `<a class="logo" href="/"><i></i>KhảoSát AI</a>
     ${tab("/", "Trang chủ", "search")}
-    ${ME ? tab("/dashboard", "Khảo sát của tôi", "dashboard") + tab("/analyze", "Phân tích kết quả", "analyze") + tab("/create?mode=tpl", "Thư viện mẫu", "templates") + tab("/answered", "Đã trả lời", "answered") + (ME.can_feedback ? tab("/feedback", "Hộp thư góp ý", "feedback") : "") : ""}
+    ${ME ? tab("/dashboard", "Khảo sát của tôi", "dashboard") + tab("/overview", "Tổng quan", "overview") + tab("/analyze", "Phân tích kết quả", "analyze") + tab("/create?mode=tpl", "Thư viện mẫu", "templates") + tab("/answered", "Đã trả lời", "answered") + (ME.can_feedback ? tab("/feedback", "Hộp thư góp ý", "feedback") : "") : ""}
     ${ME?.is_admin ? tab("/admin", "Quản trị", "admin") : ""}
     <div class="ar">
       ${ME ? `<a class="btn ol small" href="/create">+ Tạo khảo sát</a>
         <div class="dd" id="userMenu"><span class="avt" tabindex="0" title="${esc(ME.name)}">${avatar(ME)}</span>
           <div class="dm2"><div class="who"><b>${esc(ME.name)}</b><span>${esc(ME.email)}</span></div>
-            <a href="/dashboard">Khảo sát của tôi</a><a href="/analyze">Phân tích kết quả</a><a href="/answered">Khảo sát đã trả lời</a>${ME.can_feedback ? '<a href="/feedback">Hộp thư góp ý</a>' : ""}<a href="/my-feedback">Thư góp ý tôi đã gửi</a><a href="/account">Tài khoản, đổi mật khẩu</a>${ME.is_admin ? '<a href="/admin">Quản trị hệ thống</a>' : ""}
+            <a href="/dashboard">Khảo sát của tôi</a><a href="/overview">Dashboard tổng quan</a><a href="/analyze">Phân tích kết quả</a><a href="/answered">Khảo sát đã trả lời</a>${ME.can_feedback ? '<a href="/feedback">Hộp thư góp ý</a>' : ""}<a href="/my-feedback">Thư góp ý tôi đã gửi</a><a href="/account">Tài khoản, đổi mật khẩu</a>${ME.is_admin ? '<a href="/admin">Quản trị hệ thống</a>' : ""}
             <button id="navLogout">Đăng xuất</button></div></div>`
         : `<a class="lk" href="/login?next=${here}">Đăng nhập</a><a class="btn small" href="/register?next=${here}">Đăng ký miễn phí</a>`}
       ${ME || active === "search" ? `<button class="navtog" id="navTog" aria-label="Mở menu">☰</button>` : ""}
@@ -92,7 +93,7 @@ async function initPage({ active = "", requireLogin = false, requireAdmin = fals
     const item = (href, icon, text, key) => `<a class="si2 ${sidebar === key ? "on" : ""}" href="${href}">${svgI(icon)}${text}</a>`;
     const main = document.querySelector("main"), app = document.createElement("div");
     app.className = "app";
-    app.innerHTML = `<aside class="sd">${item("/dashboard", "list", "Khảo sát của tôi", "dashboard")}${item("/create", "plus", "Tạo khảo sát", "create")}${item("/analyze", "chart", "Phân tích kết quả", "analyze")}
+    app.innerHTML = `<aside class="sd">${item("/dashboard", "list", "Khảo sát của tôi", "dashboard")}${item("/overview", "grid", "Dashboard tổng quan", "overview")}${item("/compare", "chart", "So sánh khảo sát", "compare")}${item("/create", "plus", "Tạo khảo sát", "create")}${item("/analyze", "chart", "Phân tích kết quả", "analyze")}
       ${item("/create?mode=tpl", "tpl", "Thư viện mẫu", "templates")}${item("/answered", "check", "Đã trả lời", "answered")}${ME.can_feedback ? item("/feedback", "mail", "Hộp thư góp ý", "feedback") : ""}
       <div class="quota" id="sideQuota"></div></aside>`;
     main.before(app); main.classList.add("mc"); app.append(main);
@@ -123,7 +124,7 @@ function surveyBar(S, step) {
   const el = document.createElement("div");
   el.className = "sbar";
   el.innerHTML = `<div class="sbt"><a class="crumb" href="${S.is_owner === false ? "/admin" : "/dashboard"}">${S.is_owner === false ? "Quản trị" : "Khảo sát của tôi"} ›</a>
-    <b>${esc(S.title || "(Chưa có tiêu đề)")}</b>${statusBadge(S.status)}${S.anonymous ? '<span class="badge anon">Ẩn danh</span>' : ""}
+    <b>${esc(S.title || "(Chưa có tiêu đề)")}</b>${S.code ? `<span class="badge code" title="Mã khảo sát">${esc(S.code)}</span>` : ""}${statusBadge(S.status)}${S.anonymous ? '<span class="badge anon">Ẩn danh</span>' : ""}
     ${S.version > 1 ? `<span class="badge">Phiên bản ${S.version}</span>` : ""}</div><nav class="st4">${steps}</nav>`;
   document.querySelector("main").before(el);
 }

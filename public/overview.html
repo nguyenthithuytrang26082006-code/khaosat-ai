@@ -1,0 +1,220 @@
+<!doctype html>
+<html lang="vi">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Dashboard tổng quan – KhảoSát AI</title>
+<link rel="preconnect" href="https://fonts.googleapis.com"><link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Be+Vietnam+Pro:wght@400;500;600;700;800&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="/assets/app.css">
+<style>
+  .ov-filters { display: grid; grid-template-columns: repeat(auto-fill, minmax(170px, 1fr)); gap: .6rem; align-items: end; }
+  .ov-filters label { margin: 0 0 .2rem; font-size: .78rem; }
+  .ov-bar { display: grid; grid-template-columns: minmax(120px, 220px) 1fr 70px; gap: .6rem; align-items: center; margin: .35rem 0; font-size: .9rem; }
+  .ov-bar .track { background: #eef0f4; border-radius: 8px; height: 14px; overflow: hidden; }
+  .ov-bar .fill { height: 100%; border-radius: 8px; background: var(--o, #f26b1d); }
+  .ov-bar .val { text-align: right; font-weight: 700; }
+  .ov-bar .lab { overflow: hidden; text-overflow: ellipsis; }
+  .ov-sub { font-size: .78rem; color: var(--mut); font-weight: 500; }
+  .ov-two { display: grid; grid-template-columns: repeat(auto-fit, minmax(300px, 1fr)); gap: 1rem; }
+  .ov-ins { list-style: none; margin: 0; padding: 0; }
+  .ov-ins li { padding: .55rem 0; border-bottom: 1px solid var(--line); }
+  .ov-ins li:last-child { border: 0; }
+  .ov-ins .src { font-size: .75rem; color: var(--mut); }
+  .ov-na { color: var(--mut); font-size: .85rem; }
+  .ov-def { cursor: help; border-bottom: 1px dotted var(--mut); }
+  @media (max-width: 560px) { .ov-bar { grid-template-columns: 1fr 60px; } .ov-bar .track { grid-column: 1 / -1; order: 3; } }
+</style>
+</head>
+<body>
+<main class="wrap">
+  <div class="row"><h1 style="flex:1;margin:0">Dashboard tổng quan</h1>
+    <a class="btn ghost small" href="/compare">So sánh khảo sát</a><button class="ghost small" id="btnReset">Xóa bộ lọc</button></div>
+  <p class="muted" style="margin-top:.2rem">Số liệu tính trực tiếp từ các khảo sát bạn quản lý (quản trị viên: toàn hệ thống). Không có số liệu mẫu.</p>
+
+  <div class="card" style="padding:.9rem 1.1rem">
+    <div class="ov-filters" id="filters">
+      <div><label for="fField">Lĩnh vực</label><select id="fField"><option value="">Tất cả</option></select></div>
+      <div><label for="fTopic">Chủ đề</label><select id="fTopic"><option value="">Tất cả</option></select></div>
+      <div><label for="fCode">Mã khảo sát</label><input type="search" id="fCode" placeholder="VD: HR-RET-001"></div>
+      <div><label for="fDept">Phòng ban</label><select id="fDept"><option value="">Tất cả</option></select></div>
+      <div><label for="fAud">Nhóm đối tượng</label><select id="fAud"><option value="">Tất cả</option></select></div>
+      <div><label for="fFrom">Từ ngày</label><input type="date" id="fFrom"></div>
+      <div><label for="fTo">Đến ngày</label><input type="date" id="fTo"></div>
+    </div>
+  </div>
+  <div class="err" id="err"></div>
+  <div class="notice hidden" id="trunc"></div>
+
+  <nav class="stab" role="tablist">
+    <button class="active" data-tab="l1">1. Tổng quan</button>
+    <button data-tab="l2">2. Theo chủ đề</button>
+    <button data-tab="l3">3. AI Insights</button>
+  </nav>
+
+  <div id="loading" class="muted" style="padding:2rem 0;text-align:center"><span class="spinner"></span> Đang tổng hợp số liệu…</div>
+  <div class="card empty hidden" id="empty"><div class="ico">∅</div><p>Chưa có khảo sát nào khớp bộ lọc (hoặc chưa có khảo sát nào được đăng).</p>
+    <div class="actions" style="justify-content:center"><a class="btn" href="/create">+ Tạo khảo sát</a></div></div>
+
+  <section id="tab-l1" class="hidden">
+    <div class="stat-grid" id="kpis"></div>
+    <div class="card" style="margin-top:1rem"><h2>Danh sách khảo sát trong phạm vi</h2>
+      <div class="tbl-wrap"><table><thead><tr><th>Khảo sát</th><th>Chủ đề</th><th class="n">Phản hồi</th><th class="n">Tỷ lệ phản hồi</th><th class="n">Điểm chung</th><th class="n">Hài lòng</th><th class="n">Gắn kết</th><th class="n">Ý định nghỉ</th></tr></thead>
+        <tbody id="rows"></tbody></table></div></div>
+  </section>
+
+  <section id="tab-l2" class="hidden">
+    <div class="ov-two">
+      <div class="card"><h2>So sánh giữa các chủ đề <span class="ov-sub">điểm chung, thang 5</span></h2><div id="byTopic"></div></div>
+      <div class="card"><h2>Giữa các phòng ban <span class="ov-sub">điểm chung, thang 5</span></h2><div id="byDept"></div></div>
+    </div>
+    <div class="ov-two" style="margin-top:1rem">
+      <div class="card"><h2>Mức độ hài lòng <span class="ov-sub">thang 5</span></h2><div id="bySat"></div></div>
+      <div class="card"><h2>Mức độ gắn kết <span class="ov-sub">thang 5</span></h2><div id="byEng"></div></div>
+    </div>
+    <div class="ov-two" style="margin-top:1rem">
+      <div class="card"><h2>Ý định nghỉ việc <span class="ov-sub">% người có ý định</span></h2><div id="byTurn"></div></div>
+      <div class="card"><h2>Xu hướng theo thời gian <span class="ov-sub">điểm chung theo tháng</span></h2><div id="trend"></div></div>
+    </div>
+  </section>
+
+  <section id="tab-l3" class="hidden">
+    <div class="notice" id="aiNote"></div>
+    <div class="ov-two" style="margin-top:1rem">
+      <div class="card"><h2>Top vấn đề nổi bật</h2><ul class="ov-ins" id="aiIssues"></ul></div>
+      <div class="card"><h2>Yếu tố ảnh hưởng đến gắn kết</h2><ul class="ov-ins" id="aiEng"></ul></div>
+      <div class="card"><h2>Yếu tố khiến nhân viên muốn nghỉ việc</h2><ul class="ov-ins" id="aiLeave"></ul></div>
+      <div class="card"><h2>Yếu tố giúp giữ chân nhân viên</h2><ul class="ov-ins" id="aiRetain"></ul></div>
+    </div>
+    <div class="card" style="margin-top:1rem"><h2>Đề xuất hành động ưu tiên</h2><ul class="ov-ins" id="aiActions"></ul></div>
+  </section>
+
+  <p class="muted" id="defs" style="margin-top:1.2rem;font-size:.8rem"></p>
+</main>
+<script src="/assets/app.js"></script>
+<script>
+let D = null, tab = "l1", TAX = [];
+const fx = (v, d = 1) => (v === null || v === undefined ? null : Number(v).toFixed(d).replace(".", ","));
+const na = '<span class="ov-na">chưa có dữ liệu</span>';
+const sev = { cao: "Cao", trung_binh: "Trung bình", thap: "Thấp" };
+
+function stat(label, value, sub, def) {
+  return `<div class="stat"><div class="label">${def ? `<span class="ov-def" title="${esc(def)}">${esc(label)}</span>` : esc(label)}</div>
+    <div class="kpi">${value ?? '<span class="ov-na" style="font-size:.95rem;font-weight:500">chưa có dữ liệu</span>'}</div>${sub ? `<div class="ov-sub">${sub}</div>` : ""}</div>`;
+}
+const bars = (items, { max = 5, unit = "", empty = na, fmt = (v) => fx(v, 2) } = {}) => items.length
+  ? items.map(i => `<div class="ov-bar"><div class="lab" title="${esc(i.label)}">${esc(i.label)}${i.sub ? `<div class="ov-sub">${i.sub}</div>` : ""}</div>
+      <div class="track">${i.value === null ? "" : `<div class="fill" style="width:${Math.max(2, Math.min(100, 100 * i.value / max))}%"></div>`}</div>
+      <div class="val">${i.value === null ? '<span class="ov-na">—</span>' : fmt(i.value) + unit}</div></div>`).join("")
+  : `<p>${empty}</p>`;
+
+function render() {
+  const L1 = D.level1, L2 = D.level2, L3 = D.level3, none = !D.surveys.length;
+  $("empty").classList.toggle("hidden", !none);
+  for (const t of ["l1", "l2", "l3"]) $(`tab-${t}`).classList.toggle("hidden", none || t !== tab);
+  $("trunc").classList.toggle("hidden", !D.truncated);
+  $("trunc").textContent = `Dữ liệu rất lớn nên chỉ tính ${D.limits.surveys} khảo sát mới nhất / ${D.limits.responses} phản hồi đầu tiên trong bộ lọc. Hãy thu hẹp bộ lọc để xem đầy đủ.`;
+  $("defs").innerHTML = "<b>Cách tính:</b> " + Object.entries({ "Hoàn thành": D.defs.completion, "Hài lòng": D.defs.satisfaction, "Gắn kết": D.defs.engagement,
+    "Ý định nghỉ việc": D.defs.turnover, "Tỷ lệ phản hồi": D.defs.response_rate, "Điểm chung": D.defs.index }).map(([k, v]) => `${k}: ${esc(v)}`).join(" · ");
+  if (none) return;
+
+  $("kpis").innerHTML = [
+    stat("Tổng số khảo sát", fmtInt(L1.surveys)),
+    stat("Tổng lượt phản hồi", fmtInt(L1.responses)),
+    stat("Đang hoạt động", fmtInt(L1.active), "khảo sát đang nhận trả lời"),
+    stat("Tỷ lệ hoàn thành", L1.completion === null ? null : L1.completion + "%", "", D.defs.completion),
+    stat("Điểm hài lòng TB", L1.satisfaction ? fx(L1.satisfaction.mean5, 2) + "/5" : null, L1.satisfaction?.rate != null ? `${L1.satisfaction.rate}% chấm 4-5` : "chưa có câu hỏi “hài lòng”", D.defs.satisfaction),
+    stat("Điểm gắn kết TB", L1.engagement ? fx(L1.engagement.mean5, 2) + "/5" : null, L1.engagement ? "" : "chưa có câu hỏi về gắn kết", D.defs.engagement),
+    stat("Có ý định nghỉ việc", L1.turnover ? L1.turnover.rate + "%" : null, L1.turnover ? "" : "chưa có câu hỏi về ý định nghỉ việc", D.defs.turnover),
+    stat("Tỷ lệ phản hồi", L1.response_rate ? L1.response_rate.rate + "%" : null, L1.response_rate ? `${L1.response_rate.surveys}/${L1.response_rate.of} khảo sát có nhập số người được mời` : "nhập “số người được mời” khi soạn khảo sát", D.defs.response_rate),
+  ].join("");
+  $("rows").innerHTML = D.surveys.map(s => `<tr><td>${s.code ? `<span class="badge code">${esc(s.code)}</span> ` : ""}<a href="/results?id=${s.id}">${esc(s.title || "(Chưa có tiêu đề)")}</a> ${statusBadge(s.status)}</td>
+    <td>${esc(s.topic_label)}</td><td class="n">${fmtInt(s.n)}</td><td class="n">${s.rate === null ? "–" : s.rate + "%"}</td>
+    <td class="n">${fx(s.index, 2) ?? "–"}</td><td class="n">${fx(s.sat, 2) ?? "–"}</td><td class="n">${fx(s.eng, 2) ?? "–"}</td><td class="n">${s.turnover === null ? "–" : s.turnover + "%"}</td></tr>`).join("");
+
+  const T = L2.by_topic;
+  $("byTopic").innerHTML = bars(T.map(t => ({ label: t.label, value: t.index, sub: `${t.surveys} khảo sát · ${fmtInt(t.n)} phản hồi` })));
+  $("bySat").innerHTML = bars(T.filter(t => t.sat !== null).map(t => ({ label: t.label, value: t.sat })), { empty: "Chưa có câu hỏi về mức hài lòng trong phạm vi này." });
+  $("byEng").innerHTML = bars(T.filter(t => t.eng !== null).map(t => ({ label: t.label, value: t.eng })), { empty: "Chưa có câu hỏi về mức độ gắn kết trong phạm vi này." });
+  $("byTurn").innerHTML = bars(T.filter(t => t.turnover !== null).map(t => ({ label: t.label, value: t.turnover })), { max: 100, unit: "%", fmt: (v) => v, empty: "Chưa có câu hỏi về ý định nghỉ việc trong phạm vi này." });
+  $("byDept").innerHTML = L2.by_dept.length
+    ? bars(L2.by_dept.map(d => ({ label: d.name, value: d.index, sub: d.enough ? `${d.n} người` : `${d.n} người (dưới ${D.limits.min_group}: chưa đủ để so sánh)` })))
+    : '<p class="ov-na">Chưa có dữ liệu phòng ban (cần một câu hỏi chọn phòng ban/bộ phận trong khảo sát).</p>';
+  $("trend").innerHTML = trendSvg(L2.trend);
+
+  const li = (it, extra = "") => `<li><b>${esc(it.text)}</b> ${it.severity ? `<span class="badge ${it.severity === "cao" ? "closed" : ""}">${esc(sev[it.severity] || it.severity)}</span>` : ""}${extra}
+    <div class="src">${it.code ? esc(it.code) + " · " : ""}${esc(it.survey || "")} · do AI diễn giải, xem số liệu gốc trong kết quả khảo sát</div></li>`;
+  const list = (id, arr, msg) => { $(id).innerHTML = arr.length ? arr.map(it => li(it, it.kind ? ` <span class="badge">${esc(it.kind)}</span>` : it.dir ? ` <span class="badge">${esc(it.dir)} gắn kết</span>` : "")).join("") : `<li class="ov-na">${msg}</li>`; };
+  const risk = L3.risk;
+  $("aiNote").innerHTML = L3.surveys_with_analysis
+    ? `Tổng hợp từ <b>${L3.surveys_with_analysis}/${L3.surveys_total}</b> khảo sát đã được AI phân tích. Nguy cơ nghỉ việc theo AI: cao ${risk.cao} · trung bình ${risk.trung_binh} · thấp ${risk.thap} khảo sát. Đây là nhận định của AI, không phải số liệu thống kê.`
+    : `Chưa có khảo sát nào trong phạm vi này được AI phân tích. Mở một khảo sát → “Phân tích bằng AI” để tạo kết quả; Dashboard chỉ hiển thị kết quả đã lưu, không tự bịa.`;
+  list("aiIssues", L3.issues, "Chưa có dữ liệu.");
+  list("aiEng", L3.engagement, "Chưa có phân tích AI của khảo sát về gắn kết/hài lòng.");
+  list("aiLeave", L3.leave, "Chưa có phân tích AI của khảo sát về ý định nghỉ việc.");
+  list("aiRetain", L3.retain, "Chưa có dữ liệu.");
+  list("aiActions", L3.actions, "Chưa có dữ liệu.");
+}
+
+function trendSvg(tr) {
+  if (!tr.length) return '<p class="ov-na">Chưa có phản hồi trong khoảng thời gian này.</p>';
+  const W = 460, H = 200, P = { l: 34, r: 12, t: 12, b: 28 };
+  const x = (i) => P.l + (tr.length === 1 ? (W - P.l - P.r) / 2 : i * (W - P.l - P.r) / (tr.length - 1));
+  const y = (v) => P.t + (H - P.t - P.b) * (1 - (v - 1) / 4);
+  const pts = tr.map((t, i) => `${x(i)},${y(t.index)}`).join(" ");
+  return `<svg viewBox="0 0 ${W} ${H}" style="width:100%;height:auto" role="img" aria-label="Xu hướng điểm chung theo tháng">
+    ${[1, 2, 3, 4, 5].map(v => `<line x1="${P.l}" x2="${W - P.r}" y1="${y(v)}" y2="${y(v)}" stroke="#e6e8ee"/><text x="${P.l - 6}" y="${y(v) + 4}" font-size="10" text-anchor="end" fill="#6b7280">${v}</text>`).join("")}
+    ${tr.length > 1 ? `<polyline points="${pts}" fill="none" stroke="#f26b1d" stroke-width="2.5"/>` : ""}
+    ${tr.map((t, i) => `<circle cx="${x(i)}" cy="${y(t.index)}" r="4" fill="#f26b1d"><title>${t.month}: ${fx(t.index, 2)}/5 (${t.n} người)</title></circle>
+      <text x="${x(i)}" y="${H - 8}" font-size="10" text-anchor="middle" fill="#6b7280">${t.month.slice(5)}/${t.month.slice(2, 4)}</text>`).join("")}
+  </svg><div class="ov-sub">${tr.map(t => `${t.month}: ${fx(t.index, 2)} (${t.n})`).join(" · ")}</div>`;
+}
+
+const FIELDS = ["fField", "fTopic", "fCode", "fDept", "fAud", "fFrom", "fTo"];
+function query() {
+  const p = new URLSearchParams();
+  for (const [k, id] of [["field", "fField"], ["topic", "fTopic"], ["code", "fCode"], ["dept", "fDept"], ["audience", "fAud"], ["from", "fFrom"], ["to", "fTo"]]) if ($(id).value) p.set(k, $(id).value);
+  return p.toString();
+}
+let seq = 0;
+async function load() {
+  const my = ++seq;
+  $("err").textContent = ""; $("loading").classList.remove("hidden");
+  for (const t of ["l1", "l2", "l3"]) $(`tab-${t}`).classList.add("hidden");
+  $("empty").classList.add("hidden");
+  try {
+    const d = await api(`/api/dashboard?${query()}`);
+    if (my !== seq) return;
+    D = d;
+    // Danh sach phong ban / doi tuong lay tu du lieu that; giu lua chon hien tai
+    const keep = (id, arr) => { const cur = $(id).value; $(id).innerHTML = `<option value="">Tất cả</option>` + arr.map(v => `<option>${esc(v)}</option>`).join(""); $(id).value = arr.includes(cur) ? cur : ""; };
+    keep("fDept", D.options.departments); keep("fAud", D.options.audiences);
+    render();
+  } catch (e) { if (my === seq) $("err").textContent = e.message; }
+  finally { if (my === seq) $("loading").classList.add("hidden"); }
+}
+
+(async () => {
+  await initPage({ active: "overview", requireLogin: true, sidebar: "overview" });
+  try {
+    TAX = await api("/api/taxonomy");
+    $("fField").innerHTML = `<option value="">Tất cả</option>` + TAX.map(f => `<option value="${esc(f.key)}">${esc(f.label)}</option>`).join("");
+    const drawTopics = () => { const f = $("fField").value; $("fTopic").innerHTML = `<option value="">Tất cả</option>` +
+      TAX.filter(x => !f || x.key === f).flatMap(x => x.topics).map(t => `<option value="${esc(t.key)}">${esc(t.label)} (${esc(t.code)})</option>`).join(""); };
+    drawTopics();
+    $("fField").onchange = () => { drawTopics(); load(); };
+  } catch (e) { $("err").textContent = e.message; }
+  let timer;
+  for (const id of FIELDS.slice(1)) $(id).addEventListener(id === "fCode" ? "input" : "change", () => { clearTimeout(timer); timer = setTimeout(load, id === "fCode" ? 400 : 0); });
+  $("btnReset").onclick = () => { for (const id of FIELDS) $(id).value = ""; $("fField").onchange(); };
+  document.querySelector(".stab").onclick = (e) => {
+    const b = e.target.closest("button[data-tab]"); if (!b) return;
+    tab = b.dataset.tab;
+    document.querySelectorAll(".stab button").forEach(x => x.classList.toggle("active", x === b));
+    if (D) render();
+  };
+  load();
+})();
+</script>
+</body>
+</html>

@@ -1,12 +1,45 @@
 // Kiem tra du lieu khao sat do nguoi dung gui len (khong tin du lieu tu trinh duyet).
 import { HttpError } from "./http.js";
 
-// Chu de nhan su (nen tang khao sat nhan vien). "khac" = khong thuoc nhom nhan su nao.
-export const TOPICS = {
-  tuyen_dung: "Tuyển dụng & hội nhập", gan_ket: "Gắn kết", dai_ngo: "Đãi ngộ & phát triển",
-  quan_ly: "Quản lý & đội nhóm", suc_khoe: "Sức khỏe & cân bằng", nghi_viec: "Nguy cơ nghỉ việc", khac: "Khác",
-};
-export const isHrTopic = (t) => !!TOPICS[t] && t !== "khac";
+// Danh muc linh vuc -> chu de. Du lieu that nam trong D1 (bang fields, topics); day la ban mac dinh de nap vao DB lan dau
+// va de cac ham dong bo dung duoc truoc khi DB duoc doc. TOPICS/TOPIC_INFO/FIELDS duoc cap nhat tai cho (setTaxonomy).
+export const SEED_FIELDS = [
+  { key: "hr", code: "HR", label: "HR – Nhân sự" },
+  { key: "khac", code: "GEN", label: "Khác" },
+];
+export const SEED_TOPICS = [
+  { key: "hai_long", field: "hr", code: "SAT", label: "Mức độ hài lòng trong công việc" },
+  { key: "moi_truong", field: "hr", code: "WEN", label: "Môi trường làm việc & quan hệ đồng nghiệp" },
+  { key: "gan_ket", field: "hr", code: "COM", label: "Sự gắn kết với tổ chức" },
+  { key: "phat_trien", field: "hr", code: "CAR", label: "Cơ hội phát triển & thăng tiến" },
+  { key: "luong_thuong", field: "hr", code: "COB", label: "Lương thưởng & phúc lợi" },
+  { key: "can_bang", field: "hr", code: "WLB", label: "Cân bằng công việc & cuộc sống" },
+  { key: "nghi_viec", field: "hr", code: "RET", label: "Ý định nghỉ việc & khả năng giữ chân" },
+  { key: "tuyen_dung", field: "hr", code: "HIR", label: "Tuyển dụng & hội nhập" },
+  { key: "quan_ly", field: "hr", code: "MGT", label: "Quản lý & đội nhóm" },
+  // Chu de cu (truoc khi co danh muc): giu de khao sat cu van hien dung nhan, khong cho chon cho khao sat moi
+  { key: "dai_ngo", field: "hr", code: "BEN", label: "Đãi ngộ & phát triển (cũ)", active: false },
+  { key: "suc_khoe", field: "hr", code: "HLT", label: "Sức khỏe & cân bằng (cũ)", active: false },
+  { key: "khac", field: "khac", code: "OTH", label: "Khác" },
+];
+export const TOPICS = {};      // key -> ten (moi chu de, ke ca chu de da an)
+export const TOPIC_INFO = {};  // key -> { field, field_label, code, label, active }
+export const FIELDS = {};      // key -> { code, label, active, topics: [key] }
+export function setTaxonomy(fields, topics) {
+  for (const o of [TOPICS, TOPIC_INFO, FIELDS]) for (const k of Object.keys(o)) delete o[k];
+  for (const f of fields) FIELDS[f.key] = { code: f.code, label: f.label, active: f.active !== 0 && f.active !== false, topics: [] };
+  for (const t of topics) {
+    const field = t.field_key ?? t.field;
+    TOPICS[t.key] = t.label;
+    TOPIC_INFO[t.key] = { field, field_label: FIELDS[field]?.label || "", code: t.code, label: t.label, active: t.active !== 0 && t.active !== false };
+    FIELDS[field]?.topics.push(t.key);
+  }
+}
+setTaxonomy(SEED_FIELDS, SEED_TOPICS);
+export const isActiveTopic = (t) => !!TOPIC_INFO[t]?.active && FIELDS[TOPIC_INFO[t].field]?.active !== false;
+export const activeTopics = () => Object.fromEntries(Object.entries(TOPICS).filter(([k]) => isActiveTopic(k)));
+// Phan tich danh rieng cho nhan su (nguy co nghi viec, viec nen lam ngay...) chi ap dung cho linh vuc HR
+export const isHrTopic = (t) => TOPIC_INFO[t]?.field === "hr";
 
 export const QTYPES = ["single_choice", "multiple_choice", "dropdown", "scale", "rating", "nps", "open_text"];
 export const CHOICE_TYPES = ["single_choice", "multiple_choice", "dropdown"];
@@ -18,6 +51,14 @@ const str = (v, max) => String(v ?? "").replace(/\s+/g, " ").trim().slice(0, max
 // Bo dau tieng Viet + chu thuong -> tim "cang tin" ra "Căng tin"
 export const searchNorm = (t) => String(t || "").normalize("NFD").replace(/[̀-ͯ]/g, "")
   .replace(/đ/g, "d").replace(/Đ/g, "D").toLowerCase().replace(/\s+/g, " ").trim();
+
+// Nhan chi so HR cua cau hoi. Cau chua gan nhan thi he thong tu nhan dang theo noi dung (xem metrics.js).
+export const METRICS = {
+  sat: "Hài lòng", eng: "Gắn kết", turnover: "Ý định nghỉ việc", env: "Môi trường & đồng nghiệp", career: "Phát triển & thăng tiến",
+  comp: "Lương thưởng & phúc lợi", wlb: "Cân bằng công việc – cuộc sống", demo: "Phân nhóm người trả lời", none: "Không tính vào chỉ số",
+};
+// Cau co the dao chieu: cau cho diem (thang/sao/NPS) va cau chon 1 (dung cho y dinh nghi viec)
+export const REVERSIBLE = ["scale", "rating", "nps", "single_choice", "dropdown"];
 
 export function validateQuestions(input) {
   if (!Array.isArray(input)) throw new HttpError(400, "Danh sách câu hỏi không hợp lệ.");
@@ -44,6 +85,11 @@ export function validateQuestions(input) {
       const s = Array.isArray(q.scale) ? q.scale : [];
       item.scale = [str(s[0], 60) || "Rất thấp", str(s[1], 60) || "Rất cao"];
     }
+    if (METRICS[q.metric]) {                       // nhan chi so do nguoi tao hoac AI gan
+      item.metric = q.metric;
+      item.label_by = q.label_by === "ai" ? "ai" : "owner";
+      if (q.reverse && REVERSIBLE.includes(type) && q.metric !== "demo" && q.metric !== "none") item.reverse = true; // cau dao chieu (phat bieu tieu cuc)
+    }
     return item;
   });
 }
@@ -58,15 +104,32 @@ export function assertPublishable(s) {
   });
 }
 
+// "YYYY-MM-DD" (gio Viet Nam) -> giay Unix; rong -> null
+export function dayToTs(v, label = "Ngày") {
+  if (v === null || v === undefined || v === "") return null;
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(String(v))) throw new HttpError(400, `${label} không hợp lệ.`);
+  const t = Date.parse(`${v}T00:00:00+07:00`);
+  if (!Number.isFinite(t)) throw new HttpError(400, `${label} không hợp lệ.`);
+  return Math.floor(t / 1000);
+}
+
 export function validateMeta(b) {
   const out = {};
   if ("title" in b) out.title = str(b.title, LIMITS.title);
   if ("description" in b) out.description = String(b.description ?? "").trim().slice(0, LIMITS.description);
-  if ("topic" in b) out.topic = TOPICS[b.topic] ? b.topic : "khac";
+  if ("topic" in b) out.topic = TOPICS[b.topic] ? b.topic : "khac"; // chu de da an van hop le (giu khao sat cu); chon chu de moi chi liet ke chu de dang dung
   if ("visibility" in b) out.visibility = b.visibility === "link" ? "link" : "public";
   if ("anonymous" in b) out.anonymous = b.anonymous ? 1 : 0;
   if ("purpose" in b) out.purpose = str(b.purpose, 1000);
   if ("decision" in b) out.decision = str(b.decision, 500);
+  if ("audience" in b) out.audience = str(b.audience, 200);
+  if ("department" in b) out.department = str(b.department, 100);
+  if ("starts_at" in b) out.starts_at = dayToTs(b.starts_at, "Ngày bắt đầu");
+  if ("invited" in b) {
+    const n = b.invited === null || b.invited === "" ? null : Number(b.invited);
+    if (n !== null && (!Number.isInteger(n) || n < 1 || n > 1000000)) throw new HttpError(400, "Số người được mời phải là số nguyên từ 1 đến 1.000.000.");
+    out.invited = n;
+  }
   if ("questions" in b) out.questions = validateQuestions(b.questions);
   return out;
 }
