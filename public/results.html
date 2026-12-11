@@ -98,7 +98,7 @@ const FILTERABLE = ["single_choice", "multiple_choice", "dropdown", "scale", "ra
 const chartMode = {}; // kieu bieu do tung cau: h (thanh ngang) | v (cot doc)
 
 // ------------------------------------------------------------- tom tat cau hoi ----
-let lastStats = null;
+let lastStats = null, showAllQ = false;
 function renderStats() {
   const r = lastStats;
   $("kpis").innerHTML = `<div class="stat"><div class="label">Tổng câu trả lời</div><div class="kpi">${fmtInt(r.total)}</div></div>` +
@@ -106,14 +106,18 @@ function renderStats() {
     `<div class="stat"><div class="label">Thời gian làm bài TB</div><div class="kpi" style="font-size:1.35rem;padding:.35rem 0">${r.avg_duration ? fmtDuration(r.avg_duration) : "–"}</div></div>` +
     `<div class="stat"><div class="label">Số câu hỏi</div><div class="kpi">${S.questions.length}</div></div>`;
   $("fClear").classList.toggle("hidden", !r.filter && !r.range);
-  $("stats").innerHTML = r.n ? r.stats.map((st, i) => `<div class="qc">
+  // Dang loc theo mot cau tra loi: chi hien cau duoc loc (co nut xem them cac cau con lai)
+  const only = r.filter && !showAllQ ? $("fq").value : "";
+  const note = only && r.n ? `<p class="muted" style="margin:0 0 .8rem">Chỉ hiển thị câu đang lọc. <a href="#" id="showAllQ">Xem cả các câu khác của ${fmtInt(r.n)} người này</a></p>` : "";
+  $("stats").innerHTML = note + (r.n ? r.stats.map((st, i) => only && st.id !== only ? "" : `<div class="qc">
       <div class="qh"><small>Câu ${i + 1} · ${TYPE_LABEL[st.type]} · ${st.answered} phản hồi</small>
         ${st.type === "open_text" ? "" : `<select data-ct="${st.id}" aria-label="Kiểu biểu đồ"><option value="h">Thanh ngang</option>
           <option value="v" ${chartMode[st.id] === "v" ? "selected" : ""}>Cột dọc</option></select>`}</div>
       <h3>${esc(st.question)}</h3>${renderStat(st, chartMode[st.id] || "h")}</div>`).join("")
     : `<div class="card empty"><div class="ico">!</div><p>${r.total ? "Không có câu trả lời nào khớp bộ lọc."
-        : "Chưa có câu trả lời nào. Hãy gửi link khảo sát cho mọi người."}</p>${r.total ? "" : `<a class="btn" href="/share?id=${id}">Lấy link khảo sát</a>`}</div>`;
+        : "Chưa có câu trả lời nào. Hãy gửi link khảo sát cho mọi người."}</p>${r.total ? "" : `<a class="btn" href="/share?id=${id}">Lấy link khảo sát</a>`}</div>`);
 }
+$("stats").addEventListener("click", (e) => { if (e.target.id === "showAllQ") { e.preventDefault(); showAllQ = true; renderStats(); } });
 $("stats").addEventListener("change", (e) => {
   const sel = e.target.closest("select[data-ct]"); if (!sel) return;
   chartMode[sel.dataset.ct] = sel.value; renderStats();
@@ -124,6 +128,7 @@ async function loadStats() {
   if (fq && fv) { p.set("fq", fq); p.set("fv", fv); }
   if ($("fFrom").value) p.set("from", $("fFrom").value);
   if ($("fTo").value) p.set("to", $("fTo").value);
+  showAllQ = false;
   lastStats = await api(`/api/surveys/${id}/results` + (p.toString() ? `?${p}` : ""));
   renderStats();
   renderIx();
