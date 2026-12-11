@@ -122,3 +122,16 @@ CREATE UNIQUE INDEX IF NOT EXISTS idx_users_google ON users (google_sub) WHERE g
 CREATE UNIQUE INDEX IF NOT EXISTS idx_users_username ON users (username) WHERE username IS NOT NULL;
 
 CREATE UNIQUE INDEX IF NOT EXISTS idx_users_fbhub ON users (fb_hub) WHERE fb_hub IS NOT NULL;
+
+-- Danh muc linh vuc / chu de va ma khao sat (them o phien ban co phan loai)
+CREATE TABLE IF NOT EXISTS fields (key TEXT PRIMARY KEY, code TEXT NOT NULL UNIQUE, label TEXT NOT NULL, sort INTEGER NOT NULL DEFAULT 0, active INTEGER NOT NULL DEFAULT 1, builtin INTEGER NOT NULL DEFAULT 0);
+CREATE TABLE IF NOT EXISTS topics (key TEXT PRIMARY KEY, field_key TEXT NOT NULL, code TEXT NOT NULL, label TEXT NOT NULL, sort INTEGER NOT NULL DEFAULT 0, active INTEGER NOT NULL DEFAULT 1, builtin INTEGER NOT NULL DEFAULT 0, UNIQUE (field_key, code));
+CREATE TABLE IF NOT EXISTS code_counters (prefix TEXT PRIMARY KEY, n INTEGER NOT NULL);
+-- Cot them cho bang surveys (app tu ALTER neu thieu; neu tao tay thi chay cac dong nay):
+-- ALTER TABLE surveys ADD COLUMN code TEXT;
+-- ALTER TABLE surveys ADD COLUMN audience TEXT;
+-- ALTER TABLE surveys ADD COLUMN department TEXT;
+-- ALTER TABLE surveys ADD COLUMN starts_at INTEGER;
+-- ALTER TABLE surveys ADD COLUMN invited INTEGER;
+-- CREATE INDEX IF NOT EXISTS idx_surveys_code ON surveys (code);
+-- Du lieu mac dinh (linh vuc HR + chu de) va ma cho khao sat cu duoc app tu nap o lan chay dau tien.

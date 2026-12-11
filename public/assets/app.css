@@ -59,6 +59,8 @@ textarea { min-height: 80px; resize: vertical; }
 .badge.draft { background: #ebeef2; color: #555; }
 .badge.published { background: var(--ok-soft); color: var(--ok); }
 .badge.closed { background: var(--bad-soft); color: var(--bad); }
+.badge.archived { background: #e8e4f3; color: #5b4b8a; }
+.badge.code { background: #eef3ff; color: #2f4fa0; font-family: ui-monospace, Menlo, Consolas, monospace; letter-spacing: .02em; }
 .badge.warn, .badge.anon { background: var(--warn-soft); color: var(--warn); }
 .badge.hot { background: var(--o-soft); color: var(--oh); }
 .code { font: 600 .72rem ui-monospace, monospace; padding: .1rem .4rem; border-radius: 5px; background: #e8edf3; color: var(--ink); margin-right: .4rem; }
@@ -97,6 +99,8 @@ td input[type=number] { width: 80px; padding: .3rem .5rem; }
   position: sticky; top: 0; z-index: 30; }
 .logo { display: flex; align-items: center; gap: .5rem; font-size: 1.15rem; font-weight: 700; color: var(--b); text-decoration: none; white-space: nowrap; }
 .logo i { width: 28px; height: 28px; border-radius: 8px; background: linear-gradient(135deg, var(--o) 0 50%, var(--b) 50%); flex: none; }
+.ab .ar .btn { white-space: nowrap; }
+.ab { gap: 1rem; }
 .tn { padding: 1.1rem .1rem; color: var(--ink); font-weight: 600; text-decoration: none; border-bottom: 3px solid transparent; font-size: .95rem; white-space: nowrap; }
 .tn:hover { color: var(--b); }
 .tn.on { border-bottom-color: var(--o); color: var(--bd); }

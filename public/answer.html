@@ -71,6 +71,7 @@ function renderSurvey() {
   $("topic").textContent = S.topic_label;
   $("anonBadge").innerHTML = S.anonymous ? '<span class="badge anon">Ẩn danh</span>' : "";
   $("title").textContent = S.title;
+  if (S.code) $("title").insertAdjacentHTML("beforebegin", `<div><span class="badge code" title="Mã khảo sát">${esc(S.code)}</span></div>`);
   $("description").textContent = S.description;
   $("owner").textContent = `Người tạo: ${S.owner_name} · ${S.questions.length} câu hỏi`;
   if (S.closes_at && S.status === "published") {
@@ -131,6 +132,9 @@ $("btnSendReport").onclick = () => busy($("btnSendReport"), "Đang gửi…", as
     $("submitRow").innerHTML = `<a class="btn ghost" href="/edit?id=${id}">← Quay lại soạn</a>`;
     return;
   }
+  if (S.status === "archived") {
+    return show("🗄️", "Khảo sát đã được lưu trữ", "Khảo sát này không còn nhận câu trả lời.", `<a class="btn ghost" href="/">Tìm khảo sát khác</a>`);
+  }
   if (S.status === "closed") {
     return show("🔒", "Khảo sát đã đóng", S.successor ? "Khảo sát này đã có phiên bản mới." : "Khảo sát không còn nhận câu trả lời. Cảm ơn bạn đã quan tâm.",
       (S.successor ? `<a class="btn" href="/s/${S.successor}">Đến phiên bản mới</a>` : "") + `<a class="btn ghost" href="/">Tìm khảo sát khác</a>`);
@@ -141,6 +145,9 @@ $("btnSendReport").onclick = () => busy($("btnSendReport"), "Đang gửi…", as
     $("previewNote").classList.remove("hidden");
     $("submitRow").innerHTML = `<a class="btn" href="/results?id=${id}">Xem kết quả</a>`;
     return;
+  }
+  if (S.starts_at && S.starts_at > Date.now() / 1000) {
+    return show("⏳", "Khảo sát chưa mở", `Khảo sát bắt đầu nhận trả lời từ ngày ${fmtDate(S.starts_at)}. Vui lòng quay lại sau.`, `<a class="btn ghost" href="/">Tìm khảo sát khác</a>`);
   }
   if (v.answered) return show("✓", "Bạn đã trả lời khảo sát này", "Cảm ơn bạn đã tham gia!", `<a class="btn" href="/">Tìm khảo sát khác</a>`);
   renderSurvey();

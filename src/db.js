@@ -1,3 +1,4 @@
+import { seedTaxonomy, backfillCodes } from "./taxonomy.js";
 // Cau truc co so du lieu (D1 / SQLite). App tu tao bang khi chay lan dau.
 export const SCHEMA = [
   `CREATE TABLE IF NOT EXISTS users (
@@ -62,6 +63,14 @@ export const SCHEMA = [
      user_id INTEGER NOT NULL, day TEXT NOT NULL, kind TEXT NOT NULL,
      count INTEGER NOT NULL DEFAULT 0, tokens INTEGER NOT NULL DEFAULT 0,
      PRIMARY KEY (user_id, day, kind))`,
+  `CREATE TABLE IF NOT EXISTS fields (
+     key TEXT PRIMARY KEY, code TEXT NOT NULL UNIQUE, label TEXT NOT NULL,
+     sort INTEGER NOT NULL DEFAULT 0, active INTEGER NOT NULL DEFAULT 1, builtin INTEGER NOT NULL DEFAULT 0)`,
+  `CREATE TABLE IF NOT EXISTS topics (
+     key TEXT PRIMARY KEY, field_key TEXT NOT NULL, code TEXT NOT NULL, label TEXT NOT NULL,
+     sort INTEGER NOT NULL DEFAULT 0, active INTEGER NOT NULL DEFAULT 1, builtin INTEGER NOT NULL DEFAULT 0,
+     UNIQUE (field_key, code))`,
+  `CREATE TABLE IF NOT EXISTS code_counters (prefix TEXT PRIMARY KEY, n INTEGER NOT NULL)`,
   `CREATE TABLE IF NOT EXISTS hits (key TEXT NOT NULL, ts INTEGER NOT NULL)`,
   `CREATE INDEX IF NOT EXISTS idx_hits ON hits (key, ts)`,
   `CREATE TABLE IF NOT EXISTS kv (key TEXT PRIMARY KEY, value TEXT NOT NULL)`,
@@ -105,12 +114,16 @@ const COLUMNS = {
     ["username", "TEXT"],   // ten dang nhap (tai khoan do admin tao), phan biet hoa thuong
     ["role", "TEXT"]],      // admin | hr | NULL (nguoi dung thuong)
   responses: [["duration", "INTEGER"]], // thoi gian lam bai (giay)
-  surveys: [["closes_at", "INTEGER"]],   // han chot: qua thoi diem nay khao sat tu dong
+  surveys: [["closes_at", "INTEGER"],   // han chot: qua thoi diem nay khao sat tu dong
+    ["code", "TEXT"],                     // ma khao sat HR-RET-001 (cac phien ban cung root_id dung chung 1 ma)
+    ["audience", "TEXT"], ["department", "TEXT"],
+    ["starts_at", "INTEGER"],             // ngay bat dau nhan tra loi (NULL = ngay dang)
+    ["invited", "INTEGER"]],              // so nguoi duoc moi -> ty le phan hoi
   sessions: [["via", "TEXT"]],           // cach dang nhap: password | google
 };
 
 let ready = false;
-export async function ensureSchema(db, topicKeys) {
+export async function ensureSchema(db) {
   if (ready) return;
   await db.batch(SCHEMA.map(sql => db.prepare(sql)));
   const alters = [];
@@ -122,8 +135,11 @@ export async function ensureSchema(db, topicKeys) {
   alters.push(db.prepare("CREATE UNIQUE INDEX IF NOT EXISTS idx_users_google ON users (google_sub) WHERE google_sub IS NOT NULL"));
   alters.push(db.prepare("CREATE UNIQUE INDEX IF NOT EXISTS idx_users_username ON users (username) WHERE username IS NOT NULL"));
   alters.push(db.prepare("CREATE UNIQUE INDEX IF NOT EXISTS idx_users_fbhub ON users (fb_hub) WHERE fb_hub IS NOT NULL"));
-  // Chu de cu (truoc khi chuyen sang nhan su) -> "Khac"
-  if (topicKeys) alters.push(db.prepare(`UPDATE surveys SET topic = 'khac' WHERE topic NOT IN (${topicKeys.map(() => "?").join(",")})`).bind(...topicKeys));
+  alters.push(db.prepare("CREATE INDEX IF NOT EXISTS idx_surveys_code ON surveys (code)"));
   await db.batch(alters);
+  await seedTaxonomy(db);
+  // Chu de khong con trong danh muc -> "Khac" (khong xoa khao sat)
+  await db.prepare("UPDATE surveys SET topic = 'khac' WHERE topic NOT IN (SELECT key FROM topics)").run();
+  await backfillCodes(db);
   ready = true;
 }

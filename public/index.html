@@ -15,13 +15,14 @@
   <p class="lead">Tạo khảo sát nhân sự từ thư viện mẫu hoặc để AI gợi ý câu hỏi. Khi có câu trả lời, AI nhóm ý kiến, tóm tắt vấn đề và chỉ ra nguy cơ nghỉ việc.</p>
   <div class="actions" style="justify-content:center" id="cta"></div>
   <form class="search-box" id="searchForm" role="search">
-    <input type="search" id="q" placeholder="Tìm khảo sát đang mở… (không cần gõ dấu)" aria-label="Từ khóa">
+    <input type="search" id="q" placeholder="Tìm theo tên hoặc mã khảo sát (vd. HR-RET-001)… không cần gõ dấu" aria-label="Từ khóa">
     <button>Tìm</button>
   </form>
 </section>
 
 <main class="wrap">
   <div class="row" style="margin-top:.4rem">
+    <select id="fieldSel" style="width:auto" aria-label="Lĩnh vực"><option value="">Mọi lĩnh vực</option></select>
     <div class="chips" id="topics" style="flex:1"></div>
     <select id="sort" style="width:auto" aria-label="Sắp xếp">
       <option value="new">Mới nhất</option>
@@ -66,17 +67,17 @@
 </footer>
 <script src="/assets/app.js"></script>
 <script>
-let page = 0, topic = "";
+let page = 0, topic = "", field = "", TAX = [];
 
 async function search(reset = true) {
   if (reset) { page = 0; $("results").innerHTML = ""; }
   $("err").textContent = "";
   try {
-    const p = new URLSearchParams({ q: $("q").value, topic, sort: $("sort").value, page });
+    const p = new URLSearchParams({ q: $("q").value, topic, field, sort: $("sort").value, page });
     const r = await api(`/api/search?${p}`);
     $("results").insertAdjacentHTML("beforeend", r.items.map(s => `
       <a class="scard" href="/s/${s.id}">
-        <div class="row"><span class="badge">${esc(s.topic_label)}</span>${s.answered ? '<span class="badge published">Đã trả lời</span>' : ""}${s.anonymous ? '<span class="badge anon">Ẩn danh</span>' : ""}</div>
+        <div class="row">${s.code ? `<span class="badge code">${esc(s.code)}</span>` : ""}<span class="badge">${esc(s.topic_label)}</span>${s.answered ? '<span class="badge published">Đã trả lời</span>' : ""}${s.anonymous ? '<span class="badge anon">Ẩn danh</span>' : ""}</div>
         <h4>${esc(s.title)}</h4>
         <p>${esc(s.description) || "<i>Không có mô tả</i>"}</p>
         <div class="muted">Bởi ${esc(s.owner_name)} · ${fmtInt(s.n)} lượt trả lời · ${fmtDate(s.published_at)}${s.closes_at ? ` · ⏰ ${fmtLeft(s.closes_at)}` : ""}</div>
@@ -91,9 +92,14 @@ async function search(reset = true) {
   $("cta").innerHTML = ME
     ? `<a class="btn" href="/create">+ Tạo khảo sát</a><a class="btn ol" href="/create?mode=tpl">Xem thư viện mẫu</a>`
     : `<a class="btn" href="/register">Bắt đầu miễn phí</a><a class="btn ol" href="/login">Đăng nhập</a>`;
-  const topics = await api("/api/topics");
-  $("topics").innerHTML = `<button class="chip active" data-t="">Tất cả</button>` +
-    Object.entries(topics).map(([k, v]) => `<button class="chip" data-t="${k}">${esc(v)}</button>`).join("");
+  TAX = await api("/api/taxonomy");
+  $("fieldSel").innerHTML = `<option value="">Mọi lĩnh vực</option>` + TAX.map(f => `<option value="${esc(f.key)}">${esc(f.label)}</option>`).join("");
+  const drawTopics = () => {
+    const list = TAX.filter(f => !field || f.key === field).flatMap(f => f.topics);
+    $("topics").innerHTML = `<button class="chip active" data-t="">Tất cả chủ đề</button>` + list.map(t => `<button class="chip" data-t="${esc(t.key)}">${esc(t.label)}</button>`).join("");
+  };
+  drawTopics();
+  $("fieldSel").onchange = () => { field = $("fieldSel").value; topic = ""; drawTopics(); search(); };
   $("topics").onclick = (e) => {
     const b = e.target.closest(".chip"); if (!b) return;
     topic = b.dataset.t;

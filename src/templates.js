@@ -81,7 +81,7 @@ const LIST = [
       agree("Tôi được ghi nhận khi làm tốt."),
       open("Có điều gì đang cản trở bạn trong công việc tháng này?"),
     ] },
-  { key: "hai_long", topic: "gan_ket", title: "Mức hài lòng với công việc",
+  { key: "hai_long", topic: "hai_long", title: "Mức hài lòng với công việc",
     description: "Đánh giá mức hài lòng về tính chất công việc, sự ghi nhận, quyền tự chủ và các yếu tố chưa hài lòng.",
     questions: [
       ...SEG3,
@@ -107,7 +107,7 @@ const LIST = [
     ] },
 
   // ----------------------------------------------- Dai ngo & phat trien ----
-  { key: "luong_thuong", topic: "dai_ngo", title: "Lương thưởng & phúc lợi",
+  { key: "luong_thuong", topic: "luong_thuong", title: "Lương thưởng & phúc lợi",
     description: "Mức lương có tương xứng và cạnh tranh không, cách tính có minh bạch không, phúc lợi nào quan trọng nhất.",
     questions: [
       ...SEG3,
@@ -118,7 +118,7 @@ const LIST = [
         "Làm việc linh hoạt / từ xa", "Ngày nghỉ phép", "Hỗ trợ đào tạo", "Du lịch / team building", "Hỗ trợ ăn trưa, đi lại"]),
       open("Bạn muốn công ty bổ sung hoặc điều chỉnh chế độ nào?"),
     ] },
-  { key: "phat_trien", topic: "dai_ngo", title: "Cơ hội phát triển & thăng tiến",
+  { key: "phat_trien", topic: "phat_trien", title: "Cơ hội phát triển & thăng tiến",
     description: "Nhân viên có thấy rõ lộ trình nghề nghiệp, được đào tạo và giao việc thử thách không.",
     questions: [
       ...SEG3,
@@ -130,7 +130,7 @@ const LIST = [
         "Kỹ năng mềm (giao tiếp, thuyết trình…)", "Ngoại ngữ", "Công nghệ, công cụ số"]),
       open("Điều gì sẽ giúp bạn phát triển nhanh hơn ở công ty?"),
     ] },
-  { key: "dao_tao", topic: "dai_ngo", title: "Đánh giá sau khóa đào tạo nội bộ",
+  { key: "dao_tao", topic: "phat_trien", title: "Đánh giá sau khóa đào tạo nội bộ",
     description: "Thu phản hồi ngay sau khóa học: nội dung, giảng viên, khả năng áp dụng và chủ đề muốn học tiếp.",
     questions: [
       seg.dept, seg.level,
@@ -177,7 +177,7 @@ const LIST = [
     ] },
 
   // ---------------------------------------------- Suc khoe & can bang ----
-  { key: "kiet_suc", topic: "suc_khoe", title: "Khối lượng công việc & nguy cơ kiệt sức",
+  { key: "kiet_suc", topic: "can_bang", title: "Khối lượng công việc & nguy cơ kiệt sức",
     description: "Phát hiện sớm tình trạng quá tải: giờ làm thêm, mức căng thẳng, dấu hiệu kiệt sức và nguyên nhân.",
     questions: [
       ...SEG3,
@@ -190,7 +190,7 @@ const LIST = [
         "Thiếu nhân sự", "Áp lực từ quản lý", "Mâu thuẫn với đồng nghiệp"]),
       open("Công ty có thể làm gì để giảm áp lực cho bạn?"),
     ] },
-  { key: "can_bang", topic: "suc_khoe", title: "Cân bằng công việc – cuộc sống",
+  { key: "can_bang", topic: "can_bang", title: "Cân bằng công việc – cuộc sống",
     description: "Nhân viên có đủ thời gian cho bản thân, gia đình và mong muốn hình thức làm việc nào.",
     questions: [
       ...SEG3,
@@ -200,7 +200,7 @@ const LIST = [
       single("Hình thức làm việc bạn mong muốn nhất?", ["Toàn thời gian tại văn phòng", "Kết hợp văn phòng và từ xa", "Làm từ xa hoàn toàn", "Không quan trọng"]),
       open("Chính sách nào sẽ giúp bạn cân bằng tốt hơn?"),
     ] },
-  { key: "moi_truong", topic: "suc_khoe", title: "Môi trường & điều kiện làm việc",
+  { key: "moi_truong", topic: "moi_truong", title: "Môi trường & điều kiện làm việc",
     description: "Đánh giá không gian, công cụ, thiết bị và sự an toàn nơi làm việc.",
     questions: [
       ...SEG3,
@@ -250,7 +250,7 @@ const LIST = [
         "Trao đổi riêng với quản lý", "Thời gian thích nghi", "Không cần hỗ trợ thêm"]),
       open("Bạn có băn khoăn hay đề xuất gì về sự thay đổi này?"),
     ] },
-  { key: "van_hoa", topic: "nghi_viec", title: "Văn hóa công ty",
+  { key: "van_hoa", topic: "gan_ket", title: "Văn hóa công ty",
     description: "Nhân viên mô tả văn hóa hiện tại, điều muốn giữ và điều muốn thay đổi. Văn hóa không phù hợp là lý do nghỉ việc phổ biến.",
     questions: [
       ...SEG3,

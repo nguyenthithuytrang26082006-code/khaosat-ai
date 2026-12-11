@@ -16,6 +16,7 @@
     <button class="active" data-tab="overview">Tổng quan</button>
     <button data-tab="users">Người dùng</button>
     <button data-tab="surveys">Khảo sát</button>
+    <button data-tab="taxo">Danh mục</button>
     <button data-tab="reports">Báo cáo vi phạm <span id="repCount"></span></button>
   </div>
 
@@ -51,13 +52,27 @@
     <div class="card">
       <form class="row" id="surveySearch">
         <input type="search" id="sq" placeholder="Tìm theo tiêu đề / mô tả" style="flex:1">
-        <select id="sstatus" style="width:auto"><option value="">Mọi trạng thái</option><option value="draft">Nháp</option><option value="published">Đang nhận</option><option value="closed">Đã đóng</option></select>
+        <select id="sstatus" style="width:auto"><option value="">Mọi trạng thái</option><option value="draft">Nháp</option><option value="published">Đang nhận</option><option value="archived">Đã lưu trữ</option><option value="closed">Đã đóng</option></select>
         <button>Tìm</button>
       </form>
       <div class="tbl-wrap"><table>
         <thead><tr><th>Khảo sát</th><th>Người tạo</th><th>Trạng thái</th><th class="n">Trả lời</th><th class="n">Báo cáo</th><th></th></tr></thead>
         <tbody id="surveys"></tbody>
       </table></div>
+    </div>
+  </section>
+
+  <section id="tab-taxo" class="hidden">
+    <div class="card">
+      <h2>Lĩnh vực và chủ đề khảo sát</h2>
+      <p class="muted">Mỗi khảo sát thuộc một chủ đề, mỗi chủ đề thuộc một lĩnh vực. Mã khảo sát có dạng <b>MÃ-LĨNH-VỰC – MÃ-CHỦ-ĐỀ – SỐ</b> (vd. HR-RET-001). Mã của lĩnh vực/chủ đề <b>không đổi được</b> sau khi tạo để mã khảo sát cũ luôn đúng. Chủ đề đang có khảo sát chỉ ẩn được, không xóa được.</p>
+      <div class="err" id="txErr"></div>
+      <form class="row" id="newField" style="margin:.6rem 0">
+        <input type="text" id="fLabel" placeholder="Tên lĩnh vực mới (vd. Tài chính)" maxlength="80" style="flex:2;min-width:180px" required>
+        <input type="text" id="fCode" placeholder="Mã (vd. FIN)" maxlength="6" style="flex:1;min-width:90px;text-transform:uppercase" required>
+        <button>+ Thêm lĩnh vực</button>
+      </form>
+      <div id="taxo"></div>
     </div>
   </section>
 
@@ -149,8 +164,8 @@ $("newHr").onsubmit = (e) => {
 async function loadSurveys() {
   const list = await api(`/api/admin/surveys?q=${encodeURIComponent($("sq").value)}&status=${$("sstatus").value}`);
   $("surveys").innerHTML = list.map(s => `<tr data-s="${s.id}" data-title="${esc(s.title)}" data-n="${s.n}">
-    <td>${s.status === "draft" ? esc(s.title || "(Chưa có tiêu đề)") : `<a href="/share?id=${s.id}">${esc(s.title)}</a>`}
-      <div class="muted">${s.visibility === "public" ? "Công khai" : "Chỉ ai có link"}${s.hidden ? ' · <span style="color:var(--bad)">Đã ẩn khỏi tìm kiếm</span>' : ""}</div></td>
+    <td>${s.code ? `<span class="badge code">${esc(s.code)}</span> ` : ""}${s.status === "draft" ? esc(s.title || "(Chưa có tiêu đề)") : `<a href="/share?id=${s.id}">${esc(s.title)}</a>`}
+      <div class="muted">${esc(s.topic_label || "")} · ${s.visibility === "public" ? "Công khai" : "Chỉ ai có link"}${s.hidden ? ' · <span style="color:var(--bad)">Đã ẩn khỏi tìm kiếm</span>' : ""}</div></td>
     <td>${esc(s.owner_name)}<div class="muted">${esc(s.owner_email)}</div></td>
     <td>${statusBadge(s.status)}</td><td class="n">${s.n}</td><td class="n">${s.reports ? `<span class="badge closed">${s.reports}</span>` : 0}</td>
     <td class="n"><button class="small ghost" data-hide="${s.hidden ? 0 : 1}">${s.hidden ? "Bỏ ẩn" : "Ẩn"}</button>
@@ -197,7 +212,49 @@ $("reports").addEventListener("click", async (e) => {
   } catch (err) { fail(err); }
 });
 
-const loaders = { overview: loadOverview, users: loadUsers, surveys: loadSurveys, reports: loadReports };
+// ---- Danh muc linh vuc / chu de ----
+let TAXO = null;
+async function loadTaxo() {
+  TAXO = await api("/api/admin/taxonomy");
+  $("taxo").innerHTML = TAXO.fields.map(f => {
+    const ts = TAXO.topics.filter(t => t.field_key === f.key);
+    return `<div class="card" style="margin:.8rem 0;padding:.9rem" data-f="${esc(f.key)}">
+      <div class="row"><b style="flex:1">${esc(f.label)} <span class="badge code">${esc(f.code)}</span>${f.active ? "" : ' <span class="badge closed">Đã ẩn</span>'}</b>
+        <button class="small ghost" data-fren>Đổi tên</button>
+        <button class="small ghost" data-fact="${f.active ? 0 : 1}">${f.active ? "Ẩn" : "Hiện"}</button>
+        ${f.builtin ? "" : '<button class="small danger" data-fdel>Xóa</button>'}</div>
+      <div class="tbl-wrap"><table><thead><tr><th>Chủ đề</th><th>Mã</th><th class="n">Khảo sát</th><th></th></tr></thead><tbody>
+      ${ts.map(t => `<tr data-t="${esc(t.key)}"><td>${esc(t.label)}${t.active ? "" : ' <span class="badge closed">Đã ẩn</span>'}</td><td><span class="badge code">${esc(f.code)}-${esc(t.code)}</span></td>
+        <td class="n">${t.surveys}</td><td class="n"><button class="small ghost" data-tren>Đổi tên</button>
+        ${t.key === "khac" ? "" : `<button class="small ghost" data-tact="${t.active ? 0 : 1}">${t.active ? "Ẩn" : "Hiện"}</button>`}
+        ${t.builtin ? "" : '<button class="small danger" data-tdel>Xóa</button>'}</td></tr>`).join("") || `<tr><td colspan="4" class="muted">Chưa có chủ đề.</td></tr>`}
+      </tbody></table></div>
+      <form class="row newTopic" style="margin-top:.5rem">
+        <input type="text" placeholder="Tên chủ đề mới" maxlength="100" style="flex:2;min-width:160px" required>
+        <input type="text" placeholder="Mã (vd. RET)" maxlength="6" style="flex:1;min-width:90px;text-transform:uppercase" required>
+        <button class="small">+ Thêm chủ đề</button></form></div>`;
+  }).join("");
+}
+const txAct = async (fn) => { $("txErr").textContent = ""; try { await fn(); await loadTaxo(); } catch (err) { $("txErr").textContent = err.message; } };
+$("newField").addEventListener("submit", (e) => { e.preventDefault();
+  txAct(async () => { await api("/api/admin/fields", { label: $("fLabel").value, code: $("fCode").value }); $("newField").reset(); }); });
+$("taxo").addEventListener("submit", (e) => {
+  const f = e.target.closest(".newTopic"); if (!f) return; e.preventDefault();
+  const [n, c] = f.querySelectorAll("input"), field = f.closest("[data-f]").dataset.f;
+  txAct(() => api("/api/admin/topics", { field, label: n.value, code: c.value }));
+});
+$("taxo").addEventListener("click", (e) => {
+  const fb = e.target.closest("[data-f]"), tr = e.target.closest("tr[data-t]");
+  const t = e.target;
+  if (t.closest("[data-fren]")) { const f = TAXO.fields.find(x => x.key === fb.dataset.f), v = prompt("Tên lĩnh vực:", f.label); if (v) txAct(() => api(`/api/admin/fields/${f.key}`, { label: v })); }
+  else if (t.closest("[data-fact]")) txAct(() => api(`/api/admin/fields/${fb.dataset.f}`, { active: t.dataset.fact === "1" }));
+  else if (t.closest("[data-fdel]")) { if (confirm("Xóa lĩnh vực này?")) txAct(() => api(`/api/admin/fields/${fb.dataset.f}`, { delete: true })); }
+  else if (tr && t.closest("[data-tren]")) { const x = TAXO.topics.find(y => y.key === tr.dataset.t), v = prompt("Tên chủ đề:", x.label); if (v) txAct(() => api(`/api/admin/topics/${x.key}`, { label: v })); }
+  else if (tr && t.closest("[data-tact]")) txAct(() => api(`/api/admin/topics/${tr.dataset.t}`, { active: t.dataset.tact === "1" }));
+  else if (tr && t.closest("[data-tdel]")) { if (confirm("Xóa chủ đề này?")) txAct(() => api(`/api/admin/topics/${tr.dataset.t}`, { delete: true })); }
+});
+
+const loaders = { overview: loadOverview, users: loadUsers, surveys: loadSurveys, taxo: loadTaxo, reports: loadReports };
 document.querySelector(".stab").onclick = (e) => {
   const b = e.target.closest("button[data-tab]"); if (!b) return;
   document.querySelectorAll(".stab button").forEach(x => x.classList.toggle("active", x === b));

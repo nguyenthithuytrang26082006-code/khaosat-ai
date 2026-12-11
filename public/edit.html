@@ -21,12 +21,24 @@
     <label for="description">Mô tả cho người trả lời <small>(không bắt buộc)</small></label>
     <textarea id="description" maxlength="2000" placeholder="Giới thiệu ngắn: khảo sát để làm gì, mất bao lâu…"></textarea>
     <div class="grid2">
-      <div><label for="topic">Chủ đề</label><select id="topic"></select></div>
+      <div><label for="topic">Lĩnh vực › Chủ đề</label><select id="topic"></select>
+        <div class="hint" style="margin-top:.25rem">Mã khảo sát: <b id="codeShow">…</b> – tự cấp, không đổi khi sửa tên.</div></div>
       <div><label for="visibility">Ai thấy khảo sát?</label>
         <select id="visibility">
           <option value="public">Công khai – hiện trên trang tìm kiếm</option>
           <option value="link">Chỉ ai có link</option>
         </select></div>
+    </div>
+    <div class="grid2">
+      <div><label for="audience">Đối tượng khảo sát <small>(không bắt buộc)</small></label>
+        <input type="text" id="audience" maxlength="200" placeholder="VD: Nhân viên toàn công ty, Quản lý cấp trung"></div>
+      <div><label for="department">Phòng ban <small>(nếu khảo sát riêng một phòng)</small></label>
+        <input type="text" id="department" maxlength="100" placeholder="VD: Kinh doanh"></div>
+    </div>
+    <div class="grid2">
+      <div><label for="startDay">Ngày bắt đầu nhận trả lời <small>(trống = ngay khi đăng)</small></label><input type="date" id="startDay"></div>
+      <div><label for="invited">Số người được mời <small>(để tính tỷ lệ phản hồi)</small></label>
+        <input type="number" id="invited" min="1" max="1000000" step="1" placeholder="VD: 120"></div>
     </div>
     <label class="check"><input type="checkbox" id="anonymous"> Khảo sát ẩn danh <span class="hint">– bạn sẽ không thấy tên/email người trả lời (nên bật cho khảo sát nhân viên)</span></label>
     <label for="decision">Kết quả dùng để quyết định điều gì? <small>(không bắt buộc, giúp AI phân tích đúng trọng tâm)</small></label>
@@ -40,7 +52,7 @@
     <label for="purpose">Mục đích khảo sát</label>
     <textarea id="purpose" maxlength="1000" placeholder="VD: Tìm hiểu vì sao nhân viên mới hay nghỉ việc trong 6 tháng đầu"></textarea>
     <div class="grid2">
-      <div><label for="audience">Đối tượng trả lời <small>(không bắt buộc)</small></label><input type="text" id="audience" placeholder="VD: nhân viên khối kinh doanh"></div>
+      <div class="muted" style="align-self:end;padding-bottom:.5rem">Đối tượng trả lời lấy từ ô “Đối tượng khảo sát” ở phía trên.</div>
       <div><label for="count">Số câu gợi ý</label><input type="number" id="count" value="8" min="3" max="15"></div>
     </div>
     <div class="actions"><button id="btnSuggest">Gợi ý câu hỏi</button><span class="muted" id="quota"></span></div>
@@ -59,7 +71,10 @@
 
   <!-- Cau hoi -->
   <section class="card">
-    <div class="row"><h2 style="flex:1;margin:0">Câu hỏi <span class="muted" id="qCount"></span></h2></div>
+    <div class="row"><h2 style="flex:1;margin:0">Câu hỏi <span class="muted" id="qCount"></span></h2>
+      <button class="ghost small" id="btnLabels" title="AI đề xuất chỉ số (hài lòng, gắn kết, nghỉ việc…) và câu đảo chiều cho từng câu; bạn xem lại rồi mới lưu">✨ AI gợi ý nhãn chỉ số</button></div>
+    <p class="muted" id="labelNote" style="margin:.3rem 0 .6rem;font-size:.85rem">Nhãn chỉ số giúp Dashboard và so sánh tính đúng điểm hài lòng, gắn kết, ý định nghỉ việc. Câu chưa gắn nhãn được nhận diện tự động theo từ khóa. <b>Câu đảo chiều</b> là phát biểu tiêu cực (điểm cao = tệ hơn) nên được đảo điểm khi tính.</p>
+    <div class="err" id="labErr"></div><div class="muted" id="labOk" style="margin-bottom:.4rem"></div>
     <div id="questions"></div>
     <div class="empty hidden" id="qEmpty">Chưa có câu hỏi. Dùng AI gợi ý ở trên, thêm câu hỏi thủ công, hoặc <a href="/create?mode=tpl">chọn một mẫu nhân sự</a>.</div>
     <div class="row" style="margin-top:10px">
@@ -81,7 +96,7 @@
 const id = qs("id");
 let S = null, saveTimer = null, saving = null, dirty = false, suggestions = [];
 const CHOICE = ["single_choice", "multiple_choice", "dropdown"];
-const META = ["title", "description", "topic", "visibility", "decision", "purpose"];
+const META = ["title", "description", "topic", "visibility", "decision", "purpose", "audience", "department"];
 
 const clone = (o) => JSON.parse(JSON.stringify(o));
 const newId = () => { let k; do k = "q" + Math.random().toString(36).slice(2, 7); while (S.questions.some(q => q.id === k)); return k; };
@@ -108,9 +123,12 @@ async function save() {
   if (!dirty) return;
   dirty = false;
   $("saveState").innerHTML = '<span class="spinner"></span> Đang lưu…';
-  const body = { ...Object.fromEntries(META.map(k => [k, S[k]])), anonymous: S.anonymous, questions: S.questions };
+  const body = { ...Object.fromEntries(META.map(k => [k, S[k]])), anonymous: S.anonymous, questions: S.questions,
+    invited: S.invited ? Number(S.invited) : null, starts_at: S.startDay || null };
   saving = api(`/api/surveys/${id}`, body, "PUT")
-    .then(() => { $("saveState").textContent = `Đã lưu lúc ${new Date().toLocaleTimeString("vi-VN", { hour: "2-digit", minute: "2-digit" })}`; })
+    .then((r) => {
+      if (r?.code && r.code !== S.code) { S.code = r.code; $("codeShow").textContent = r.code; const b = document.querySelector(".sbt .badge.code"); if (b) b.textContent = r.code; }
+      $("saveState").textContent = `Đã lưu lúc ${new Date().toLocaleTimeString("vi-VN", { hour: "2-digit", minute: "2-digit" })}`; })
     .catch(e => { dirty = true; $("saveState").textContent = "Lưu thất bại – " + e.message; throw e; })
     .finally(() => { saving = null; });
   return saving;
@@ -135,6 +153,12 @@ function renderQuestions() {
         <button class="icon" data-a="del" title="Xóa câu hỏi" style="color:var(--bad)">Xóa</button>
       </div>
       <textarea data-f="question" maxlength="500" placeholder="Nội dung câu hỏi" style="min-height:48px">${esc(q.question)}</textarea>
+      ${q.type === "open_text" ? "" : `<div class="row qlabel" style="gap:.6rem;margin:.2rem 0 .4rem">
+        <label style="margin:0;font-size:.8rem">Chỉ số</label>
+        <select data-f="metric" aria-label="Nhãn chỉ số" style="width:auto;max-width:260px"><option value="">Tự nhận diện (theo từ khóa)</option>
+          ${Object.entries(METRICS).map(([k, v]) => `<option value="${k}" ${q.metric === k ? "selected" : ""}>${v}</option>`).join("")}</select>
+        ${REVERSIBLE.includes(q.type) ? `<label class="check" style="margin:0"><input type="checkbox" data-f="reverse" ${q.reverse ? "checked" : ""} ${q.metric && q.metric !== "demo" && q.metric !== "none" ? "" : "disabled"}> Câu đảo chiều</label>` : ""}
+        ${q.metric && q.label_by === "ai" ? '<span class="tag" title="Do AI gợi ý, bạn có thể sửa">AI gợi ý</span>' : ""}</div>`}
       ${CHOICE.includes(q.type) ? `<div>${q.options.map((o, j) => `
         <div class="opt-row"><span class="muted">${j + 1}.</span><input type="text" data-opt="${j}" maxlength="200" value="${esc(o)}" placeholder="Đáp án ${j + 1}">
           <button class="icon" data-a="opt-del" data-j="${j}" title="Xóa đáp án">✕</button></div>`).join("")}
@@ -161,6 +185,11 @@ $("questions").addEventListener("change", (e) => {
   const card = e.target.closest(".qedit"); if (!card) return;
   const q = S.questions[+card.dataset.i], t = e.target;
   if (t.dataset.f === "required") q.required = t.checked;
+  else if (t.dataset.f === "metric") {
+    if (t.value) { q.metric = t.value; q.label_by = "owner"; if (["demo", "none"].includes(t.value)) delete q.reverse; }
+    else { delete q.metric; delete q.reverse; delete q.label_by; }
+    renderQuestions();
+  } else if (t.dataset.f === "reverse") { q.reverse = t.checked; q.label_by = "owner"; }
   else if (t.dataset.f === "type") {
     q.type = t.value;
     if (CHOICE.includes(q.type)) { if (q.options.length < 2) q.options = [...q.options, "", ""].slice(0, Math.max(2, q.options.length)); }
@@ -198,6 +227,23 @@ async function showQuota() {
     $("quota").textContent = q.limit === null ? "" : `Còn ${Math.max(0, q.limit - q.used)}/${q.limit} lượt gợi ý hôm nay`;
   } catch { /* bo qua */ }
 }
+
+const METRICS = { sat: "Hài lòng", eng: "Gắn kết", turnover: "Ý định nghỉ việc", env: "Môi trường & đồng nghiệp", career: "Phát triển & thăng tiến",
+  comp: "Lương thưởng & phúc lợi", wlb: "Cân bằng công việc – cuộc sống", demo: "Phân nhóm người trả lời", none: "Không tính vào chỉ số" };
+const REVERSIBLE = ["scale", "rating", "nps", "single_choice", "dropdown"];
+$("btnLabels").onclick = () => busy($("btnLabels"), "AI đang gắn nhãn…", async () => {
+  $("labErr").textContent = ""; $("labOk").textContent = "";
+  if (!S.questions.some(q => q.question.trim() && q.type !== "open_text")) { $("labErr").textContent = "Hãy thêm câu hỏi trước khi gắn nhãn."; return; }
+  try {
+    const { r } = await aiStep(`/api/surveys/${id}/suggest-labels`, { questions: S.questions.filter(q => q.question.trim()) });
+    let n = 0;
+    for (const l of r.labels) { const q = S.questions.find(x => x.id === l.id); if (!q) continue;
+      q.metric = l.metric; q.label_by = "ai"; if (l.reverse) q.reverse = true; else delete q.reverse; n++; }
+    renderQuestions(); markDirty();
+    $("labErr").textContent = n ? "" : "AI chưa gắn được nhãn nào.";
+    $("labOk").textContent = n ? `AI đã gợi ý nhãn cho ${n} câu. Hãy xem lại (nhãn do AI có dấu “AI gợi ý”), sửa nếu cần rồi bấm Lưu.` : "";
+  } catch (e) { $("labErr").textContent = e.message; }
+});
 
 $("btnSuggest").onclick = () => busy($("btnSuggest"), "AI đang gợi ý…", async () => {
   $("sugErr").textContent = ""; $("sugProg").classList.remove("hidden");
@@ -268,8 +314,14 @@ $("btnDelete").onclick = async () => {
     S = await api(`/api/surveys/${id}`);
     if (!S.is_owner) throw new Error("Chỉ người tạo mới sửa được khảo sát này.");
     if (S.status !== "draft") return location.replace(`/results?id=${id}`);
-    const topics = await api("/api/topics");
-    $("topic").innerHTML = Object.entries(topics).map(([k, v]) => `<option value="${k}">${esc(v)}</option>`).join("");
+    const tax = await api("/api/taxonomy");
+    $("topic").innerHTML = tax.map(f => `<optgroup label="${esc(f.label)}">${f.topics.map(t => `<option value="${t.key}">${esc(t.label)} (${esc(t.code)})</option>`).join("")}</optgroup>`).join("");
+    if (![...$("topic").options].some(o => o.value === S.topic)) $("topic").insertAdjacentHTML("afterbegin", `<option value="${esc(S.topic)}">${esc(S.topic_label)} (đã ẩn)</option>`);
+    $("codeShow").textContent = S.code || "—";
+    S.startDay = S.starts_at ? new Date((S.starts_at + 7 * 3600) * 1000).toISOString().slice(0, 10) : "";
+    $("startDay").value = S.startDay; $("invited").value = S.invited ?? "";
+    $("startDay").addEventListener("input", () => { S.startDay = $("startDay").value; markDirty(); });
+    $("invited").addEventListener("input", () => { S.invited = $("invited").value; markDirty(); });
     $("newType").innerHTML = Object.entries(TYPE_LABEL).map(([k, v]) => `<option value="${k}">${v}</option>`).join("");
     surveyBar(S, 0);
     for (const k of META) { $(k).value = S[k] ?? ""; $(k).addEventListener("input", () => { S[k] = $(k).value; markDirty(); }); }
