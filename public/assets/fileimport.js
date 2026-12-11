@@ -311,6 +311,39 @@
   };
   const fmt = (x) => String(r2(x));
 
+
+  // Chuyen ket qua phan tich thanh cau hoi + cau tra loi de luu thanh khao sat (thang do quy ve thang 5)
+  function toSurvey(table, columns, a) {
+    const byIdx = new Map(columns.map(c => [c.idx, c]));
+    const questions = [], pick = [];
+    for (const st of a.stats) {
+      if (questions.length >= 50) break;
+      const c = byIdx.get(st.idx); if (!c) continue;
+      const labels = (st.dist || []).map(d => String(d[0]));
+      const aggregated = labels.some(l => /^Khác \(\d+ lựa chọn\)$/.test(l));
+      const q = { id: st.id, question: String(st.group ? `${st.group} – ${st.question}` : st.question).slice(0, 500), options: [] };
+      let get;
+      if (st.kind === "likert" && c.likert) {
+        const { scores, lo, hi } = c.likert;
+        q.type = "rating"; get = (v) => (scores.has(String(v)) ? r2(to5(scores.get(String(v)), lo, hi)) : undefined);
+      } else if (st.kind === "numeric" && st.scale) {
+        q.type = "rating"; get = (v) => (isNum(v) ? r2(to5(toNum(v), st.scale[0], st.scale[1])) : undefined);
+      } else if (st.kind === "numeric" || st.kind === "likert") continue;
+      else if (st.kind === "choice" && labels.length >= 2 && labels.length <= 20 && !aggregated) {
+        q.type = "single_choice"; q.options = labels; get = (v) => String(v);
+      } else if (st.kind === "multi" && labels.length >= 2 && labels.length <= 20 && !aggregated) {
+        q.type = "multiple_choice"; q.options = labels; get = (v) => [...new Set(splitMulti(v))];
+      } else { q.type = "open_text"; get = (v) => String(v).slice(0, 2000); }
+      questions.push(q); pick.push({ id: st.id, idx: st.idx, get });
+    }
+    const rows = table.rows.map(r => {
+      const o = {};
+      for (const p of pick) { const v = r[p.idx]; if (v === "" || v === undefined) continue; const x = p.get(v); if (x !== undefined && !(Array.isArray(x) && !x.length)) o[p.id] = x; }
+      return o;
+    }).filter(o => Object.keys(o).length);
+    return { questions, rows };
+  }
+
   function analyze(table, columns, opts = {}) {
     const N = table.rows.length;
     const stats = [], scored = [], skipped = [];
@@ -453,5 +486,5 @@
     return parts.join("\n").slice(0, 15000);
   }
 
-  globalThis.FileImport = { LIMITS, MIN_GROUP, nrm, readFile, readDocument, digestText, loadSheetJS, downloadTemplate, parseTable, infer, analyze, segmentCandidates, digest, splitMulti };
+  globalThis.FileImport = { LIMITS, MIN_GROUP, nrm, readFile, readDocument, digestText, loadSheetJS, downloadTemplate, parseTable, infer, analyze, toSurvey, segmentCandidates, digest, splitMulti };
 })();
