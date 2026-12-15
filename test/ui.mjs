@@ -25,7 +25,7 @@ class D1 {
   async batch(stmts) { this.db.exec("BEGIN"); try { for (const s of stmts) await s.run(); this.db.exec("COMMIT"); } catch (e) { this.db.exec("ROLLBACK"); throw e; } }
 }
 const MOCK = "https://mock.groq.test/openai/v1";
-const env = { DB: new D1(), APP_SECRET: "x", GROQ_API_KEY: "gsk_test", GROQ_URL: MOCK,
+const env = { MAIL_OUTBOX: [], DB: new D1(), APP_SECRET: "x", GROQ_API_KEY: "gsk_test", GROQ_URL: MOCK,
   GOOGLE_CLIENT_ID: "cid", GOOGLE_CLIENT_SECRET: "sec" };
 const googleProfiles = {};
 const nodeFetch = globalThis.fetch;
@@ -139,8 +139,26 @@ alice.submit("#form");
 await alice.waitFor(() => alice.text("#err").includes("Điều khoản"), "phải đồng ý điều khoản");
 alice.$("#terms").checked = true;
 alice.submit("#form");
-await alice.waitFor(() => db("SELECT 1 FROM users WHERE email = 'alice@test.vn'") && alice.jar.ks_sess, "đăng ký Alice");
+// Dang ky xong: chua dang nhap, hien khung "kiem tra hop thu"; mo link trong email -> bam "Xac minh" -> dang nhap
+await alice.waitFor(() => db("SELECT 1 FROM users WHERE email = 'alice@test.vn'") && alice.text("#sent").includes("Kiểm tra hộp thư"), "đăng ký Alice → kiểm tra email");
+assert.ok(!alice.jar.ks_sess, "chưa đăng nhập trước khi xác minh");
+assert.ok(alice.$("#sent #btnResend"), "nút gửi lại email xác minh");
+const linkOf = (to, kind) => { const m = [...env.MAIL_OUTBOX].reverse().find(x => x.to === to && x.text.includes(`/${kind}?token=`)); return new URL(m.text.match(/https?:\/\/\S+/)[0]); };
+// dang nhap khi chua xac minh: bao loi + nut gui lai
+await alice.open("/login");
+alice.type("#email", "alice@test.vn"); alice.type("#password", "matkhau123"); alice.submit("#form");
+await alice.waitFor(() => alice.text("#verifyBox").includes("Kiểm tra hộp thư"), "đăng nhập khi chưa xác minh → gửi lại email");
+assert.ok(alice.$("#form .forgot a[href^='/forgot']"), "link quên mật khẩu");
+assert.ok(alice.$("#form .pw-eye"), "nút hiện/ẩn mật khẩu");
+alice.click("#form .pw-eye"); assert.equal(alice.$("#password").type, "text", "bấm 👁 → hiện mật khẩu");
+alice.click("#form .pw-eye"); assert.equal(alice.$("#password").type, "password", "bấm lần nữa → ẩn");
+const vl = linkOf("alice@test.vn", "verify");
+await alice.open(vl.pathname + vl.search);
+await alice.waitFor(() => alice.$("#btn"), "trang xác minh");
+alice.click("#btn");
+await alice.waitFor(() => alice.jar.ks_sess, "xác minh → đăng nhập");
 await bob.request("/api/register", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ name: "Bob Trần", email: "bob@test.vn", password: "matkhau123", accept_terms: true }) });
+await bob.request("/api/verify", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ token: linkOf("bob@test.vn", "verify").searchParams.get("token") }) });
 // Tai khoan admin tao thang trong CSDL; dang nhap qua form bang ten dang nhap (phan biet hoa thuong)
 env.DB.db.prepare("INSERT INTO users (email, name, pass_hash, username, role, terms_at, created) VALUES (?, ?, ?, ?, 'admin', 1, 1)")
   .run("@Admin_account", "Quản trị viên", await hashPassword("Mat-khau-admin-1"), "Admin_account");
@@ -250,11 +268,17 @@ guest.click('.chip[data-t="gan_ket"]');
 await guest.waitFor(() => guest.d.querySelectorAll(".scard").length === 1, "lọc đúng chủ đề nhân sự");
 ok("trang chủ: hiện khảo sát công khai, tìm không dấu, lọc chủ đề nhân sự");
 
-// Khach mo link -> thay luon bang cau hoi, khong bi bat dang nhap
+// Khao sat moi mac dinh bat buoc dang nhap: khach thay loi moi dang nhap / dang ky
+await guest.open(`/s/${sid}`);
+await guest.waitFor(() => !guest.$("#message").classList.contains("hidden"), "khách thấy yêu cầu đăng nhập");
+assert.match(guest.text("#message"), /yêu cầu đăng nhập/);
+assert.ok(guest.$('#msgActions a[href^="/login?next="]') && guest.$('#msgActions a[href^="/register?next="]'), "nút đăng nhập / đăng ký");
+// Nguoi tao tat "bat buoc dang nhap" -> khach mo link thay luon bang cau hoi
+env.DB.db.prepare("UPDATE surveys SET require_login = 0 WHERE id = ?").run(sid);
 await guest.open(`/s/${sid}`);
 await guest.waitFor(() => !guest.$("#surveyView").classList.contains("hidden"), "khách thấy bảng câu hỏi");
 assert.ok(guest.$("#message").classList.contains("hidden"), "không chặn đăng nhập");
-ok("khách mở link: trả lời luôn, không cần đăng nhập");
+ok("khách mở link: mặc định phải đăng nhập; người tạo tắt yêu cầu thì khách trả lời luôn");
 
 // Bob tra loi
 await bob.open(`/s/${sid}`);
@@ -310,8 +334,15 @@ assert.ok(alice.$('#report a[data-ev="C1"]'), "mã bằng chứng C1");
 assert.ok(alice.$("#report .risk"), "khối nguy cơ nghỉ việc");
 assert.ok(alice.$("#btnPdf").href.endsWith(`/report?id=${sid}`), "nút báo cáo PDF");
 alice.click('.stab button[data-tab="ix"]');
-await alice.waitFor(() => alice.text("#ixBody").includes("Vấn đề ưu tiên"), "tab chỉ số nhân sự");
-for (const t of ["Điểm gắn kết", "Biểu đồ cảm xúc", "Từ khóa nổi bật", "Cảnh báo", "So sánh các kỳ khảo sát"]) assert.ok(alice.text("#ixBody").includes(t), `chỉ số: ${t}`);
+await alice.waitFor(() => alice.text("#ixBody").includes("Vấn đề nổi bật"), "tab dashboard phân tích");
+// Dashboard: 4 khoi trong tam o tren, chi so chi tiet o duoi
+const ixt = alice.text("#ixBody");
+for (const t of ["1. Tóm tắt kết quả", "Tóm tắt kiểm thử.", "2. Vấn đề nổi bật", "3. Nhóm chủ đề ý kiến mở", "4. Đề xuất giữ chân nhân viên", "Mức nguy cơ nghỉ việc",
+  "Chỉ số chi tiết", "Điểm gắn kết", "Biểu đồ cảm xúc", "Từ khóa nổi bật", "Cảnh báo", "So sánh các kỳ khảo sát"]) assert.ok(ixt.includes(t), `dashboard: ${t}`);
+assert.ok(ixt.indexOf("1. Tóm tắt kết quả") < ixt.indexOf("2. Vấn đề nổi bật") && ixt.indexOf("3. Nhóm chủ đề") < ixt.indexOf("Chỉ số chi tiết"), "thứ tự khối");
+assert.ok(alice.$('#ixBody .ix-th a[data-ev="C1"]'), "nhóm chủ đề có mã C1 bấm được");
+assert.match(ixt, /\d+ lượt · [\d,]+%/, "chủ đề có số lượt và %");
+assert.ok(alice.$("#ixBody .ix-chip"), "cột cảm xúc ở vấn đề nổi bật");
 assert.ok(alice.$("#btnXlsx"), "nút xuất Excel");
 alice.click('.stab button[data-tab="ai"]');
 alice.click("#btnEdit");
@@ -490,6 +521,35 @@ await alice.waitFor(() => alice.$("#navLogout"), "nút đăng xuất");
 alice.click("#navLogout");
 await alice.waitFor(() => !alice.jar.ks_sess, "đăng xuất");
 ok("đăng xuất");
+
+// Quen mat khau -> link trong email -> dat mat khau moi -> dang nhap
+await alice.open("/login");
+alice.type("#email", "alice@test.vn");
+await alice.open(alice.$("#toForgot")?.getAttribute("href") || "/forgot?email=alice%40test.vn");
+await alice.waitFor(() => alice.$("#email").value === "alice@test.vn", "trang quên mật khẩu điền sẵn email");
+alice.submit("#form");
+await alice.waitFor(() => alice.text("#done").includes("Đã gửi yêu cầu"), "gửi link đặt lại");
+const rl = linkOf("alice@test.vn", "reset");
+await alice.open(rl.pathname + rl.search);
+await alice.waitFor(() => alice.$("#form .pw-eye"), "trang đặt mật khẩu mới có nút hiện/ẩn");
+alice.type("#password", "matkhau-moi-99"); alice.type("#password2", "khac-hoan-toan"); alice.submit("#form");
+await alice.waitFor(() => alice.text("#err").includes("không khớp"), "báo 2 mật khẩu không khớp");
+alice.type("#password2", "matkhau-moi-99"); alice.submit("#form");
+await alice.waitFor(() => alice.jar.ks_sess, "đặt mật khẩu mới → đăng nhập");
+ok("quên mật khẩu: gửi link (không lộ email), đặt mật khẩu mới, nút hiện/ẩn mật khẩu");
+
+// Trinh soan: o "bat buoc dang nhap" mac dinh bat; khao sat an danh co cau hoi ho ten -> canh bao
+const { id: did } = await (await alice.request("/api/surveys", { method: "POST", headers: { "content-type": "application/json" },
+  body: JSON.stringify({ title: "Kiểm tra ẩn danh", anonymous: true, questions: [{ question: "Họ và tên của bạn?", type: "open_text" }, { question: "Bạn hài lòng không?", type: "rating" }] }) })).json();
+await alice.open(`/edit?id=${did}`);
+await alice.waitFor(() => alice.$("#require_login"), "trình soạn");
+assert.equal(alice.$("#require_login").checked, true, "bắt buộc đăng nhập: mặc định bật");
+assert.equal(alice.$("#visibility").value, "link", "mặc định chỉ ai có link");
+await alice.waitFor(() => !alice.$("#idWarn").classList.contains("hidden"), "cảnh báo câu hỏi lộ danh tính");
+assert.match(alice.text("#idWarn"), /Câu 1.*họ tên/);
+alice.$("#anonymous").checked = false; alice.$("#anonymous").dispatchEvent(new alice.w.Event("change"));
+assert.ok(alice.$("#idWarn").classList.contains("hidden"), "không ẩn danh → không cảnh báo");
+ok("trình soạn: mặc định chỉ ai có link + bắt buộc đăng nhập; cảnh báo câu hỏi lộ danh tính khi ẩn danh");
 
 const errs = [alice, bob, admin, guest, dung, hrB].flatMap(b => b.errors);
 assert.deepEqual(errs, [], "không có lỗi JavaScript trên trang");

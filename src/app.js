@@ -3,14 +3,15 @@
 import { HttpError, json, readJson, now, randomHex, sha256, vnDay, cookies, randomToken, isHttps } from "./http.js";
 import { ensureSchema } from "./db.js";
 import { hashPassword, verifyPassword, DUMMY_HASH, normEmail, USERNAME_RE, usernameEmail, createSession, sessionCookie,
-  currentUser, requireUser, requireAdmin, ipKey, countHits, addHit, limit } from "./auth.js";
+  currentUser, requireUser, requireAdmin, ipKey, countHits, addHit, limit, createEmailToken, useEmailToken } from "./auth.js";
+import { mailEnabled, sendMail, verifyMail, resetMail, googleOnlyMail } from "./mail.js";
 import { TOPICS, TOPIC_INFO, FIELDS, activeTopics, isActiveTopic, CHOICE_TYPES, NUMERIC_TYPES, searchNorm, validateMeta, assertPublishable, cleanAnswers } from "./questions.js";
 import { loadTaxonomy, nextCode, codePrefix, adminTaxonomy } from "./taxonomy.js";
 import { buildDashboard, MAX_RESPONSES } from "./dashboard.js";
 import { autoMetric } from "./metrics.js";
 import { suggestLabels } from "./labels.js";
 import { buildCompare, compareSummary } from "./compare.js";
-import { validateQuestions } from "./questions.js";
+import { validateQuestions, REVERSIBLE } from "./questions.js";
 import { config, listModels, LLMError, WaitSignal } from "./llm.js";
 import { suggestQuestions, computeStats, analyzeOpenText, summarize } from "./survey.js";
 import { surveyFromFile, analyzeFile, cleanTexts, FILE_LIMITS } from "./fileanalysis.js";
@@ -175,7 +176,16 @@ async function runStep(db, run, user, fn) {
 
 // ---------------------------------------------------------- tien ich ----
 const publicUser = (u, extra = {}) => (u ? { id: u.id, name: u.name, email: u.email, username: u.username, role: u.role,
-  is_admin: u.is_admin, is_hr: u.is_hr, has_password: u.has_password, avatar: u.avatar || null, via: u.via, needs_terms: !u.terms_at, ...extra } : null);
+  is_admin: u.is_admin, is_hr: u.is_hr, has_password: u.has_password, avatar: u.avatar || null, via: u.via, needs_terms: !u.terms_at, verified: !!u.verified, ...extra } : null);
+
+const noMail = (env) => { if (!mailEnabled(env)) throw new HttpError(503, "Hệ thống hiện chưa bật gửi email nên chưa dùng được chức năng này.", "no_mail"); };
+
+// Gui link xac minh email (24 gio, 1 lan). next: trang mo sau khi xac minh.
+async function sendVerifyMail(env, request, db, u, next = "/dashboard") {
+  const token = await createEmailToken(db, u.id, "verify");
+  const link = `${new URL(request.url).origin}/verify?token=${token}${next && next !== "/dashboard" ? `&next=${encodeURIComponent(next)}` : ""}`;
+  await sendMail(env, request, { to: u.email, ...verifyMail(u.name, link) });
+}
 // Chi chuyen huong ve duong dan noi bo (chong open redirect)
 const safeNext = (n) => (typeof n === "string" && n.startsWith("/") && !n.startsWith("//") && !n.startsWith("/\\") ? n : "/dashboard");
 
@@ -216,7 +226,7 @@ async function route(request, env) {
     const u = await currentUser(request, env);
     // Hop thu gop y: HR tao duoc; nguoi bi go quyen HR van quan ly duoc hop thu cu
     const boxes = u && !u.is_hr ? (await db.prepare("SELECT COUNT(*) AS n FROM fb_boxes WHERE owner_id = ?").bind(u.id).first()).n : 0;
-    return json({ user: publicUser(u, u ? { can_feedback: u.is_hr || boxes > 0 } : {}), google: googleEnabled(env) });
+    return json({ user: publicUser(u, u ? { can_feedback: u.is_hr || boxes > 0 } : {}), google: googleEnabled(env), mail: mailEnabled(env) });
   }
 
   // ---- Dang nhap Google ----
@@ -231,12 +241,17 @@ async function route(request, env) {
     let u = await db.prepare("SELECT id, locked, avatar, terms_at FROM users WHERE google_sub = ?").bind(p.sub).first();
     if (!u) {
       // Gmail da co tai khoan (dang ky bang mat khau) -> gop vao tai khoan cu
-      u = await db.prepare("SELECT id, locked, avatar, terms_at, google_sub FROM users WHERE email = ?").bind(p.email).first();
+      u = await db.prepare("SELECT id, locked, avatar, terms_at, google_sub, email_verified FROM users WHERE email = ?").bind(p.email).first();
       if (u && u.google_sub) return redirect("/login?error=linked", { "Set-Cookie": clear });
       if (u) {
-        await db.prepare("UPDATE users SET google_sub = ?, avatar = COALESCE(avatar, ?) WHERE id = ?").bind(p.sub, p.picture, u.id).run();
+        // Google da xac minh chu email -> tai khoan coi nhu da xac minh. Neu tai khoan nay dang ky bang mat khau nhung CHUA tung
+        // xac minh email thi co the do nguoi khac dang ky truoc bang email nay -> bo mat khau do (chu email dat lai sau neu can).
+        const dropPw = u.email_verified === 0;
+        await db.prepare(`UPDATE users SET google_sub = ?, avatar = COALESCE(avatar, ?), email_verified = 1${dropPw ? ", pass_hash = ''" : ""} WHERE id = ?`)
+          .bind(p.sub, p.picture, u.id).run();
+        if (dropPw) await db.prepare("DELETE FROM sessions WHERE user_id = ?").bind(u.id).run();
       } else {
-        const r = await db.prepare("INSERT INTO users (email, name, pass_hash, avatar, google_sub, created) VALUES (?, ?, '', ?, ?, ?)")
+        const r = await db.prepare("INSERT INTO users (email, name, pass_hash, avatar, google_sub, created, email_verified) VALUES (?, ?, '', ?, ?, ?, 1)")
           .bind(p.email, p.name, p.picture, p.sub, now()).run();
         u = { id: r.meta.last_row_id, locked: 0, terms_at: null };
       }
@@ -264,12 +279,85 @@ async function route(request, env) {
     if (b.accept_terms !== true) throw new HttpError(400, "Bạn cần đồng ý với Điều khoản sử dụng và Chính sách quyền riêng tư.");
     const exists = await db.prepare("SELECT 1 FROM users WHERE email = ?").bind(email).first();
     if (exists) throw new HttpError(409, "Email này đã được đăng ký.");
-    const r = await db.prepare("INSERT INTO users (email, name, pass_hash, terms_at, created) VALUES (?, ?, ?, ?, ?)")
-      .bind(email, name, await hashPassword(password), now(), now()).run();
+    // Tai khoan moi: chua xac minh (email_verified = 0) -> chua dang nhap duoc cho toi khi bam link trong email
+    const mailOn = mailEnabled(env);   // chua co Brevo: email_verified = NULL (dang nhap duoc ngay; khi bat Brevo se duoc nhac xac minh)
+    const r = await db.prepare("INSERT INTO users (email, name, pass_hash, terms_at, created, email_verified) VALUES (?, ?, ?, ?, ?, ?)")
+      .bind(email, name, await hashPassword(password), now(), now(), mailOn ? 0 : null).run();
     await addHit(db, ipk);
-    const id = r.meta.last_row_id;
-    const token = await createSession(db, id);
-    return json({ user: { id, name, email } }, 200, { "Set-Cookie": sessionCookie(request, token) });
+    if (!mailOn) {
+      // Chua co Brevo: khong gui email, khong yeu cau xac minh -> dang nhap luon
+      const token = await createSession(db, r.meta.last_row_id);
+      return json({ verify: false, email }, 200, { "Set-Cookie": sessionCookie(request, token) });
+    }
+    await sendVerifyMail(env, request, db, { id: r.meta.last_row_id, name, email }, safeNext(b.next));
+    return json({ verify: true, email });
+  }
+
+  // ---- Xac minh email / quen mat khau ----
+  if (path === "/api/verify" && method === "POST") {
+    const b = await readJson(request);
+    const uid = await useEmailToken(db, b.token, "verify");
+    if (!uid) throw new HttpError(400, "Link xác minh không hợp lệ hoặc đã hết hạn. Hãy đăng nhập để gửi lại email xác minh.", "bad_token");
+    const u = await db.prepare("SELECT id, locked FROM users WHERE id = ?").bind(uid).first();
+    if (!u) throw new HttpError(400, "Tài khoản không còn tồn tại.");
+    await db.prepare("UPDATE users SET email_verified = 1 WHERE id = ?").bind(uid).run();
+    if (u.locked) throw new HttpError(403, "Tài khoản của bạn đã bị quản trị viên khóa.");
+    const token = await createSession(db, uid);   // bam link xong la dang nhap luon
+    return json({ ok: true }, 200, { "Set-Cookie": sessionCookie(request, token) });
+  }
+
+  // Gui lai email xac minh (chua dang nhap duoc vi chua xac minh). Luon tra loi giong nhau de khong do duoc email nao da dang ky.
+  if (path === "/api/verify/resend" && method === "POST") {
+    noMail(env);
+    const b = await readJson(request);
+    const email = normEmail(b.email);
+    const ipk = `vres:${await ipKey(env, request)}`, ek = `vres-email:${await sha256(email)}`;
+    await limit(db, ipk, 10, 3600, "Bạn đã yêu cầu gửi lại quá nhiều lần. Vui lòng thử lại sau.");
+    await limit(db, ek, 3, 3600, "Email này đã được gửi lại nhiều lần. Hãy kiểm tra cả mục Thư rác, hoặc thử lại sau 1 giờ.");
+    await addHit(db, ipk); await addHit(db, ek);
+    const u = await db.prepare("SELECT id, name, email, email_verified FROM users WHERE email = ? AND username IS NULL").bind(email).first();
+    if (u && u.email_verified !== 1) await sendVerifyMail(env, request, db, u, safeNext(b.next));
+    return json({ ok: true });
+  }
+
+  if (path === "/api/password/forgot" && method === "POST") {
+    noMail(env);
+    const b = await readJson(request);
+    const email = normEmail(b.email);
+    if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email) || email.length > 200) throw new HttpError(400, "Email không hợp lệ.");
+    const ipk = `forgot:${await ipKey(env, request)}`, ek = `forgot-email:${await sha256(email)}`;
+    await limit(db, ipk, 10, 3600, "Bạn đã yêu cầu quá nhiều lần. Vui lòng thử lại sau.");
+    await limit(db, ek, 3, 3600, "Email này đã được gửi link nhiều lần. Hãy kiểm tra cả mục Thư rác, hoặc thử lại sau 1 giờ.");
+    await addHit(db, ipk); await addHit(db, ek);
+    const u = await db.prepare("SELECT id, name, email, pass_hash, locked FROM users WHERE email = ? AND username IS NULL").bind(email).first();
+    if (u && !u.locked) {
+      const origin = new URL(request.url).origin;
+      if (u.pass_hash) {
+        const link = `${origin}/reset?token=${await createEmailToken(db, u.id, "reset")}`;
+        await sendMail(env, request, { to: u.email, ...resetMail(u.name, link) });
+      } else await sendMail(env, request, { to: u.email, ...googleOnlyMail(u.name, `${origin}/login`) });   // tai khoan chi dung Google
+    }
+    // Khong cho biet email co tai khoan hay khong
+    return json({ ok: true });
+  }
+
+  if (path === "/api/password/reset" && method === "POST") {
+    const b = await readJson(request);
+    const pw = String(b.password || "");
+    if (pw.length < 8 || pw.length > 200) throw new HttpError(400, "Mật khẩu mới cần từ 8 đến 200 ký tự.");
+    const uid = await useEmailToken(db, b.token, "reset");
+    if (!uid) throw new HttpError(400, "Link đặt lại mật khẩu không hợp lệ hoặc đã hết hạn (link chỉ dùng được 1 lần, trong 30 phút). Hãy yêu cầu link mới.", "bad_token");
+    const u = await db.prepare("SELECT id, locked FROM users WHERE id = ?").bind(uid).first();
+    if (!u) throw new HttpError(400, "Tài khoản không còn tồn tại.");
+    // Dat mat khau moi; nhan duoc link qua email = da xac minh email; dang xuat MOI phien cu; xoa cac link dat lai khac
+    await db.batch([
+      db.prepare("UPDATE users SET pass_hash = ?, email_verified = 1 WHERE id = ?").bind(await hashPassword(pw), uid),
+      db.prepare("DELETE FROM sessions WHERE user_id = ?").bind(uid),
+      db.prepare("DELETE FROM email_tokens WHERE user_id = ? AND kind = 'reset'").bind(uid),
+    ]);
+    if (u.locked) throw new HttpError(403, "Mật khẩu đã được đổi, nhưng tài khoản của bạn đang bị quản trị viên khóa.");
+    const token = await createSession(db, uid);
+    return json({ ok: true }, 200, { "Set-Cookie": sessionCookie(request, token) });
   }
 
   if (path === "/api/login" && method === "POST") {
@@ -280,8 +368,8 @@ async function route(request, env) {
     const ipk = `login:${await ipKey(env, request)}`, ek = `login-email:${await sha256(ident.includes("@") ? email : ident)}`;
     for (const k of [ipk, ek]) await limit(db, k, 10, 900, "Đăng nhập sai quá nhiều lần. Vui lòng thử lại sau 15 phút.");
     const u = ident.includes("@")
-      ? await db.prepare("SELECT id, name, email, pass_hash, locked FROM users WHERE email = ? AND username IS NULL").bind(email).first()
-      : await db.prepare("SELECT id, name, email, pass_hash, locked FROM users WHERE username = ?").bind(ident).first();
+      ? await db.prepare("SELECT id, name, email, pass_hash, locked, email_verified FROM users WHERE email = ? AND username IS NULL").bind(email).first()
+      : await db.prepare("SELECT id, name, email, pass_hash, locked, email_verified FROM users WHERE username = ?").bind(ident).first();
     const ok = await verifyPassword(String(b.password || ""), u?.pass_hash || DUMMY_HASH);
     if (!u || !ok) {
       await addHit(db, ipk); await addHit(db, ek);
@@ -289,6 +377,8 @@ async function route(request, env) {
       throw new HttpError(401, "Tên đăng nhập / email hoặc mật khẩu không đúng.");
     }
     if (u.locked) throw new HttpError(403, "Tài khoản của bạn đã bị quản trị viên khóa.");
+    // Dang ky moi chua bam link xac minh (tai khoan cu: email_verified = NULL van dang nhap duoc)
+    if (u.email_verified === 0) throw new HttpError(403, "Email chưa được xác minh. Hãy mở email chúng tôi đã gửi (kiểm tra cả mục Thư rác) và bấm link xác minh.", "unverified");
     const token = await createSession(db, u.id);
     return json({ user: { id: u.id, name: u.name, email: u.email } }, 200,
       { "Set-Cookie": sessionCookie(request, token) });
@@ -362,7 +452,8 @@ async function route(request, env) {
       const reported = user ? !!await db.prepare("SELECT 1 FROM reports WHERE survey_id = ? AND user_id = ?").bind(id, user.id).first() : false;
       return json({ id, code: s.code, title: s.title, description: s.description, topic_label: topicLabel(s.topic), ...fieldOf(s.topic), starts_at: s.starts_at, questions: s.questions,
         status: s.status, anonymous: s.anonymous, owner_name: s.owner_name, successor, preview: s.status === "draft", closes_at: s.closes_at,
-        viewer: { logged_in: !!user, is_owner: owner, answered, reported } });
+        require_login: !!s.require_login,
+        viewer: { logged_in: !!user, verified: !!user?.verified, is_owner: owner, answered, reported } });
     }
     if (method !== "POST") throw new HttpError(405, "Phương thức không hỗ trợ.");
 
@@ -370,6 +461,9 @@ async function route(request, env) {
       if (owner) throw new HttpError(403, "Bạn là người tạo khảo sát nên không thể tự trả lời. Hãy dùng chế độ Xem trước.");
       if (s.status !== "published" || (s.closes_at && s.closes_at <= now())) throw new HttpError(403, "Khảo sát này đã đóng, không nhận thêm câu trả lời.");
       if (s.starts_at && s.starts_at > now()) throw new HttpError(403, "Khảo sát chưa đến ngày bắt đầu nhận trả lời.");
+      // Khao sat bat buoc dang nhap: chi tai khoan Google / email da xac minh / tai khoan do admin cap (1 nguoi = 1 tai khoan = 1 lan tra loi)
+      if (s.require_login && !user) throw new HttpError(401, "Khảo sát này yêu cầu đăng nhập để trả lời (mỗi người chỉ trả lời 1 lần).", "login_required");
+      if (s.require_login && !user.verified) throw new HttpError(403, "Khảo sát này yêu cầu tài khoản đã xác minh email. Hãy xác minh email (hoặc đăng nhập bằng Google) rồi trả lời.", "unverified");
       const body = await readJson(request);
       const answers = cleanAnswers(s.questions, body.answers);
       const d = parseInt(body.duration, 10);
@@ -435,6 +529,18 @@ async function route(request, env) {
       db.prepare("UPDATE users SET pass_hash = ? WHERE id = ?").bind(await hashPassword(pw), user.id),
       db.prepare("DELETE FROM sessions WHERE user_id = ? AND token_hash != ?").bind(user.id, await sha256(user.token)),
     ]);
+    return json({ ok: true });
+  }
+
+  // Tai khoan cu (chua xac minh) tu gui email xac minh cho minh
+  if (path === "/api/me/verify" && method === "POST") {
+    if (user.verified) return json({ ok: true, already: true });
+    noMail(env);
+    if (!user.email || user.email.startsWith("@")) throw new HttpError(400, "Tài khoản này không có email để xác minh.");
+    const k = `vme:${user.id}`;
+    await limit(db, k, 3, 3600, "Bạn đã yêu cầu gửi email xác minh nhiều lần. Hãy kiểm tra cả mục Thư rác, hoặc thử lại sau 1 giờ.");
+    await addHit(db, k);
+    await sendVerifyMail(env, request, db, user, safeNext((await readJson(request)).next));
     return json({ ok: true });
   }
 
@@ -533,8 +639,11 @@ async function route(request, env) {
       questions: b.questions, anonymous: true, visibility: "link",
       ...["audience", "department", "invited"].filter(k => k in b).reduce((o, k) => ({ ...o, [k]: b[k] }), {}) });
     if (!meta.questions.length) throw new HttpError(400, "Không có câu hỏi nào để lưu.");
+    // Cau dao chieu do nguoi dung danh dau o trang phan tich file (validateQuestions chi giu "reverse" khi da co nhan chi so)
+    const revIds = new Set((Array.isArray(b.questions) ? b.questions : []).filter(q => q && q.reverse === true).map(q => String(q.id)));
     for (const q of meta.questions) { // gan nhan chi so tu dong theo noi dung; nguoi tao co the sua o trang chi so/so sanh sau
       if (!q.metric) { const m = autoMetric(q); if (m !== "none") { q.metric = m; q.label_by = "ai"; } }
+      if (revIds.has(q.id) && REVERSIBLE.includes(q.type) && q.metric && q.metric !== "demo" && q.metric !== "none") q.reverse = true;
     }
     const byId = new Map(meta.questions.map(q => [q.id, q]));
     const clean = rows.map(r => {
@@ -542,6 +651,7 @@ async function route(request, env) {
       for (const [k, v] of Object.entries(r || {})) {
         const q = byId.get(k); if (!q) continue;
         if (q.type === "rating") { const n = Number(v); if (Number.isFinite(n) && n >= 1 && n <= 5) a[k] = Math.round(n * 10) / 10; }
+        else if (q.type === "nps") { const n = Number(v); if (Number.isInteger(n) && n >= 0 && n <= 10) a[k] = n; }
         else if (q.type === "multiple_choice") { const l = (Array.isArray(v) ? v : []).filter(o => q.options.includes(o)); if (l.length) a[k] = l; }
         else if (CHOICE_TYPES.includes(q.type)) { if (q.options.includes(v)) a[k] = v; }
         else { const t = String(v ?? "").trim(); if (t) a[k] = t.slice(0, 2000); }
@@ -579,9 +689,10 @@ async function route(request, env) {
     if (!isActiveTopic(meta.topic)) meta.topic = TOPICS[meta.topic] && meta.topic === "khac" ? "khac" : (isActiveTopic(src.topic) ? src.topic : "khac");
     const id = randomHex(5);
     const code = await nextCode(db, meta.topic); // cap ma tu dong, khong trung ke ca khi nhieu nguoi tao cung luc
+    // Mac dinh an toan: chi ai co link moi thay, phai dang nhap (Google / email da xac minh) moi tra loi duoc
     const stmts = [db.prepare(`INSERT INTO surveys (id, owner_id, title, description, topic, anonymous, purpose, questions, search_text, root_id, created, updated,
-                                 code, audience, department, starts_at, invited)
-                      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`)
+                                 code, audience, department, starts_at, invited, visibility, require_login)
+                      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'link', 1)`)
       .bind(id, user.id, meta.title, meta.description, meta.topic, meta.anonymous, meta.purpose, JSON.stringify(meta.questions),
         searchText({ ...meta, code }), id, now(), now(), code, meta.audience ?? "", meta.department ?? "", meta.starts_at ?? null, meta.invited ?? null)];
     if (b.template !== undefined) {
@@ -692,10 +803,10 @@ async function route(request, env) {
       if (existing) return json({ id: existing.id, existing: true });
       const nid = randomHex(5);
       await db.prepare(`INSERT INTO surveys (id, owner_id, status, title, description, topic, visibility, anonymous, purpose, decision,
-                          questions, search_text, root_id, parent_id, created, updated, code, audience, department, starts_at, invited)
-                        VALUES (?, ?, 'draft', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`)
+                          questions, search_text, root_id, parent_id, created, updated, code, audience, department, starts_at, invited, require_login)
+                        VALUES (?, ?, 'draft', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`)
         .bind(nid, user.id, s.title, s.description, s.topic, s.visibility, s.anonymous ? 1 : 0, s.purpose, s.decision,
-          JSON.stringify(s.questions), s.search_text, s.root_id, id, now(), now(), s.code, s.audience, s.department, null, s.invited).run();
+          JSON.stringify(s.questions), s.search_text, s.root_id, id, now(), now(), s.code, s.audience, s.department, null, s.invited, s.require_login ? 1 : 0).run();
       return json({ id: nid, existing: false });
     }
 
@@ -1018,7 +1129,7 @@ export async function handle(request, env) {
     return await route(request, env);
   } catch (e) {
     if (e instanceof WaitSignal) return json({ wait: Math.ceil(e.wait), label: e.label });
-    if (e instanceof HttpError) return json({ error: e.message }, e.status);
+    if (e instanceof HttpError) return json({ error: e.message, ...(e.code ? { code: e.code } : {}) }, e.status);
     if (e instanceof LLMError) return json({ error: e.message }, 502);
     if (e?.status) return json({ error: e.message }, e.status);
     console.error(e);

@@ -15,7 +15,7 @@ const SEV = { cao: "Cao", trung_binh: "Trung bình", thap: "Thấp" };
 const RISK = { cao: "Cao", trung_binh: "Trung bình", thap: "Thấp", khong_ro: "Không rõ" };
 const statusBadge = (s) => `<span class="badge ${esc(s)}">${STATUS_LABEL[s] || esc(s)}</span>`;
 
-class ApiError extends Error { constructor(msg, status) { super(msg); this.status = status; } }
+class ApiError extends Error { constructor(msg, status, code) { super(msg); this.status = status; if (code) this.code = code; } }
 
 async function api(path, body, method) {
   const opts = body === undefined && !method ? {} :
@@ -23,7 +23,7 @@ async function api(path, body, method) {
   let res;
   try { res = await fetch(path, opts); } catch { throw new ApiError("Không kết nối được máy chủ. Kiểm tra mạng rồi thử lại.", 0); }
   const data = await res.json().catch(() => ({ error: "Phản hồi không hợp lệ từ máy chủ." }));
-  if (!res.ok || data.error) throw new ApiError(data.error || res.statusText, res.status);
+  if (!res.ok || data.error) throw new ApiError(data.error || res.statusText, res.status, data.code);
   return data;
 }
 
@@ -46,7 +46,7 @@ async function busy(btn, label, fn) {
 }
 
 // ------------------------------------------------------------ dieu huong ----
-let ME = null, GOOGLE = false;
+let ME = null, GOOGLE = false, MAIL = true;   // MAIL: he thong da bat gui email (Brevo)
 const ICON = {
   list: '<path d="M7 4h12M7 12h12M7 20h12"/><circle cx="3" cy="4" r="1"/><circle cx="3" cy="12" r="1"/><circle cx="3" cy="20" r="1"/>',
   plus: '<path d="M12 5v14M5 12h14"/>',
@@ -63,9 +63,58 @@ const svgI = (k, size = 20) => `<svg width="${size}" height="${size}" viewBox="0
 const initials = (name) => String(name || "?").trim().split(/[\s@.]+/).filter(Boolean).slice(-2).map(w => w[0]).join("").toUpperCase();
 const avatar = (u) => u.avatar ? `<img src="${esc(u.avatar)}" alt="" referrerpolicy="no-referrer">` : esc(initials(u.name));
 
+// ---------------------------------------------------- nut hien/an mat khau ----
+// Gan nut 👁 vao moi o mat khau (goi lai duoc: o da co nut thi bo qua)
+function pwToggles(root = document) {
+  for (const inp of root.querySelectorAll('input[type="password"]:not([data-pw])')) {
+    inp.dataset.pw = "1";
+    const wrap = document.createElement("div"); wrap.className = "pw-wrap";
+    inp.parentNode.insertBefore(wrap, inp); wrap.append(inp);
+    const b = document.createElement("button");
+    b.type = "button"; b.className = "pw-eye"; b.textContent = "👁"; b.title = "Hiện mật khẩu"; b.setAttribute("aria-label", "Hiện mật khẩu"); b.setAttribute("aria-pressed", "false");
+    b.onclick = () => {
+      const show = inp.type === "password";
+      inp.type = show ? "text" : "password";
+      b.title = show ? "Ẩn mật khẩu" : "Hiện mật khẩu"; b.setAttribute("aria-label", b.title); b.setAttribute("aria-pressed", String(show));
+      b.classList.toggle("on", show); inp.focus();
+    };
+    wrap.append(b);
+  }
+}
+
+// Khung "kiem tra email" sau khi dang ky / khi dang nhap tai khoan chua xac minh, co nut gui lai
+function checkEmailBox(el, email, next) {
+  el.innerHTML = `<div class="notice ok-box"><b>📧 Kiểm tra hộp thư của bạn</b><br>Chúng tôi đã gửi link xác minh tới <b>${esc(email)}</b>.
+    Bấm link trong email để kích hoạt tài khoản (link có hiệu lực 24 giờ).<br><span class="muted">Không thấy email? Hãy kiểm tra cả mục <b>Thư rác / Spam</b> và <b>Quảng cáo</b>.</span>
+    <div class="actions" style="margin-top:.6rem"><button type="button" class="ghost small" id="btnResend">Gửi lại email xác minh</button><span class="muted" id="resendMsg"></span></div></div>`;
+  el.querySelector("#btnResend").onclick = () => busy(el.querySelector("#btnResend"), "Đang gửi…", async () => {
+    try { await api("/api/verify/resend", { email, next }); el.querySelector("#resendMsg").textContent = "Đã gửi lại. Kiểm tra cả mục Thư rác."; }
+    catch (e) { el.querySelector("#resendMsg").textContent = e.message; }
+  });
+}
+
+// Cau hoi de lo danh tinh trong khao sat an danh (giong src/questions.js IDENTITY_RULES)
+const IDENTITY_RULES = [
+  [/\b(ho va ten|ho ten|ten day du|ten cua ban|ban ten (la )?gi|ten (anh|chi|em) la|full ?name|your name)\b/, "họ tên"],
+  [/\b(e-?mail|gmail|dia chi thu)\b/, "email"],
+  [/\b(so dien thoai|dien thoai|sdt|so dt|zalo|phone)\b/, "số điện thoại"],
+  [/\b(ma nhan vien|ma so nhan vien|ma nv|msnv|employee id|ma the)\b/, "mã nhân viên"],
+  [/\b(ngay sinh|nam sinh|sinh ngay|sinh nhat|date of birth)\b/, "ngày sinh"],
+  [/\b(cccd|cmnd|can cuoc|chung minh nhan dan|ho chieu|so bao hiem|ma so thue)\b/, "giấy tờ tùy thân"],
+  [/\b(dia chi nha|noi o|dia chi thuong tru|dia chi tam tru)\b/, "địa chỉ nhà"],
+  [/\b(ten (quan ly|truong phong|truong nhom|sep|cap tren|leader)|quan ly (cua ban|truc tiep) la ai)\b/, "tên quản lý (dễ suy ra nhóm rất nhỏ)"],
+  [/\b(chuc danh|chuc vu) (cu the|chinh xac|cua ban la gi)\b/, "chức danh cụ thể"],
+];
+function identityRisks(questions) {
+  const n = (t) => String(t ?? "").normalize("NFD").replace(/[̀-ͯ]/g, "").replace(/đ/g, "d").replace(/Đ/g, "D").toLowerCase().replace(/\s+/g, " ");
+  const out = [];
+  (questions || []).forEach((q, i) => { const hit = IDENTITY_RULES.find(([re]) => re.test(n(q.question))); if (hit) out.push({ index: i, question: q.question, reason: hit[1] }); });
+  return out;
+}
+
 async function initPage({ active = "", requireLogin = false, requireAdmin = false, sidebar = "" } = {}) {
   const me = await api("/api/me").catch(() => ({ user: null, google: false }));
-  ME = me.user; GOOGLE = !!me.google;
+  ME = me.user; GOOGLE = !!me.google; MAIL = me.mail !== false;
   const here = encodeURIComponent(location.pathname + location.search);
   const tab = (href, text, key) => `<a class="tn ${active === key ? "on" : ""}" href="${href}">${text}</a>`;
   const bar = document.createElement("header");
@@ -102,6 +151,7 @@ async function initPage({ active = "", requireLogin = false, requireAdmin = fals
       $("sideQuota").innerHTML = `<b>Lượt AI hôm nay</b><br>Gợi ý câu hỏi: ${f(q.gen)}<br>Phân tích: ${f(q.ana)}`;
     }).catch(() => {});
   }
+  pwToggles();
   setTimeout(() => { document.documentElement.dataset.ready = "1"; }); // danh dau trang da khoi tao xong (dung cho kiem thu)
   // Khong du quyen: chuyen huong / bao loi roi dung han script cua trang (promise khong bao gio xong, khong nem loi)
   const halt = () => new Promise(() => {});
@@ -366,16 +416,44 @@ function fbReportHtml(a) {
 const evChips = (ev) => ev && ev.length
   ? `<span class="ev">${ev.map(c => `<a href="#ev-${esc(c)}" data-ev="${esc(c)}" title="Xem bằng chứng ${esc(c)}">${esc(c)}</a>`).join("")}</span>` : "";
 
+// Con so AI viet khong khop so lieu (kiem tra bang code o may chu)
+const unvHtml = (list) => (list && list.length
+  ? `<span class="unv" title="Con số này không khớp số liệu đã tính của các mã bằng chứng. Hãy kiểm tra lại trước khi dùng.">⚠ chưa khớp số liệu: ${esc(list.join(", "))}</span>` : "");
+
 function reportItems(list, withSev) {
   if (!list || !list.length) return `<p class="muted">Không có</p>`;
   return `<ul class="list">${list.map(it => {
     const sev = withSev && it.severity ? `<span class="sev sev-${esc(it.severity)}">${SEV[it.severity] || esc(it.severity)}</span>` : "";
-    return `<li>${sev}${esc(it.text)}${evChips(it.evidence)}</li>`;
+    const tags = (it.auto ? `<span class="tag-auto" title="AI bỏ sót, hệ thống tự thêm từ ý kiến nghiêm trọng phát hiện theo từ khóa">hệ thống thêm</span>` : "") +
+      (it.softened ? `<span class="tag-auto" title="Mẫu quá nhỏ nên hạ từ mức Cao">đã hạ mức (mẫu nhỏ)</span>` : "");
+    return `<li>${sev}${esc(it.text)}${evChips(it.evidence)}${tags}${unvHtml(it.unverified)}</li>`;
   }).join("")}</ul>`;
+}
+
+// Chu de y kien mo: dem theo nhom (phong ban...) va khoi "y kien nghiem trong"
+const byGroupHtml = (bg) => (bg && Object.keys(bg).length
+  ? `<div class="theme-bg">Theo nhóm: ${Object.entries(bg).sort((a, b) => b[1] - a[1]).map(([g, c]) => `${esc(g)} <b>${c}</b>`).join(" · ")}</div>` : "");
+function seriousHtml(s) {
+  if (!s) return "";
+  return `<div class="theme serious" id="ev-${esc(s.code)}"><div class="theme-head"><span><span class="code">${esc(s.code)}</span>⚠ Ý kiến nghiêm trọng</span>
+    <span class="sent-tieu_cuc" style="font-size:13px">${s.count} người</span></div>
+    <div class="theme-desc">Hệ thống tự phát hiện theo từ khóa (xúc phạm, quấy rối, ép buộc, an toàn…). Cần xác minh và xử lý riêng, bảo vệ người phản ánh.</div>
+    ${byGroupHtml(s.by_group)}${(s.quotes || []).map(q => `<div class="quote">“${esc(q)}”</div>`).join("")}</div>`;
 }
 
 function renderSegments(seg) {
   if (!seg) return "";
+  // Khao sat nhap tu file: bang so sanh luu theo dinh dang trang "Phan tich ket qua" (cols / values / index)
+  if (!Array.isArray(seg.scale_questions) && Array.isArray(seg.cols)) {
+    let h = `<h3>So sánh theo nhóm</h3><p class="muted">Theo câu: ${esc(seg.question || "")}. Điểm quy về thang 5. Nhóm dưới ${seg.min_group} người được làm mờ: chỉ để tham khảo, AI không kết luận dựa trên các nhóm này.</p>
+      <div class="tbl-wrap"><table><thead><tr><th>Nhóm</th><th class="n">Số người</th><th class="n">Điểm chung</th>` +
+      seg.cols.map(c => `<th class="n" title="${esc(c.name)}">${esc(c.name.length > 28 ? c.name.slice(0, 27) + "…" : c.name)} [${esc(c.id)}]</th>`).join("") + `</tr></thead><tbody>`;
+    for (const g of seg.groups || []) {
+      h += `<tr class="${g.enough ? "" : "dim"}"><td>${esc(g.group)}</td><td class="n">${g.n}</td><td class="n">${g.index ?? "–"}</td>` +
+        seg.cols.map(c => `<td class="n">${g.values?.[c.id] ?? "–"}</td>`).join("") + `</tr>`;
+    }
+    return h + `</tbody></table></div>`;
+  }
   let html = `<h3>So sánh theo nhóm</h3><p class="muted">Theo câu [${esc(seg.qid)}] ${esc(seg.question)}. ` +
     `Nhóm dưới ${seg.min_group} người được làm mờ: chỉ để tham khảo, AI không kết luận dựa trên các nhóm này.</p>`;
   if (!seg.scale_questions.length) return html + `<p class="muted">Khảo sát không có câu thang điểm / sao / NPS để so sánh.</p>`;
@@ -398,9 +476,9 @@ function renderReport(el, a) {
   if (s.retention_risk) {
     const r = s.retention_risk;
     html += `<div class="risk ${esc(r.level)}"><b>Mức nguy cơ nghỉ việc:</b><span class="lvl">${RISK[r.level] || "Không rõ"}</span>
-      <p>${esc(r.reason) || (r.level === "khong_ro" ? "Khảo sát chưa có câu hỏi đủ để đánh giá nguy cơ nghỉ việc (vd. ý định gắn bó, eNPS)." : "")}${evChips(r.evidence)}</p></div>`;
+      <p>${esc(r.reason) || (r.level === "khong_ro" ? "Khảo sát chưa có câu hỏi đủ để đánh giá nguy cơ nghỉ việc (vd. ý định gắn bó, eNPS)." : "")}${evChips(r.evidence)}${unvHtml(r.unverified)}</p></div>`;
   }
-  html += `<h3>Tóm tắt</h3><p class="summary">${esc(s.summary)}</p>`;
+  html += `<h3>Tóm tắt</h3><p class="summary">${esc(s.summary)}${unvHtml(s.summary_unverified)}</p>`;
   if (s.quick_actions) html += `<div class="actions-box"><h3>Việc nên làm ngay <span class="muted" style="font-weight:400">(30 ngày tới)</span></h3>${reportItems(s.quick_actions)}</div>`;
   html += `
     <h3>Điểm nổi bật</h3>${reportItems(s.highlights)}
@@ -419,8 +497,9 @@ function renderReport(el, a) {
       html += (st.themes || []).length ? st.themes.map(t => `<div class="theme" id="ev-${esc(t.code)}">
         <div class="theme-head"><span><span class="code">${esc(t.code)}</span>${esc(t.name)}</span>
         <span class="sent-${esc(t.sentiment)}" style="font-size:13px">${SENT[t.sentiment] || ""} · ${t.count} người</span></div>
-        ${t.description ? `<div class="theme-desc">${esc(t.description)}</div>` : ""}
+        ${t.description ? `<div class="theme-desc">${esc(t.description)}</div>` : ""}${byGroupHtml(t.by_group)}
         ${t.examples.map(e => `<div class="quote">“${esc(e)}”</div>`).join("")}</div>`).join("") : `<p class="muted">Không có ý kiến cụ thể.</p>`;
+      html += seriousHtml(st.serious);
       if (st.no_content) html += `<p class="muted">${st.no_content} người trả lời không có nội dung cụ thể (vd. "không có ý kiến").</p>`;
     } else html += renderStat(st);
     html += `</div>`;
@@ -434,7 +513,15 @@ document.addEventListener("click", (e) => {
   if (!a) return;
   e.preventDefault();
   const el = document.getElementById("ev-" + a.dataset.ev);
-  if (!el) return;
+  if (!el) {
+    // Chua co muc chi tiet (vd. chua chay phan tich AI o trang ket qua): mo tab AI de thay nut phan tich
+    const ai = document.querySelector('.stab button[data-tab="ai"]');
+    if (ai) { ai.click(); window.scrollTo({ top: 0, behavior: "smooth" }); }
+    return;
+  }
+  // Muc chi tiet nam trong tab dang an (vd. bam ma o tab "Chi so nhan su", chi tiet o tab AI) -> mo tab do truoc
+  const tab = el.closest("section[id^='tab-']");
+  if (tab && tab.classList.contains("hidden")) document.querySelector(`.stab button[data-tab="${tab.id.slice(4)}"]`)?.click();
   el.scrollIntoView({ behavior: "smooth", block: "center" });
   el.classList.remove("flash"); void el.offsetWidth; el.classList.add("flash");
 });

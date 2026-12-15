@@ -40,7 +40,7 @@ globalThis.fetch = (url, init = {}) => {
   return Promise.resolve(new Response(JSON.stringify({ choices: [{ message: { content: JSON.stringify(out) } }] }),
     { headers: { "x-ratelimit-remaining-tokens": "7000", "x-ratelimit-reset-tokens": "1s", "x-ratelimit-limit-tokens": "8000" } }));
 };
-const env = { DB: new D1(), APP_SECRET: "e2e", GROQ_API_KEY: "gsk_test", GROQ_URL: MOCK };
+const env = { DB: new D1(), APP_SECRET: "e2e", GROQ_API_KEY: "gsk_test", GROQ_URL: MOCK, MAIL_OUTBOX: [] };
 await handle(new Request("https://x.test/api/topics"), env);
 await env.DB.prepare("INSERT INTO users (email, name, pass_hash, username, role, terms_at, created) VALUES (?, ?, ?, ?, ?, 1, 1)")
   .bind("@adm", "Quản trị", await hashPassword("Admin-pass-1"), "Admin_e2e", "admin").run();
@@ -98,8 +98,13 @@ try {
   await pg.goto(BASE + "/register");
   await pg.fill("#name", "Lan HR"); await pg.fill("#email", "lan@e2e.vn"); await pg.fill("#password", "matkhau123");
   await pg.fill("#password2", "matkhau123"); await pg.check("#terms"); await pg.click("#btn");
-  await pg.waitForURL(u => !/register/.test(u.pathname), { timeout: 10000 }).catch(async e => { throw new Error(e.message + " | " + await pg.locator("body").innerText()); });
-  ok("đăng ký tài khoản mới qua giao diện");
+  // Dang ky xong: kiem tra email -> mo link xac minh trong email -> bam nut -> dang nhap
+  await pg.waitForSelector("#sent #btnResend", { timeout: 10000 });
+  const vm = env.MAIL_OUTBOX.findLast(x => x.to === "lan@e2e.vn");
+  await pg.goto(BASE + new URL(vm.text.match(/https?:\/\/\S+/)[0]).pathname + new URL(vm.text.match(/https?:\/\/\S+/)[0]).search);
+  await pg.click("#btn");
+  await pg.waitForURL(u => !/verify/.test(u.pathname), { timeout: 10000 }).catch(async e => { throw new Error(e.message + " | " + await pg.locator("body").innerText()); });
+  ok("đăng ký tài khoản mới qua giao diện + xác minh email");
   await pg.goto(BASE + "/admin");
   await pg.waitForURL(u => !/\/admin/.test(u.pathname), { timeout: 10000 }).catch(() => {});
   assert.ok(!(await pg.locator(".stab").count()), "người thường không thấy trang admin");
@@ -132,6 +137,10 @@ try {
   assert.equal(got.questions.find(q => q.id === "q3").reverse, true);
   assert.equal(got.questions.find(q => q.id === "q2").metric, "sat");
   ok("sửa nháp: tiêu đề/phòng ban tự lưu, AI gợi ý nhãn (hài lòng, nghỉ việc đảo chiều) được lưu");
+  // Mac dinh bat buoc dang nhap; khao sat nay cho khach tra loi -> bo chon trong trinh soan (tu luu)
+  assert.equal(await pg.isChecked("#require_login"), true, "mặc định bắt buộc đăng nhập");
+  await pg.uncheck("#require_login"); await pg.waitForTimeout(1800);
+  assert.equal((await api(pg, `/api/surveys/${s1}`, null, "GET")).data.require_login, 0, "bỏ chọn được lưu");
   await pg.click("#btnPublish");
   await pg.waitForURL(/share/, { timeout: 10000 });
   got = (await api(pg, `/api/surveys/${s1}`, null, "GET")).data; assert.equal(got.status, "published");
@@ -182,6 +191,7 @@ try {
 
   // ---- 5. Tong quan + So sanh ---------------------------------------------------
   const s3 = await mk("Khảo sát nghỉ việc Q2", "nghi_viec");
+  await api(pg, `/api/surveys/${s3}`, { require_login: false }, "PUT");   // khach tra loi
   await api(pg, `/api/surveys/${s3}/publish`, {});
   const g2 = await newPage(await browser.newContext());
   await g2.goto(BASE + "/privacy");

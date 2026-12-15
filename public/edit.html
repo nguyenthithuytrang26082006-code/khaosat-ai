@@ -41,6 +41,7 @@
         <input type="number" id="invited" min="1" max="1000000" step="1" placeholder="VD: 120"></div>
     </div>
     <label class="check"><input type="checkbox" id="anonymous"> Khảo sát ẩn danh <span class="hint">– bạn sẽ không thấy tên/email người trả lời (nên bật cho khảo sát nhân viên)</span></label>
+    <label class="check"><input type="checkbox" id="require_login"> Bắt buộc đăng nhập để trả lời <span class="hint">– mỗi người chỉ trả lời 1 lần (tài khoản Google hoặc email đã xác minh). Tắt nếu muốn khách trả lời không cần tài khoản (chỉ chặn trùng theo trình duyệt).</span></label>
     <label for="decision">Kết quả dùng để quyết định điều gì? <small>(không bắt buộc, giúp AI phân tích đúng trọng tâm)</small></label>
     <input type="text" id="decision" maxlength="500" placeholder="VD: Có nên điều chỉnh chính sách lương thưởng năm sau không">
   </section>
@@ -75,6 +76,7 @@
       <button class="ghost small" id="btnLabels" title="AI đề xuất chỉ số (hài lòng, gắn kết, nghỉ việc…) và câu đảo chiều cho từng câu; bạn xem lại rồi mới lưu">✨ AI gợi ý nhãn chỉ số</button></div>
     <p class="muted" id="labelNote" style="margin:.3rem 0 .6rem;font-size:.85rem">Nhãn chỉ số giúp Dashboard và so sánh tính đúng điểm hài lòng, gắn kết, ý định nghỉ việc. Câu chưa gắn nhãn được nhận diện tự động theo từ khóa. <b>Câu đảo chiều</b> là phát biểu tiêu cực (điểm cao = tệ hơn) nên được đảo điểm khi tính.</p>
     <div class="err" id="labErr"></div><div class="muted" id="labOk" style="margin-bottom:.4rem"></div>
+    <div id="idWarn" class="hidden"></div>
     <div id="questions"></div>
     <div class="empty hidden" id="qEmpty">Chưa có câu hỏi. Dùng AI gợi ý ở trên, thêm câu hỏi thủ công, hoặc <a href="/create?mode=tpl">chọn một mẫu nhân sự</a>.</div>
     <div class="row" style="margin-top:10px">
@@ -108,7 +110,18 @@ function blankQuestion(type) {
 }
 
 // ------------------------------------------------------------- luu tu dong ----
+// Khao sat an danh co cau de lo danh tinh -> canh bao (van cho dang)
+function idWarn() {
+  const r = S.anonymous ? identityRisks(S.questions) : [];
+  $("idWarn").classList.toggle("hidden", !r.length);
+  $("idWarn").innerHTML = r.length ? `<div class="warn-q"><b>⚠ Khảo sát ẩn danh nhưng có câu hỏi dễ lộ danh tính</b>
+    <ul style="margin:.3rem 0 .2rem">${r.map(x => `<li>Câu ${x.index + 1}: “${esc(x.question.slice(0, 90))}” – hỏi <b>${esc(x.reason)}</b></li>`).join("")}</ul>
+    <span class="muted">Người trả lời có thể không dám trả lời thật. Hãy xóa / sửa câu này, hoặc tắt “Khảo sát ẩn danh” nếu thật sự cần thông tin này.</span></div>` : "";
+  return r;
+}
+
 function markDirty() {
+  idWarn();
   dirty = true;
   const bar = document.querySelector(".sbt b");
   if (bar) bar.textContent = S.title || "(Chưa có tiêu đề)";
@@ -123,7 +136,7 @@ async function save() {
   if (!dirty) return;
   dirty = false;
   $("saveState").innerHTML = '<span class="spinner"></span> Đang lưu…';
-  const body = { ...Object.fromEntries(META.map(k => [k, S[k]])), anonymous: S.anonymous, questions: S.questions,
+  const body = { ...Object.fromEntries(META.map(k => [k, S[k]])), anonymous: S.anonymous, require_login: !!S.require_login, questions: S.questions,
     invited: S.invited ? Number(S.invited) : null, starts_at: S.startDay || null };
   saving = api(`/api/surveys/${id}`, body, "PUT")
     .then((r) => {
@@ -292,6 +305,9 @@ $("btnPublish").onclick = () => {
   if (!S.title.trim()) return alert("Hãy nhập tiêu đề khảo sát.");
   if (!S.questions.length) return alert("Khảo sát cần ít nhất 1 câu hỏi.");
   if (blank >= 0) return alert(`Câu ${blank + 1} chưa có nội dung.`);
+  const risks = S.anonymous ? identityRisks(S.questions) : [];
+  if (risks.length && !confirm("⚠ Khảo sát ẩn danh nhưng có câu hỏi dễ lộ danh tính:\n" + risks.map(x => `- Câu ${x.index + 1}: hỏi ${x.reason}`).join("\n") +
+    "\n\nNgười trả lời có thể không dám trả lời thật. Vẫn tiếp tục đăng?")) return;
   if (!confirm("Sau khi đăng, bạn sẽ KHÔNG thể sửa nội dung khảo sát này nữa.\n" +
     "Nếu cần sửa, bạn có thể tạo phiên bản mới (khảo sát mới, bắt đầu lại từ 0 câu trả lời).\n\nĐăng khảo sát ngay?")) return;
   busy($("btnPublish"), "Đang đăng…", async () => {
@@ -327,6 +343,9 @@ $("btnDelete").onclick = async () => {
     for (const k of META) { $(k).value = S[k] ?? ""; $(k).addEventListener("input", () => { S[k] = $(k).value; markDirty(); }); }
     $("anonymous").checked = !!S.anonymous;
     $("anonymous").onchange = () => { S.anonymous = $("anonymous").checked; markDirty(); };
+    $("require_login").checked = !!S.require_login;
+    $("require_login").onchange = () => { S.require_login = $("require_login").checked; markDirty(); };
+    idWarn();
     if (S.parent_id) {
       $("revNote").innerHTML = `Đây là bản nháp của <b>phiên bản ${S.version}</b>. Khi bạn đăng bản này, phiên bản cũ sẽ tự động đóng và trỏ người trả lời sang bản mới.`;
       $("revNote").classList.remove("hidden");

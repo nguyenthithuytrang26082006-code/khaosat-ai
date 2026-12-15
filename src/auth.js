@@ -1,4 +1,5 @@
 // Dang ky, dang nhap, phien dang nhap, gioi han so lan thu.
+import { mailEnabled } from "./mail.js";
 import { HttpError, now, cookies, b64url, b64urlDecode, sha256, randomToken, isHttps, safeEqual, clientIp } from "./http.js";
 
 export const SESSION_COOKIE = "ks_sess";
@@ -53,11 +54,14 @@ export async function currentUser(request, env) {
   const token = cookies(request)[SESSION_COOKIE];
   if (!token || token.length > 100) return null;
   const row = await env.DB.prepare(
-    `SELECT u.id, u.email, u.name, u.avatar, u.locked, u.quota_gen, u.quota_ana, u.terms_at, u.role, u.username, u.pass_hash, s.via FROM sessions s JOIN users u ON u.id = s.user_id
+    `SELECT u.id, u.email, u.name, u.avatar, u.locked, u.quota_gen, u.quota_ana, u.terms_at, u.role, u.username, u.pass_hash, u.email_verified, u.google_sub, s.via FROM sessions s JOIN users u ON u.id = s.user_id
      WHERE s.token_hash = ? AND s.expires > ?`).bind(await sha256(token), now()).first();
   if (!row || row.locked) return null;
   return { id: row.id, email: row.email, name: row.name, avatar: row.avatar, quota_gen: row.quota_gen, quota_ana: row.quota_ana,
     terms_at: row.terms_at, via: row.via || "password", role: row.role || null, username: row.username || null, has_password: !!row.pass_hash,
+    // Da xac minh: email da bam link xac minh, hoac tai khoan Google (Google da xac minh), hoac tai khoan do admin cap (ten dang nhap)
+    // Chua bat gui email (khong co Brevo) -> khong the xac minh -> coi nhu da xac minh de van tra loi duoc khao sat
+    verified: row.email_verified === 1 || !!row.google_sub || !!row.username || !mailEnabled(env),
     is_admin: row.role === "admin", is_hr: row.role === "admin" || row.role === "hr", token };
 }
 
@@ -71,6 +75,30 @@ export async function requireAdmin(request, env) {
   const u = await requireUser(request, env);
   if (!u.is_admin) throw new HttpError(403, "Chỉ quản trị viên mới được truy cập.");
   return u;
+}
+
+// --------------------------------------- ma trong link email (1 lan, co han) ----
+export const TOKEN_TTL = { verify: 24 * 3600, reset: 30 * 60 };
+
+// Tao ma moi (xoa ma cu cung loai cua nguoi nay -> chi link moi nhat dung duoc). Tra ve ma goc de dat vao link.
+export async function createEmailToken(db, userId, kind) {
+  const token = randomToken(32);
+  await db.batch([
+    db.prepare("DELETE FROM email_tokens WHERE (user_id = ? AND kind = ?) OR expires < ?").bind(userId, kind, now()),
+    db.prepare("INSERT INTO email_tokens (token_hash, user_id, kind, expires, created) VALUES (?, ?, ?, ?, ?)")
+      .bind(await sha256(token), userId, kind, now() + TOKEN_TTL[kind], now()),
+  ]);
+  return token;
+}
+
+// Dung ma: hop le -> xoa ngay (chi dung 1 lan) va tra ve user_id; sai / het han -> null
+export async function useEmailToken(db, token, kind) {
+  if (typeof token !== "string" || token.length < 20 || token.length > 100) return null;
+  const h = await sha256(token);
+  const row = await db.prepare("SELECT user_id, expires FROM email_tokens WHERE token_hash = ? AND kind = ?").bind(h, kind).first();
+  if (!row) return null;
+  await db.prepare("DELETE FROM email_tokens WHERE token_hash = ?").bind(h).run();
+  return row.expires > now() ? row.user_id : null;
 }
 
 // ------------------------------------------------------- gioi han so lan ----

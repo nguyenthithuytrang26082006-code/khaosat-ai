@@ -64,9 +64,9 @@ $("back").href = `/results?id=${id}`;
       let rounds = null;
       try { rounds = (await api(`/api/surveys/${id}/compare`)).rounds; } catch { /* khong co ky de so sanh */ }
       const cur = rounds ? rounds.findIndex(r => r.current) : -1;
-      const view = Insights.viewFromSurvey(R, S.analysis);
+      const view = Insights.viewFromSurvey(R, S.analysis, S.questions);
       const list = rounds && rounds.length >= 2 ? rounds.map(r => ({ ...r, label: `Kỳ ${r.version}${r.current ? " (hiện tại)" : ""}` })) : null;
-      $("doc").insertAdjacentHTML("beforeend", `<h2 class="pbreak">3. Chỉ số nhân sự</h2>` + Insights.panelHtml(view, { texts: R.stats.flatMap(st => st.texts || []), prev: cur > 0 ? rounds[cur - 1] : null, rounds: list }));
+      $("doc").insertAdjacentHTML("beforeend", `<h2 class="pbreak">3. Chỉ số nhân sự</h2>` + Insights.panelHtml(view, { summary: false, texts: R.stats.flatMap(st => st.texts || []), prev: cur > 0 ? rounds[cur - 1] : null, rounds: list }));
     } catch { /* bo qua phan chi so neu loi */ }
     $("doc").insertAdjacentHTML("beforeend", `<footer class="pfoot">Báo cáo tạo bởi KhảoSát AI · ${esc(location.host)} · Phân tích AI chỉ mang tính tham khảo.</footer>`);
   } catch (e) { $("err").textContent = e.message; }

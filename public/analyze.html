@@ -58,8 +58,10 @@
 <script src="/assets/fileimport.js"></script>
 <script src="/assets/insights.js"></script>
 <script>
-const KIND_OPTS = [["likert", "Thang đo có thứ tự"], ["numeric", "Số"], ["choice", "Chọn một"], ["multi", "Chọn nhiều"], ["text", "Câu hỏi mở"], ["skip", "Bỏ qua"]];
+const KIND_OPTS = [["likert", "Thang đo có thứ tự"], ["numeric", "Số"], ["nps", "eNPS / NPS (0–10)"], ["choice", "Chọn một"], ["multi", "Chọn nhiều"], ["text", "Câu hỏi mở"], ["skip", "Bỏ qua"]];
 const MAX_OPEN = 5;
+// Ly do nhan dien chi lap lai ten loai cot -> khong hien cho gon
+const PLAIN_REASON = new Set(["Chọn một đáp án", "Thang đo có thứ tự", "Nhiều lựa chọn trong một ô", "Câu trả lời tự do", "Dữ liệu dạng số"]);
 let TAX = null, IMPORT = null, SHEETS = [], TABLE = null, COLS = [], FILE_NAME = "", PREV = null, RES = null, RAW_TEXTS = [], editWired = false;
 
 function setErr(m) { $("err").textContent = m || ""; }
@@ -88,11 +90,18 @@ function pickSheet(i) {
 
 function renderCols() {
   $("colBody").innerHTML = COLS.map((c, i) => {
-    const opts = KIND_OPTS.filter(([k]) => k !== "likert" || c.likert)
+    const opts = KIND_OPTS.filter(([k]) => (k !== "likert" || c.likert) && (k !== "nps" || c.kind === "nps" || c.kind === "numeric"))
       .map(([k, t]) => `<option value="${k}" ${c.kind === k ? "selected" : ""}>${t}</option>`).join("");
+    // Cau cho diem: cho chon "Dao chieu" (diem cao = tieu cuc) va "Tinh rieng" (khong gop vao diem chung / nhom)
+    const scored = c.kind === "likert" || (c.kind === "numeric" && c.scaled !== false);
+    const flags = scored ? `<div class="colflags">
+        <label title="Câu phát biểu tiêu cực (vd. “Tôi thường kiệt sức”): điểm cao = TỆ. Khi tính sẽ đảo điểm (6 − điểm) để cao = tốt như các câu khác.">
+          <input type="checkbox" data-rev="${i}" ${c.reverse ? "checked" : ""}> Đảo chiều</label>
+        <label title="Không gộp câu này vào điểm tổng hợp và điểm nhóm câu hỏi; vẫn hiện kết quả riêng.">
+          <input type="checkbox" data-alone="${i}" ${c.alone ? "checked" : ""}> Tính riêng</label></div>` : "";
     return `<tr class="${c.kind === "skip" ? "skip" : ""}"><td>${i + 1}</td><td class="hd">${esc(c.group ? `${c.group} – ${c.label}` : c.label)}</td>
       <td class="n">${fmtInt(c.answered)}</td><td class="smp">${c.sample.map(esc).join(" · ")}</td>
-      <td><select data-i="${i}" aria-label="Cách phân tích cột ${i + 1}">${opts}</select>${c.kind === "skip" ? `<div class="smp">${esc(c.reason)}</div>` : ""}</td></tr>`;
+      <td><select data-i="${i}" aria-label="Cách phân tích cột ${i + 1}">${opts}</select>${flags}${c.reason && !PLAIN_REASON.has(c.reason) ? `<div class="smp">${esc(c.reason)}</div>` : ""}</td></tr>`;
   }).join("");
 }
 
@@ -100,23 +109,56 @@ function fillSeg() {
   const keep = $("segSel").value;
   const cand = FileImport.segmentCandidates(COLS);
   $("segSel").innerHTML = `<option value="">Không so sánh</option>` + cand.map(c => `<option value="${c.idx}">${esc(c.label.slice(0, 80))} (${c.distinct} nhóm)</option>`).join("");
-  if ([...$("segSel").options].some(o => o.value === keep)) $("segSel").value = keep;
+  if (keep !== "" && [...$("segSel").options].some(o => o.value === keep)) $("segSel").value = keep;
+  else if (keep === "" && !segTouched) {
+    // Mac dinh so sanh theo phong ban / bo phan neu file co cot nay (de thay van de tap trung o dau)
+    const dept = cand.find(c => /\b(phong ban|bo phan|don vi|khoi|department|team)\b/.test(FileImport.nrm(c.label)));
+    if (dept) $("segSel").value = String(dept.idx);
+  }
+}
+let segTouched = false;
+
+// Dem moi chu de y kien mo theo nhom dang so sanh (chi nhom >= MIN_GROUP nguoi, tranh lo danh tinh)
+function addByGroup(r, st, segIdx, sizes) {
+  const rows = []; TABLE.rows.forEach((row, i) => { if (row[st.idx] !== "") rows.push(i); });   // y kien thu k <-> dong rows[k]
+  const count = (idx) => {
+    if (segIdx === null || !idx) return undefined;
+    const o = {};
+    for (const k of new Set(idx)) {
+      const row = TABLE.rows[rows[k]]; if (!row) continue;
+      const g = String(row[segIdx]); if (!g || (sizes[g] || 0) < FileImport.MIN_GROUP) continue;
+      o[g] = (o[g] || 0) + 1;
+    }
+    return Object.keys(o).length ? o : undefined;
+  };
+  for (const t of r.themes || []) { t.by_group = count(t.idx); delete t.idx; }
+  if (r.serious) { r.serious.by_group = count(r.serious.idx); delete r.serious.idx; }
 }
 
 // ------------------------------------------------------------ ket qua ----
 const scoreColor = (s5) => (s5 === null || s5 === undefined ? undefined : SAT_COLOR[Math.max(1, Math.min(5, Math.round(s5)))]);
-const KIND_LABEL = { likert: "Thang đo", numeric: "Số", choice: "Chọn một", multi: "Chọn nhiều", text: "Câu mở" };
+const KIND_LABEL = { likert: "Thang đo", numeric: "Số", nps: "eNPS / NPS", choice: "Chọn một", multi: "Chọn nhiều", text: "Câu mở" };
 
 function statBlock(st) {
   if (st.kind === "text") return "";
   const bits = [];
-  if (st.mean !== undefined) bits.push(`Trung bình: <b style="color:var(--bd);font-size:1.05rem">${st.mean}</b>${st.scale ? ` (thang ${st.scale[0]}–${st.scale[1]})` : ""}`);
-  if (st.median !== undefined) bits.push(`trung vị ${st.median}`);
-  if (st.sd !== undefined) bits.push(`độ lệch chuẩn ${st.sd}`);
-  if (st.high_pct !== undefined) bits.push(`${st.high_pct}% mức cao`);
-  if (st.low_pct !== undefined) bits.push(`${st.low_pct}% mức thấp`);
+  if (st.kind === "nps") {
+    const g = st.groups;
+    bits.push(`eNPS: <b style="color:var(--bd);font-size:1.05rem">${st.nps > 0 ? "+" : ""}${st.nps}</b> (ủng hộ 9–10: ${g.promoters} · trung lập 7–8: ${g.passives} · phản đối 0–6: ${g.detractors})`);
+    bits.push(`trung bình ${st.mean}/10`);
+  } else {
+    if (st.mean !== undefined) bits.push(`Trung bình: <b style="color:var(--bd);font-size:1.05rem">${st.mean}</b>${st.scale ? ` (thang ${st.scale[0]}–${st.scale[1]})` : ""}`);
+    if (st.median !== undefined) bits.push(`trung vị ${st.median}`);
+    if (st.sd !== undefined) bits.push(`độ lệch chuẩn ${st.sd}`);
+    // Cau dao chieu: % muc cao / thap tinh SAU khi dao (theo huong tot / xau)
+    if (st.high_pct !== undefined) bits.push(st.reverse ? `${st.high_pct}% trả lời theo hướng tích cực` : `${st.high_pct}% mức cao`);
+    if (st.low_pct !== undefined) bits.push(st.reverse ? `${st.low_pct}% theo hướng tiêu cực` : `${st.low_pct}% mức thấp`);
+  }
+  let note = "";
+  if (st.reverse) note += `<div class="notice" style="margin:.3rem 0">↺ <b>Câu đảo chiều</b>: điểm gốc cao = tiêu cực. Khi tính chỉ số đã đảo điểm → <b>${st.mean5}/5</b> (cao = tốt).</div>`;
+  if (st.alone) note += `<div class="muted" style="margin:.2rem 0">Tính riêng: không gộp vào điểm tổng hợp và điểm nhóm câu hỏi.</div>`;
   const rows = st.dist.map(d => [d[0], d[1], scoreColor(d[2])]);
-  return (bits.length ? `<div class="muted" style="margin-bottom:.3rem">${bits.join(" · ")}</div>` : "") + chart(rows, st.kind === "multi" || st.kind === "choice" ? st.answered : rows.reduce((s, r) => s + r[1], 0));
+  return note + (bits.length ? `<div class="muted" style="margin-bottom:.3rem">${bits.join(" · ")}</div>` : "") + chart(rows, st.kind === "multi" || st.kind === "choice" ? st.answered : rows.reduce((s, r) => s + r[1], 0));
 }
 
 function segTable(sg) {
@@ -176,14 +218,13 @@ function renderResult(a) {
   let html = `<div class="row noprint" style="margin-top:1.4rem"><h2 style="flex:1;margin:0">Kết quả phân tích</h2><button class="ghost small" id="btnEdit">✎ Chỉnh sửa kết quả AI</button><button class="ghost small" id="btnXlsx">⤓ Xuất Excel</button><button class="ghost small" id="btnPrint">🖨 In / lưu PDF</button></div>
     <p class="muted">${esc(a.filename)} · phân tích bởi <b>${esc(a.model)}</b> · ${fmtDate(a.at)}` +
     (u ? ` · ${fmtInt(u.tokens)} token, ${u.calls} lần gọi AI` + (u.waited ? ` (chờ giới hạn ${Math.round(u.waited)} giây)` : "") : "") + `</p>`;
-  html += `<div class="stat-grid" style="margin-bottom:1rem"><div class="stat"><div class="label">Số người trả lời</div><div class="kpi">${fmtInt(a.n)}</div></div>
-    <div class="stat"><div class="label">Số câu hỏi phân tích</div><div class="kpi">${a.stats.length}</div></div>` +
-    (a.overall ? `<div class="stat"><div class="label">Điểm tổng hợp (thang 5)</div><div class="kpi">${a.overall.mean}</div></div>` : "") + `</div>`;
   if (a.purpose) html += `<p class="muted">Mục đích: <b>${esc(a.purpose)}</b></p>`;
   if (a.decision) html += `<p class="muted">Quyết định cần đưa ra: <b>${esc(a.decision)}</b></p>`;
-  if (s.note) html += `<div class="notice warn">${esc(s.note)}</div>`;
   if (a.edited) html += `<div class="notice">✎ Phần chữ của bản phân tích này đã được chỉnh sửa lúc ${fmtDate(a.edited.at)}. Số liệu vẫn do hệ thống tính.</div>`;
-  html += `<h3>Tóm tắt</h3><p class="summary">${esc(s.summary)}</p>
+  // Dashboard (trong tam): tom tat, van de noi bat, nhom chu de, de xuat; sau do moi den chi so chi tiet
+  html += `<h2 style="margin:1.2rem 0 .6rem">📊 Dashboard phân tích</h2>` + Insights.panelHtml(Insights.viewFromFile(a), ixOpts(a));
+  html += `<h2 style="margin:2rem 0 .4rem">Nhận xét chi tiết của AI</h2>
+    <p class="muted" style="margin-top:0">${a.stats.length} câu hỏi được phân tích${a.overall ? ` · điểm tổng hợp ${a.overall.mean}/5 (trung bình theo từng người)` : ""}.</p>
     <h3>Điểm nổi bật</h3>${reportItems(s.highlights)}
     <h3 class="sent-tieu_cuc">Vấn đề <span class="muted" style="font-weight:400">(xếp theo mức nghiêm trọng)</span></h3>${reportItems(s.issues, true)}
     <h3 class="sent-tich_cuc">Điểm tích cực</h3>${reportItems(s.positives)}
@@ -198,7 +239,6 @@ function renderResult(a) {
         <td class="n">${x.alpha === null ? "–" : String(x.alpha).replace(".", ",")}</td></tr>`).join("") + `</tbody></table></div>`;
   }
   html += segTable(a.segments);
-  html += `<h3 style="margin-top:28px">Chỉ số nhân sự</h3>` + Insights.panelHtml(Insights.viewFromFile(a), ixOpts(a));
   html += `<h3 style="margin-top:28px">Bằng chứng chi tiết</h3><p class="muted">Bấm vào mã như <span class="code">q3</span>, <span class="code">C1</span> ở trên để nhảy tới đây.</p>`;
   for (const st of a.stats) {
     html += `<div class="qc" id="ev-${esc(st.id)}"><div class="qh"><small><span class="code">${esc(st.id)}</span>${KIND_LABEL[st.kind]} · ${fmtInt(st.answered)} trả lời</small></div>
@@ -207,8 +247,9 @@ function renderResult(a) {
       html += (st.themes || []).length ? st.themes.map(t => `<div class="theme" id="ev-${esc(t.code)}">
         <div class="theme-head"><span><span class="code">${esc(t.code)}</span>${esc(t.name)}</span>
         <span class="sent-${esc(t.sentiment)}" style="font-size:13px">${SENT[t.sentiment] || ""} · ${t.count} người</span></div>
-        ${t.description ? `<div class="theme-desc">${esc(t.description)}</div>` : ""}
+        ${t.description ? `<div class="theme-desc">${esc(t.description)}</div>` : ""}${byGroupHtml(t.by_group)}
         ${t.examples.map(e => `<div class="quote">“${esc(e)}”</div>`).join("")}</div>`).join("") : `<p class="muted">Không có ý kiến cụ thể.</p>`;
+      html += seriousHtml(st.serious);
       if (st.no_content) html += `<p class="muted">${st.no_content} người trả lời không có nội dung cụ thể.</p>`;
     } else html += statBlock(st);
     html += `</div>`;
@@ -261,6 +302,7 @@ async function runAnalysis() {
     const st = texts_[i];
     prog(`Đang nhóm ý kiến mở ${i + 1}/${texts_.length}…`);
     const { r, waited: w } = await aiStep("/api/file/analyze/themes", { run: start.run, question: st.question, purpose, texts: st.texts.map(t => t.slice(0, 300)) }, prog);
+    addByGroup(r, st, segIdx, Object.fromEntries((a.segments?.groups || []).map(g => [g.group, g.n])));
     themes[st.id] = r; tokens += r.usage?.tokens || 0; calls += r.usage?.calls || 0; waited += w;
   }
   prog("AI đang viết nhận xét…");
@@ -297,12 +339,17 @@ function loadQuota() {
   $("fileIn").onchange = () => { const f = $("fileIn").files[0]; $("fileIn").value = ""; if (f) loadFile(f); };
   $("sheetSel").onchange = () => { try { pickSheet(+$("sheetSel").value); } catch (e) { setErr(e.message); } };
   $("colBody").onchange = (e) => {
-    const sel = e.target.closest("select[data-i]"); if (!sel) return;
+    const t = e.target;
+    if (t.dataset.rev !== undefined) { COLS[+t.dataset.rev].reverse = t.checked; return; }
+    if (t.dataset.alone !== undefined) { COLS[+t.dataset.alone].alone = t.checked; return; }
+    const sel = t.closest("select[data-i]"); if (!sel) return;
     const c = COLS[+sel.dataset.i]; c.kind = sel.value;
-    if (c.kind === "skip") c.reason = "Bạn chọn bỏ qua cột này";
+    c.reason = c.kind === "skip" ? "Bạn chọn bỏ qua cột này" : "Bạn đã đổi cách phân tích";
+    if (c.kind === "nps") c.alone = true;
     renderCols(); fillSeg();
   };
-  $("prevIn").onchange = () => { const f = $("prevIn").files[0]; loadPrev(f); };
+  $("segSel").addEventListener("change", () => { segTouched = true; });
+  $("prevIn").onchange =() => { const f = $("prevIn").files[0]; loadPrev(f); };
   $("btnTpl").onclick = () => busy($("btnTpl"), "Đang tạo…", () => FileImport.downloadTemplate().catch(e => setErr(e.message)));
   $("btnRun").onclick = () => busy($("btnRun"), "Đang phân tích…", () => runAnalysis().catch(e => { $("prog").classList.add("hidden"); setErr(e.message); }));
 })();

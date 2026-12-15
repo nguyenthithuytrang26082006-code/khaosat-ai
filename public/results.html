@@ -18,7 +18,7 @@
       <button class="active" data-tab="sum">Tóm tắt câu hỏi</button>
       <button data-tab="ind">Phản hồi cá nhân</button>
       <button data-tab="ai">✨ Phân tích bằng AI</button>
-      <button data-tab="ix">📊 Chỉ số nhân sự</button>
+      <button data-tab="ix">📊 Dashboard phân tích</button>
     </nav>
     <div class="row">
       <a class="btn ghost small" id="btnCSV">⤓ Xuất CSV</a>
@@ -254,7 +254,7 @@ $("btnAnalyze").onclick = () => busy($("btnAnalyze"), "Đang phân tích…", as
 // ------------------------------------------------- chi so nhan su (36,34,47,38,52,54,41,50) ----
 let rounds = null; // cac ky khao sat (phien ban), tai khi mo tab
 function ixContext() {
-  const view = Insights.viewFromSurvey(lastStats, S.analysis);
+  const view = Insights.viewFromSurvey(lastStats, S.analysis, S.questions);
   const texts = lastStats.stats.flatMap(st => st.texts || []);
   const cur = rounds ? rounds.findIndex(r => r.current) : -1;
   const list = rounds ? rounds.map(r => ({ ...r, label: `Kỳ ${r.version}${r.current ? " (hiện tại)" : ""}` })) : null;
@@ -321,11 +321,15 @@ document.querySelector(".stab").onclick = (e) => {
     for (const q of S.questions.filter(q => q.type === "single_choice" || q.type === "dropdown")) {
       $("segment").add(new Option(`[${q.id}] ${q.question}`.slice(0, 70), q.id));
     }
-    $("segment").value = S.analysis?.segments?.qid || (["single_choice", "dropdown"].includes(S.questions[0]?.type) ? S.questions[0].id : "");
+    // Mac dinh: lan phan tich truoc > cau "phong ban / bo phan" > cau dau tien neu la cau chon 1
+    const deptQ = S.questions.find(q => ["single_choice", "dropdown"].includes(q.type) && /\b(phong ban|bo phan|don vi|khoi|department|team)\b/.test(Insights.nrm(q.question)));
+    $("segment").value = S.analysis?.segments?.qid || deptQ?.id || (["single_choice", "dropdown"].includes(S.questions[0]?.type) ? S.questions[0].id : "");
     $("hrNote").textContent = S.topic !== "khac" ? "Khảo sát nhân sự: báo cáo có thêm mức nguy cơ nghỉ việc và việc nên làm ngay." : "";
     if (S.analysis) { $("report").classList.remove("hidden"); renderReport($("report"), S.analysis); }
     showEditBar();
     showAnaQuota();
+    // Da co phan tich AI -> mo thang Dashboard (trong tam: tom tat, van de, chu de, de xuat)
+    if (S.analysis && lastStats?.total) document.querySelector('.stab button[data-tab="ix"]').click();
   } catch (e) {
     document.querySelector("main").innerHTML = `<div class="card empty">${esc(e.message)}<br><a href="/dashboard">← Về khảo sát của tôi</a></div>`;
   }

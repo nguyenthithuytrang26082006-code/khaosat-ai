@@ -17,9 +17,11 @@
       <input type="text" id="email" autocomplete="username" autocapitalize="off" spellcheck="false" placeholder="ten@congty.com" required>
       <label for="password">Mật khẩu</label>
       <input type="password" id="password" autocomplete="current-password" required>
+      <p class="forgot"><a id="toForgot" href="/forgot">Quên mật khẩu?</a></p>
       <button class="bt" id="btn">Đăng nhập</button>
     </form>
     <div class="err" id="err"></div>
+    <div id="verifyBox"></div>
     <div id="google"></div>
     <p class="tm">Chưa có tài khoản? <a id="toRegister" href="/register">Đăng ký miễn phí</a></p>
   </section>
@@ -30,13 +32,21 @@
   await initPage({ active: "login" });
   const next = safeNext(qs("next"));
   if (ME) return location.replace(next);
+  if (!MAIL) document.querySelector(".forgot").style.display = "none";   // chua bat gui email: khong co quen mat khau
   $("toRegister").href = `/register?next=${encodeURIComponent(next)}`;
+  $("toForgot").href = `/forgot${$("email").value.includes("@") ? `?email=${encodeURIComponent($("email").value)}` : ""}`;
+  $("email").addEventListener("input", () => { const v = $("email").value.trim(); $("toForgot").href = v.includes("@") ? `/forgot?email=${encodeURIComponent(v)}` : "/forgot"; });
+  if (qs("verified") === "1") $("err").innerHTML = `<span style="color:var(--ok)">Email đã được xác minh. Mời bạn đăng nhập.</span>`;
   googleButton($("google"), "Đăng nhập bằng Google", next);
   if (OAUTH_ERRORS[qs("error")]) $("err").textContent = OAUTH_ERRORS[qs("error")];
   $("form").onsubmit = (e) => { e.preventDefault(); busy($("btn"), "Đang đăng nhập…", async () => {
-    $("err").textContent = "";
+    $("err").textContent = ""; $("verifyBox").innerHTML = "";
     try { await api("/api/login", { email: $("email").value, password: $("password").value }); location.href = next; }
-    catch (err) { $("err").textContent = err.message; }
+    catch (err) {
+      // Dang ky roi nhung chua bam link xac minh -> cho gui lai email
+      if (err.code === "unverified") checkEmailBox($("verifyBox"), $("email").value.trim(), next);
+      else $("err").textContent = err.message;
+    }
   }); };
 })();
 </script>
