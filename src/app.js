@@ -4,7 +4,7 @@ import { HttpError, json, readJson, now, randomHex, sha256, vnDay, cookies, rand
 import { ensureSchema } from "./db.js";
 import { hashPassword, verifyPassword, DUMMY_HASH, normEmail, USERNAME_RE, usernameEmail, createSession, sessionCookie,
   currentUser, requireUser, requireAdmin, ipKey, countHits, addHit, limit, createEmailToken, useEmailToken } from "./auth.js";
-import { sendMail, verifyMail, resetMail, googleOnlyMail } from "./mail.js";
+import { mailEnabled, sendMail, verifyMail, resetMail, googleOnlyMail } from "./mail.js";
 import { TOPICS, TOPIC_INFO, FIELDS, activeTopics, isActiveTopic, CHOICE_TYPES, NUMERIC_TYPES, searchNorm, validateMeta, assertPublishable, cleanAnswers } from "./questions.js";
 import { loadTaxonomy, nextCode, codePrefix, adminTaxonomy } from "./taxonomy.js";
 import { buildDashboard, MAX_RESPONSES } from "./dashboard.js";
@@ -178,6 +178,8 @@ async function runStep(db, run, user, fn) {
 const publicUser = (u, extra = {}) => (u ? { id: u.id, name: u.name, email: u.email, username: u.username, role: u.role,
   is_admin: u.is_admin, is_hr: u.is_hr, has_password: u.has_password, avatar: u.avatar || null, via: u.via, needs_terms: !u.terms_at, verified: !!u.verified, ...extra } : null);
 
+const noMail = (env) => { if (!mailEnabled(env)) throw new HttpError(503, "Hệ thống hiện chưa bật gửi email nên chưa dùng được chức năng này.", "no_mail"); };
+
 // Gui link xac minh email (24 gio, 1 lan). next: trang mo sau khi xac minh.
 async function sendVerifyMail(env, request, db, u, next = "/dashboard") {
   const token = await createEmailToken(db, u.id, "verify");
@@ -224,7 +226,7 @@ async function route(request, env) {
     const u = await currentUser(request, env);
     // Hop thu gop y: HR tao duoc; nguoi bi go quyen HR van quan ly duoc hop thu cu
     const boxes = u && !u.is_hr ? (await db.prepare("SELECT COUNT(*) AS n FROM fb_boxes WHERE owner_id = ?").bind(u.id).first()).n : 0;
-    return json({ user: publicUser(u, u ? { can_feedback: u.is_hr || boxes > 0 } : {}), google: googleEnabled(env) });
+    return json({ user: publicUser(u, u ? { can_feedback: u.is_hr || boxes > 0 } : {}), google: googleEnabled(env), mail: mailEnabled(env) });
   }
 
   // ---- Dang nhap Google ----
@@ -278,9 +280,15 @@ async function route(request, env) {
     const exists = await db.prepare("SELECT 1 FROM users WHERE email = ?").bind(email).first();
     if (exists) throw new HttpError(409, "Email này đã được đăng ký.");
     // Tai khoan moi: chua xac minh (email_verified = 0) -> chua dang nhap duoc cho toi khi bam link trong email
-    const r = await db.prepare("INSERT INTO users (email, name, pass_hash, terms_at, created, email_verified) VALUES (?, ?, ?, ?, ?, 0)")
-      .bind(email, name, await hashPassword(password), now(), now()).run();
+    const mailOn = mailEnabled(env);   // chua co Brevo: email_verified = NULL (dang nhap duoc ngay; khi bat Brevo se duoc nhac xac minh)
+    const r = await db.prepare("INSERT INTO users (email, name, pass_hash, terms_at, created, email_verified) VALUES (?, ?, ?, ?, ?, ?)")
+      .bind(email, name, await hashPassword(password), now(), now(), mailOn ? 0 : null).run();
     await addHit(db, ipk);
+    if (!mailOn) {
+      // Chua co Brevo: khong gui email, khong yeu cau xac minh -> dang nhap luon
+      const token = await createSession(db, r.meta.last_row_id);
+      return json({ verify: false, email }, 200, { "Set-Cookie": sessionCookie(request, token) });
+    }
     await sendVerifyMail(env, request, db, { id: r.meta.last_row_id, name, email }, safeNext(b.next));
     return json({ verify: true, email });
   }
@@ -300,6 +308,7 @@ async function route(request, env) {
 
   // Gui lai email xac minh (chua dang nhap duoc vi chua xac minh). Luon tra loi giong nhau de khong do duoc email nao da dang ky.
   if (path === "/api/verify/resend" && method === "POST") {
+    noMail(env);
     const b = await readJson(request);
     const email = normEmail(b.email);
     const ipk = `vres:${await ipKey(env, request)}`, ek = `vres-email:${await sha256(email)}`;
@@ -312,6 +321,7 @@ async function route(request, env) {
   }
 
   if (path === "/api/password/forgot" && method === "POST") {
+    noMail(env);
     const b = await readJson(request);
     const email = normEmail(b.email);
     if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email) || email.length > 200) throw new HttpError(400, "Email không hợp lệ.");
@@ -525,6 +535,7 @@ async function route(request, env) {
   // Tai khoan cu (chua xac minh) tu gui email xac minh cho minh
   if (path === "/api/me/verify" && method === "POST") {
     if (user.verified) return json({ ok: true, already: true });
+    noMail(env);
     if (!user.email || user.email.startsWith("@")) throw new HttpError(400, "Tài khoản này không có email để xác minh.");
     const k = `vme:${user.id}`;
     await limit(db, k, 3, 3600, "Bạn đã yêu cầu gửi email xác minh nhiều lần. Hãy kiểm tra cả mục Thư rác, hoặc thử lại sau 1 giờ.");

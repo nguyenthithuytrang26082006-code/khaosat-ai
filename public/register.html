@@ -47,6 +47,7 @@
     if (!$("terms").checked) { $("err").textContent = "Bạn cần đồng ý với Điều khoản sử dụng và Chính sách quyền riêng tư."; return; }
     try {
       const r = await api("/api/register", { name: $("name").value, email: $("email").value, password: $("password").value, accept_terms: true, next });
+      if (r.verify === false) return location.href = next;   // chua bat gui email: dang nhap luon, khong can xac minh
       // Phai bam link trong email moi dung duoc tai khoan
       $("form").classList.add("hidden"); $("google").classList.add("hidden");
       checkEmailBox($("sent"), r.email, next);

@@ -745,6 +745,26 @@ async function guestTests() {
   ok("khách không đăng nhập trả lời được, mỗi trình duyệt 1 lần, hiện là 'Khách' với chủ khảo sát, báo cáo vi phạm vẫn cần đăng nhập");
 }
 
+async function noMailTests() {
+  console.log("== Chưa bật gửi email (chưa có Brevo): đăng ký dùng được ngay, bật lại thì nhắc xác minh");
+  const saved = env.MAIL_OUTBOX; delete env.MAIL_OUTBOX;
+  try {
+    const c = new Client("10.0.13.1");
+    const reg = await expect(c.post("/api/register", { name: "Hoa Lê", email: "hoa@test.vn", password: "matkhau123", accept_terms: true }), 200, "đăng ký không cần mail");
+    assert.equal(reg.data.verify, false); assert.ok(c.jar.ks_sess, "đăng nhập luôn sau khi đăng ký");
+    const me = (await c.get("/api/me")).data;
+    assert.equal(me.mail, false); assert.equal(me.user.email, "hoa@test.vn"); assert.equal(me.user.verified, true, "trả lời được khảo sát bắt buộc đăng nhập");
+    await expect(new Client("10.0.13.2").post("/api/login", { email: "hoa@test.vn", password: "matkhau123" }), 200, "đăng nhập lại bằng mật khẩu");
+    await expect(c.post("/api/password/forgot", { email: "hoa@test.vn" }), 503, "quên mật khẩu chưa dùng được");
+    await expect(c.post("/api/verify/resend", { email: "hoa@test.vn" }), 503, "gửi lại xác minh chưa dùng được");
+  } finally { env.MAIL_OUTBOX = saved; }
+  // Sau nay bat Brevo: tai khoan da dang ky luc chua co mail van dang nhap duoc, nhung duoc coi la chua xac minh
+  const again = new Client("10.0.13.3");
+  await expect(again.post("/api/login", { email: "hoa@test.vn", password: "matkhau123" }), 200, "vẫn đăng nhập được khi bật mail");
+  const me2 = (await again.get("/api/me")).data;
+  assert.equal(me2.mail, true); assert.equal(me2.user.verified, false, "bật mail -> được nhắc xác minh");
+}
+
 async function emailAuthTests() {
   console.log("== Xác minh email, quên / đặt lại mật khẩu, bắt buộc đăng nhập, câu hỏi lộ danh tính");
   const { sha256 } = await import("../src/http.js");
@@ -1319,5 +1339,5 @@ async function realRun() {
   assert.equal(a.hr, sug.topic !== "khac");
 }
 
-if (REAL) await realRun(); else { await mainTests(); await feedbackTests(); await accountTests(); await emailAuthTests(); await deadlineTests(); await guestTests(); await taxonomyTests(); await metricTests(); await fileTests(); await insightTests(); }
+if (REAL) await realRun(); else { await mainTests(); await feedbackTests(); await accountTests(); await emailAuthTests(); await noMailTests(); await deadlineTests(); await guestTests(); await taxonomyTests(); await metricTests(); await fileTests(); await insightTests(); }
 console.log("\nTất cả kiểm thử đều đạt.");

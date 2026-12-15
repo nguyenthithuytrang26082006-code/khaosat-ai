@@ -30,6 +30,7 @@
 <script>
 (async () => {
   await initPage({});
+  if (!MAIL) { $("form").classList.add("hidden"); $("done").innerHTML = `<div class="notice warn"><b>Chức năng này chưa bật.</b><br>Hệ thống hiện chưa gửi được email nên chưa đặt lại mật khẩu bằng link được. Nếu bạn quên mật khẩu, hãy đăng nhập bằng Google (nếu dùng Gmail) hoặc liên hệ quản trị viên.</div>`; return; }
   if (qs("email")) $("email").value = qs("email");
   $("form").onsubmit = (e) => { e.preventDefault(); busy($("btn"), "Đang gửi…", async () => {
     $("err").textContent = "";

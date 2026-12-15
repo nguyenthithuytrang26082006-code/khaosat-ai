@@ -45,15 +45,15 @@
     : ME.is_hr ? '<span class="badge published">HR</span> Bạn tạo được hộp thư góp ý cho nhân viên.'
     : '<span class="badge draft">Người dùng</span> Bạn tạo được khảo sát và gửi góp ý vào hộp thư của công ty.';
   // Tai khoan cu chua xac minh email: nhac + nut gui email xac minh (can de tra loi khao sat bat buoc dang nhap)
-  if (!ME.verified && ME.email && !ME.email.startsWith("@")) {
+  if (MAIL && !ME.verified && ME.email && !ME.email.startsWith("@")) {
     $("verifyLine").innerHTML = `<div class="notice warn" style="margin-top:.8rem"><b>Email chưa được xác minh.</b> Một số khảo sát yêu cầu tài khoản đã xác minh mới trả lời được.
       <div class="actions" style="margin-top:.5rem"><button class="ghost small" id="btnVerify">Gửi email xác minh</button><span class="muted" id="vMsg"></span></div></div>`;
     $("btnVerify").onclick = () => busy($("btnVerify"), "Đang gửi…", async () => {
       try { await api("/api/me/verify", { next: "/account" }); $("vMsg").textContent = `Đã gửi tới ${ME.email}. Kiểm tra cả mục Thư rác.`; }
       catch (e) { $("vMsg").textContent = e.message; }
     });
-  } else if (ME.email && !ME.email.startsWith("@")) $("verifyLine").innerHTML = `<p class="muted" style="margin:.5rem 0 0">✓ Email đã xác minh</p>`;
-  if (ME.email && !ME.email.startsWith("@")) $("toForgot").href = `/forgot?email=${encodeURIComponent(ME.email)}`; else $("toForgot").remove();
+  } else if (MAIL && ME.email && !ME.email.startsWith("@")) $("verifyLine").innerHTML = `<p class="muted" style="margin:.5rem 0 0">✓ Email đã xác minh</p>`;
+  if (MAIL && ME.email && !ME.email.startsWith("@")) $("toForgot").href = `/forgot?email=${encodeURIComponent(ME.email)}`; else $("toForgot").remove();
   if (!ME.has_password) { $("form").classList.add("hidden"); $("googleOnly").classList.remove("hidden"); return; }
   $("form").onsubmit = (e) => {
     e.preventDefault();

@@ -46,7 +46,7 @@ async function busy(btn, label, fn) {
 }
 
 // ------------------------------------------------------------ dieu huong ----
-let ME = null, GOOGLE = false;
+let ME = null, GOOGLE = false, MAIL = true;   // MAIL: he thong da bat gui email (Brevo)
 const ICON = {
   list: '<path d="M7 4h12M7 12h12M7 20h12"/><circle cx="3" cy="4" r="1"/><circle cx="3" cy="12" r="1"/><circle cx="3" cy="20" r="1"/>',
   plus: '<path d="M12 5v14M5 12h14"/>',
@@ -114,7 +114,7 @@ function identityRisks(questions) {
 
 async function initPage({ active = "", requireLogin = false, requireAdmin = false, sidebar = "" } = {}) {
   const me = await api("/api/me").catch(() => ({ user: null, google: false }));
-  ME = me.user; GOOGLE = !!me.google;
+  ME = me.user; GOOGLE = !!me.google; MAIL = me.mail !== false;
   const here = encodeURIComponent(location.pathname + location.search);
   const tab = (href, text, key) => `<a class="tn ${active === key ? "on" : ""}" href="${href}">${text}</a>`;
   const bar = document.createElement("header");

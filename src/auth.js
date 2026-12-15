@@ -1,4 +1,5 @@
 // Dang ky, dang nhap, phien dang nhap, gioi han so lan thu.
+import { mailEnabled } from "./mail.js";
 import { HttpError, now, cookies, b64url, b64urlDecode, sha256, randomToken, isHttps, safeEqual, clientIp } from "./http.js";
 
 export const SESSION_COOKIE = "ks_sess";
@@ -59,7 +60,8 @@ export async function currentUser(request, env) {
   return { id: row.id, email: row.email, name: row.name, avatar: row.avatar, quota_gen: row.quota_gen, quota_ana: row.quota_ana,
     terms_at: row.terms_at, via: row.via || "password", role: row.role || null, username: row.username || null, has_password: !!row.pass_hash,
     // Da xac minh: email da bam link xac minh, hoac tai khoan Google (Google da xac minh), hoac tai khoan do admin cap (ten dang nhap)
-    verified: row.email_verified === 1 || !!row.google_sub || !!row.username,
+    // Chua bat gui email (khong co Brevo) -> khong the xac minh -> coi nhu da xac minh de van tra loi duoc khao sat
+    verified: row.email_verified === 1 || !!row.google_sub || !!row.username || !mailEnabled(env),
     is_admin: row.role === "admin", is_hr: row.role === "admin" || row.role === "hr", token };
 }
 

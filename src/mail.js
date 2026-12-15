@@ -9,6 +9,8 @@ const esc = (t) => String(t ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "
 const isLocal = (request) => { try { return ["localhost", "127.0.0.1", "[::1]"].includes(new URL(request.url).hostname); } catch { return false; } };
 
 export const mailConfigured = (env) => !!(env.BREVO_API_KEY && env.MAIL_FROM);
+// Che do gui email BAT khi da cau hinh Brevo (hoac dang kiem thu voi MAIL_OUTBOX). TAT: khong xac minh email, khong co quen mat khau.
+export const mailEnabled = (env) => mailConfigured(env) || Array.isArray(env.MAIL_OUTBOX);
 
 export async function sendMail(env, request, { to, subject, text, html }) {
   if (Array.isArray(env.MAIL_OUTBOX)) { env.MAIL_OUTBOX.push({ to, subject, text, html }); return; }
