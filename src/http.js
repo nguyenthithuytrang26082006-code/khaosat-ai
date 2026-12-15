@@ -1,6 +1,6 @@
 // Tien ich HTTP dung chung.
 export class HttpError extends Error {
-  constructor(status, message) { super(message); this.status = status; }
+  constructor(status, message, code) { super(message); this.status = status; if (code) this.code = code; }   // code: ma loi cho giao dien (vd. "unverified")
 }
 
 export const now = () => Math.floor(Date.now() / 1000);

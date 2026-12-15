@@ -1,6 +1,8 @@
 // AI goi y cau hoi, thong ke (tinh bang code, khong giao cho LLM), nhom chu de, tom tat.
 import { llmJson, LLMError } from "./llm.js";
-import { QTYPES, CHOICE_TYPES, NUMERIC_TYPES, activeTopics, isActiveTopic, isHrTopic } from "./questions.js";
+import { QTYPES, CHOICE_TYPES, NUMERIC_TYPES, activeTopics, isActiveTopic, isHrTopic, identityRisks } from "./questions.js";
+import { findSerious, sanitizeSerious, sanitizeByGroup, countByGroup, describeByGroup, enforceSerious, softenSmallSample,
+  smallSampleHint, smallSampleNote, newFacts, addFacts, distFacts, verifyNumbers, concentrationOf, describeConcentration, enforceConcentration } from "./guard.js";
 
 const SENTIMENTS = ["tich_cuc", "tieu_cuc", "trung_lap"];
 const BATCH = 50;             // so y kien (da gop trung) moi lan gui LLM
@@ -48,6 +50,7 @@ Hãy tạo đúng ${count} câu hỏi theo các quy tắc:
 - Nếu đối tượng là nhân viên trong công ty: 2-3 câu đầu là câu single_choice phân nhóm người trả lời (phòng ban, thâm niên, cấp bậc), tính vào tổng số câu. Các câu này giúp so sánh giữa các nhóm.
 - Có từ 1 đến ${maxOpen} câu open_text (KHÔNG nhiều hơn), đặt ở cuối.
 - Mỗi câu chỉ hỏi MỘT ý, dùng từ ngữ cụ thể, không mơ hồ. Nhân viên phải dám trả lời thật: không hỏi điều có thể làm lộ danh tính.
+- KHẢO SÁT ẨN DANH: TUYỆT ĐỐI không hỏi họ tên, email, số điện thoại, mã nhân viên, ngày sinh, CCCD, địa chỉ, tên quản lý/trưởng nhóm, chức danh cụ thể. Câu phân nhóm chỉ dùng nhóm RỘNG (vd. khối/phòng lớn, thâm niên theo khoảng, cấp bậc chung), tối đa 3 câu phân nhóm để không ghép lại được ra một người.
 - Các loại câu hỏi:
   + single_choice (chọn 1) / dropdown (chọn 1 từ danh sách dài, >6 lựa chọn): lựa chọn không chồng lấn, bao quát mọi khả năng.
   + multiple_choice: 3-7 lựa chọn; câu hỏi nêu rõ tiêu chí chọn (vd. "Những yếu tố nào bạn CHƯA hài lòng?").
@@ -74,6 +77,10 @@ Hãy tạo đúng ${count} câu hỏi theo các quy tắc:
     if (type === "scale") item.scale = [String(q.scale_min_label || "").trim() || "Rất thấp", String(q.scale_max_label || "").trim() || "Rất cao"];
     questions.push(item);
   }
+  // Lop chan bang code: bo cau AI lo goi y hoi thong tin dinh danh
+  const risky = new Set(identityRisks(questions).map(r => r.index));
+  const safe = questions.filter((_, i) => !risky.has(i)).map((q, i) => ({ ...q, id: `q${i + 1}` }));
+  questions.length = 0; questions.push(...safe);
   if (!questions.length) throw new LLMError("AI không tạo được câu hỏi nào, hãy thử lại.");
   return { title: String(out.title || "").trim(), description: String(out.description || "").trim(),
     topic: isActiveTopic(out.topic) ? out.topic : "khac", questions };
@@ -200,14 +207,18 @@ export async function analyzeOpenText(ctx, llm, purpose, question, texts) {
   }
   if (uniq.length > BATCH && themes.length > 1) themes = await mergeThemes(ctx, llm, question, themes);
   // Dem nguoi va lay trich dan nguyen van bang code -> khong the bi "bia"
-  const result = themes.map(t => ({
-    name: t.name, description: t.description, sentiment: t.sentiment,
-    count: new Set(t.ids.flatMap(u => uniq[u].idx)).size,
-    examples: t.ids.slice(0, 3).map(u => uniq[u].text),
-  }));
+  // idx = vi tri cac y kien (trong mang texts) thuoc chu de -> dung de dem theo nhom (phong ban...)
+  const result = themes.map(t => {
+    const idx = [...new Set(t.ids.flatMap(u => uniq[u].idx))].sort((a, b) => a - b);
+    return { name: t.name, description: t.description, sentiment: t.sentiment, count: idx.length,
+      examples: t.ids.slice(0, 3).map(u => uniq[u].text), idx };
+  });
   result.sort((a, b) => (a.name.toLowerCase() === "khác") - (b.name.toLowerCase() === "khác") || b.count - a.count);
-  return { themes: result, no_content: skipped };
+  // Y kien nghiem trong tim bang tu khoa (khong phu thuoc AI)
+  return { themes: result, no_content: skipped, serious: findSerious(texts) };
 }
+
+const cleanIdx = (a) => (Array.isArray(a) ? [...new Set(a.filter(i => Number.isInteger(i) && i >= 0 && i < 100000))].slice(0, 5000) : null);
 
 // Lam sach chu de do trinh duyet gui lai o buoc tom tat
 export function sanitizeThemes(input) {
@@ -215,12 +226,17 @@ export function sanitizeThemes(input) {
   for (const t of (Array.isArray(input?.themes) ? input.themes : []).slice(0, 20)) {
     const name = String(t?.name || "").trim().slice(0, 80);
     if (!name) continue;
-    out.themes.push({
+    const th = {
       name, description: String(t.description || "").trim().slice(0, 200), sentiment: sentimentOf(t.sentiment),
       count: Math.max(0, parseInt(t.count, 10) || 0),
       examples: (Array.isArray(t.examples) ? t.examples : []).slice(0, 3).map(e => String(e).slice(0, MAX_ANSWER_CHARS)),
-    });
+    };
+    const idx = cleanIdx(t.idx); if (idx) th.idx = idx;
+    const bg = sanitizeByGroup(t.by_group); if (bg) th.by_group = bg;
+    out.themes.push(th);
   }
+  const s = sanitizeSerious(input?.serious);
+  if (s) { const idx = cleanIdx(input.serious.idx); if (idx) s.idx = idx; out.serious = s; }
   return out;
 }
 
@@ -282,6 +298,7 @@ const SENT = { tich_cuc: "tích cực", tieu_cuc: "tiêu cực", trung_lap: "tru
 export function describeStats(stats, n, segments) {
   const lines = [`Tổng số người trả lời: ${n} (mỗi người ≈ ${(100 / n).toFixed(1)}%).`,
     `Ngưỡng "nổi bật": chủ đề/lựa chọn có từ ${notableThreshold(n)} người trở lên.`];
+  const sizes = Object.fromEntries((segments?.groups || []).map(g => [g.group, g.n]));
   for (const st of stats) {
     const a = st.answered;
     const head = `\n[${st.id}] ${st.question} (${LABELS[st.type]}, ${a} người trả lời`;
@@ -298,8 +315,11 @@ export function describeStats(stats, n, segments) {
       lines.push(head + (st.no_content ? `; ${st.no_content} người không góp ý cụ thể)` : ")"));
       for (const t of st.themes || []) {
         const ex = t.examples[0] ? ` VD: "${t.examples[0].slice(0, 120)}"` : "";
-        lines.push(`   - [${t.code}] ${t.name} (${SENT[t.sentiment]}): ${t.count} người (${Math.round(100 * t.count / n)}%) — ${t.description}.${ex}`);
+        lines.push(`   - [${t.code}] ${t.name} (${SENT[t.sentiment]}): ${t.count} người (${Math.round(100 * t.count / n)}%) — ${t.description}.${ex}` +
+          describeByGroup(t.by_group, sizes, MIN_GROUP) + describeConcentration(concentrationOf(t, n, sizes, MIN_GROUP)));
       }
+      if (st.serious) lines.push(`   - [${st.serious.code}] Ý KIẾN NGHIÊM TRỌNG (code tự phát hiện theo từ khóa): ${st.serious.count} người` +
+        describeByGroup(st.serious.by_group, sizes, MIN_GROUP) + ` — trích: ${st.serious.quotes.slice(0, 3).map(q => `"${q.slice(0, 150)}"`).join("; ")}`);
     }
   }
   if (segments) {
@@ -354,17 +374,33 @@ export function cleanSummary(summary, validCodes, hr = false) {
 export async function summarize(ctx, llm, survey, responses, themesByQ, decision, segQid) {
   const n = responses.length;
   const stats = computeStats(survey.questions, responses);
-  let code = 0;
+  const segments = segQid ? computeSegments(survey.questions, responses, stats, segQid) : null;
+  const sizes = Object.fromEntries((segments?.groups || []).map(g => [g.group, g.n]));
+  let code = 0, kcode = 0;
+  const serious = [];
   for (const st of stats) {
     if (st.type !== "open_text") continue;
     if (st.texts.length && !themesByQ[st.id]) throw Object.assign(new Error(`Thiếu kết quả nhóm chủ đề cho câu ${st.id}.`), { status: 400 });
     const t = sanitizeThemes(st.texts.length ? themesByQ[st.id] : null);
-    for (const th of t.themes) th.code = `C${++code}`;
+    // y kien thu i cua cau nay <-> nguoi tra loi thu i trong so nguoi da tra loi cau nay (cung thu tu nhu buoc chu de)
+    const who = responses.filter(r => st.id in r);
+    const groupOf = (i) => (who[i] ? who[i][segQid] : undefined);
+    for (const th of t.themes) {
+      th.code = `C${++code}`;
+      if (segments && th.idx) th.by_group = countByGroup(th.idx, groupOf, sizes, MIN_GROUP) || undefined;
+      delete th.idx;
+    }
+    // Y kien nghiem trong: code tu tim lai tren du lieu that (khong tin so lieu trinh duyet gui)
+    const sv = findSerious(st.texts);
+    if (sv) {
+      st.serious = { code: `K${++kcode}`, count: sv.count, quotes: sv.quotes };
+      if (segments) st.serious.by_group = countByGroup(sv.idx, groupOf, sizes, MIN_GROUP) || undefined;
+      serious.push({ ...st.serious, question: st.question });
+    }
     st.themes = t.themes;
     st.no_content = t.no_content;
     delete st.texts;
   }
-  const segments = segQid ? computeSegments(survey.questions, responses, stats, segQid) : null;
   const purpose = survey.purpose || `${survey.title}. ${survey.description}`.trim();
   const hr = isHrTopic(survey.topic);
 
@@ -387,13 +423,73 @@ Hãy viết:
 ${hr ? `\nĐây là khảo sát NHÂN SỰ, mục tiêu cuối cùng là giữ chân nhân viên. Viết thêm:
 - retention_risk: mức nguy cơ nghỉ việc chung (cao/trung_binh/thap) dựa trên các câu liên quan (ý định gắn bó, eNPS, mức hài lòng, căng thẳng, lý do muốn rời đi...). "reason": 1-2 câu giải thích kèm con số; nếu có nhóm (đủ ${MIN_GROUP} người) nguy cơ cao hơn hẳn thì nêu ra. Nếu khảo sát không có câu nào liên quan thì level = "khong_ro".
 - quick_actions: 2-4 việc cụ thể làm được ngay trong 30 ngày tới, ưu tiên vấn đề nghiêm trọng nhất. Khác với recommendations (dài hạn).
-` : ""}Mỗi mục trong highlights/issues/positives/notable/recommendations${hr ? "/quick_actions và retention_risk" : ""} có "evidence": danh sách mã làm bằng chứng — mã câu hỏi (vd. "q3") hoặc mã chủ đề (vd. "C1"). Không có bằng chứng thì không viết mục đó.
+` : ""}Mỗi mục trong highlights/issues/positives/notable/recommendations${hr ? "/quick_actions và retention_risk" : ""} có "evidence": danh sách mã làm bằng chứng — mã câu hỏi (vd. "q3"), mã chủ đề (vd. "C1") hoặc mã ý kiến nghiêm trọng (vd. "K1"). Không có bằng chứng thì không viết mục đó.
+${SERIOUS_RULE}${SEGMENT_RULE}Mọi con số phải lấy đúng từ KẾT QUẢ ở trên và kèm mã của chính câu/chủ đề chứa con số đó.${smallSampleHint(n)}
 Nếu dữ liệu không đủ để kết luận điều gì, hãy nói rõ "không đủ dữ liệu".`;
   let summary = await llmJson(ctx, llm, system, user, hr ? HR_SUMMARY_SCHEMA : SUMMARY_SCHEMA, { temperature: 0.2 });
-  const valid = [...stats.map(st => st.id), ...stats.flatMap(st => (st.themes || []).map(t => t.code))];
+  const valid = [...stats.map(st => st.id), ...stats.flatMap(st => (st.themes || []).map(t => t.code)), ...serious.map(s => s.code)];
   summary = cleanSummary(summary, valid, hr);
-  if (n < 5) summary.note = `Chỉ có ${n} câu trả lời, kết quả chỉ mang tính tham khảo.`;
-  else if (n < 30) summary.note = `Mẫu nhỏ (${n} người): không nên khái quát cho toàn bộ đối tượng.`;
+  guardSummary(summary, { n, serious, facts: surveyFacts(stats, n, segments), hr, conc: concList(stats, n, segments) });
   return { at: Date.now() / 1000, provider: llm.provider, model: llm.model, n, threshold: notableThreshold(n),
     decision, hr, stats, segments, summary };
+}
+
+// Loi dan chung cho AI (khao sat tren web + phan tich file)
+export const SERIOUS_RULE = `Mục [K…] là ý kiến NGHIÊM TRỌNG (xúc phạm, quấy rối, ép buộc, an toàn…): BẮT BUỘC đưa vào issues với severity "cao" và evidence chứa mã K đó, dù ít người nêu.\n`;
+export const SEGMENT_RULE = `Chủ đề có dòng "→ TẬP TRUNG ở nhóm …": khi viết về vấn đề đó PHẢI nêu tên nhóm và số liệu của nhóm (vd. "tập trung ở Kỹ thuật: 65/120 người").\n`;
+
+// Cac chu de tieu cuc tap trung o mot nhom (de bat buoc nhac ten nhom)
+export function concList(stats, n, segments) {
+  const sizes = Object.fromEntries((segments?.groups || []).map(g => [g.group, g.n]));
+  const out = [];
+  for (const st of stats) for (const t of st.themes || []) {
+    const k = concentrationOf(t, n, sizes, MIN_GROUP);
+    if (k) out.push({ code: t.code, name: t.name, ...k });
+  }
+  return out;
+}
+
+// Cac buoc kiem tra bang code sau khi AI viet (y kien nghiem trong, mau nho, con so)
+export function guardSummary(summary, { n, serious, facts, hr, conc = [] }) {
+  enforceSerious(summary, serious);
+  enforceConcentration(summary, conc);
+  softenSmallSample(summary, n, new Set(serious.map(s => s.code)));
+  summary.issues.sort((a, b) => (SEVERITY_ORDER[a.severity] ?? 3) - (SEVERITY_ORDER[b.severity] ?? 3));
+  verifyNumbers(summary, facts, ["highlights", "issues", "positives", "notable", "recommendations", ...(hr ? ["quick_actions"] : [])]);
+  const note = smallSampleNote(n);
+  if (note) summary.note = note; else delete summary.note;
+  return summary;
+}
+
+// So lieu de doi chieu con so AI viet (theo tung ma bang chung)
+export function surveyFacts(stats, n, segments) {
+  const f = newFacts();
+  addFacts(f, "_global", { c: [n], p: [100] });
+  const sizes = Object.fromEntries((segments?.groups || []).map(g => [g.group, g.n]));
+  for (const st of stats) {
+    const k = { p: [pctOf(st.answered, n)], c: [st.answered], v: [st.mean, st.nps] };
+    const addDist = (counts, tot, extra) => { const d = distFacts(counts, tot, extra); k.p.push(...d.p); k.c.push(...d.c); };
+    if (st.counts) addDist(Object.values(st.counts), st.answered, n);
+    if (st.distribution) addDist(Object.values(st.distribution), st.answered);
+    if (st.groups) for (const c of Object.values(st.groups)) { k.c.push(c); k.p.push(pctOf(c, st.answered)); }
+    if (st.type === "nps" && Number.isFinite(st.mean)) k.v.push(Math.round((1 + st.mean * 0.4) * 100) / 100);
+    if (st.no_content) { k.c.push(st.no_content); k.p.push(pctOf(st.no_content, n)); }
+    addFacts(f, st.id, k);
+    for (const t of st.themes || []) addFacts(f, t.code, merge({ c: [t.count], p: [pctOf(t.count, n), pctOf(t.count, st.answered)] }, byGroupFacts(t.by_group, sizes)));
+    if (st.serious) addFacts(f, st.serious.code, merge({ c: [st.serious.count], p: [pctOf(st.serious.count, n)] }, byGroupFacts(st.serious.by_group, sizes)));
+  }
+  for (const g of segments?.groups || []) {
+    if (!g.enough) continue;
+    // so nguoi moi nhom da co trong so lieu cua cau phan nhom (q...)
+    for (const [q, v] of Object.entries(g.means || {})) addFacts(f, q, { v: [v] });
+  }
+  return f;
+}
+const pctOf = (c, tot) => (tot && Number.isFinite(c) ? Math.round(100 * c / tot) : null);
+const merge = (a, b) => ({ p: [...(a.p || []), ...(b.p || [])], c: [...(a.c || []), ...(b.c || [])], v: [...(a.v || []), ...(b.v || [])] });
+// Chu de theo nhom: so nguoi, co nhom, % trong nhom
+export function byGroupFacts(bg, sizes) {
+  const out = { p: [], c: [] };
+  for (const [g, c] of Object.entries(bg || {})) { out.c.push(c, sizes[g]); out.p.push(pctOf(c, sizes[g])); }
+  return out;
 }

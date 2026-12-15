@@ -46,12 +46,13 @@ export function applyAnalysisEdit(analysis, edit, who) {
     });
   }
   const valid = new Map([...(a.stats || []).map(st => st.id), ...(a.sections || []).map(s => s.id),
-    ...(a.stats || []).flatMap(st => (st.themes || []).map(t => t.code))].map(c => [String(c).toLowerCase(), c]));
+    ...(a.stats || []).flatMap(st => (st.themes || []).map(t => t.code)),
+    ...(a.stats || []).filter(st => st.serious).map(st => st.serious.code)].map(c => [String(c).toLowerCase(), c]));
   const ev = (list) => [...new Set((Array.isArray(list) ? list : []).map(c => valid.get(String(c).trim().toLowerCase())).filter(Boolean))];
 
   a.summary = a.summary || {};
   const s = a.summary, es = e.summary && typeof e.summary === "object" ? e.summary : {};
-  if (typeof es.summary === "string") s.summary = str(es.summary, 2000);
+  if (typeof es.summary === "string") { if (es.summary.trim() !== String(s.summary || "").trim()) delete s.summary_unverified; s.summary = str(es.summary, 2000); }
   if (typeof es.limitations === "string") s.limitations = str(es.limitations, 1000);
   for (const key of LISTS) {
     if (!Array.isArray(es[key])) { if (Array.isArray(s[key])) s[key] = s[key].map(it => ({ ...it, evidence: ev(it.evidence) })); continue; }

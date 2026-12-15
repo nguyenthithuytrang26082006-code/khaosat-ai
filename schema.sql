@@ -22,7 +22,7 @@ CREATE TABLE IF NOT EXISTS surveys (
      title TEXT NOT NULL DEFAULT '',
      description TEXT NOT NULL DEFAULT '',
      topic TEXT NOT NULL DEFAULT 'khac',
-     visibility TEXT NOT NULL DEFAULT 'public', -- public | link
+     visibility TEXT NOT NULL DEFAULT 'link',   -- public | link (mac dinh: chi ai co link)
      anonymous INTEGER NOT NULL DEFAULT 0,
      purpose TEXT NOT NULL DEFAULT '',
      decision TEXT NOT NULL DEFAULT '',
@@ -133,5 +133,15 @@ CREATE TABLE IF NOT EXISTS code_counters (prefix TEXT PRIMARY KEY, n INTEGER NOT
 -- ALTER TABLE surveys ADD COLUMN department TEXT;
 -- ALTER TABLE surveys ADD COLUMN starts_at INTEGER;
 -- ALTER TABLE surveys ADD COLUMN invited INTEGER;
+-- ALTER TABLE surveys ADD COLUMN require_login INTEGER;   -- 1 = phai dang nhap moi tra loi
+-- ALTER TABLE users ADD COLUMN email_verified INTEGER;    -- 1 da xac minh, 0 chua (dang ky moi), NULL tai khoan cu
 -- CREATE INDEX IF NOT EXISTS idx_surveys_code ON surveys (code);
 -- Du lieu mac dinh (linh vuc HR + chu de) va ma cho khao sat cu duoc app tu nap o lan chay dau tien.
+-- Ma trong link email (xac minh email / dat lai mat khau): chi luu hash, dung 1 lan, co han
+CREATE TABLE IF NOT EXISTS email_tokens (
+  token_hash TEXT PRIMARY KEY,
+  user_id INTEGER NOT NULL,
+  kind TEXT NOT NULL,             -- verify | reset
+  expires INTEGER NOT NULL,
+  created INTEGER NOT NULL);
+CREATE INDEX IF NOT EXISTS idx_email_tokens_user ON email_tokens (user_id, kind);

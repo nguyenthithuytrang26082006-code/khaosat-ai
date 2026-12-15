@@ -103,6 +103,7 @@ $("form").onsubmit = (e) => {
     } catch (err) {
       if (err.status === 409) show("✓", "Bạn đã trả lời rồi", esc(err.message));
       else if (err.status === 401) location.href = `/login?next=${encodeURIComponent(location.pathname)}`;
+      else if (err.code === "unverified") $("err").textContent = err.message + " Vào trang Tài khoản để gửi email xác minh.";
       else $("err").textContent = err.message;
     }
   });
@@ -150,6 +151,23 @@ $("btnSendReport").onclick = () => busy($("btnSendReport"), "Đang gửi…", as
     return show("⏳", "Khảo sát chưa mở", `Khảo sát bắt đầu nhận trả lời từ ngày ${fmtDate(S.starts_at)}. Vui lòng quay lại sau.`, `<a class="btn ghost" href="/">Tìm khảo sát khác</a>`);
   }
   if (v.answered) return show("✓", "Bạn đã trả lời khảo sát này", "Cảm ơn bạn đã tham gia!", `<a class="btn" href="/">Tìm khảo sát khác</a>`);
+  // Khao sat bat buoc dang nhap (moi nguoi 1 tai khoan, tra loi 1 lan)
+  if (S.require_login && !v.logged_in) {
+    return show("👋", S.title, `${esc(S.description) || ""}<br><br>Khảo sát gồm ${S.questions.length} câu hỏi, do <b>${esc(S.owner_name)}</b> tạo.<br>
+      Khảo sát này yêu cầu <b>đăng nhập</b> để mỗi người chỉ trả lời một lần.${S.anonymous ? " Khảo sát ẩn danh: người tạo <b>không</b> thấy tên hay email của bạn." : ""}`,
+      `<a class="btn" href="/login?next=${next}">Đăng nhập</a><a class="btn ghost" href="/register?next=${next}">Đăng ký</a>`);
+  }
+  if (S.require_login && !v.verified) {
+    show("📧", "Cần xác minh email", `Khảo sát này chỉ nhận trả lời từ tài khoản đã xác minh email (hoặc đăng nhập bằng Google).<br>
+      Bấm nút bên dưới, rồi mở link trong email <b>${esc(ME?.email || "")}</b> (kiểm tra cả mục Thư rác). Sau khi xác minh, link sẽ đưa bạn quay lại khảo sát này.`,
+      `<button class="btn" id="btnVerifyMe">Gửi email xác minh</button><span class="muted" id="vMsg" style="margin-left:.5rem"></span>`);
+    const b = document.getElementById("btnVerifyMe");
+    if (b) b.onclick = () => busy(b, "Đang gửi…", async () => {
+      try { await api("/api/me/verify", { next: location.pathname }); document.getElementById("vMsg").textContent = "Đã gửi. Kiểm tra hộp thư (cả mục Thư rác)."; }
+      catch (e) { document.getElementById("vMsg").textContent = e.message; }
+    });
+    return;
+  }
   renderSurvey();
   if (v.reported) { $("btnReport").textContent = "Đã gửi báo cáo"; $("btnReport").disabled = true; }
   if (!v.logged_in) $("btnReport").title = "Đăng nhập để báo cáo khảo sát vi phạm";

@@ -10,11 +10,11 @@
   const SENT = { tich_cuc: "Tích cực", trung_lap: "Trung lập", tieu_cuc: "Tiêu cực" };
   const SEV = { cao: "Cao", trung_binh: "Trung bình", thap: "Thấp" };
   const SEV_W = { cao: 3, trung_binh: 2, thap: 1 };
-  const TH = { index_low: 3, index_bad: 2.5, low_pct: 30, neg_theme: 0.25, neg_theme_hi: 0.4, seg_gap: 0.5, drop: 0.3, drop_hi: 0.5, small_n: 5, mid_n: 30 };
+  const TH = { index_low: 3, index_bad: 2.5, low_pct: 30, neg_theme: 0.25, neg_theme_hi: 0.4, seg_gap: 0.5, drop: 0.3, drop_hi: 0.5, small_n: 10, mid_n: 30 };
 
   // ------------------------------------------------------------ chuan hoa ----
   // Moi cau hoi -> { id, question, group, kind: "scale"|"choice"|"text", answered, mean5, high_pct, low_pct, pos, neu, neg, dist, texts, themes, nps }
-  function adaptSurveyStat(st) {
+  function adaptSurveyStat(st, rev = false) {
     const it = { id: st.id, question: st.question, group: "", kind: "choice", type: st.type, answered: st.answered || 0, mean5: null,
       high_pct: null, low_pct: null, pos: 0, neu: 0, neg: 0, dist: [], texts: [], themes: st.themes || null, nps: null, no_content: st.no_content || 0 };
     if (st.counts) it.dist = Object.entries(st.counts).map(([l, c]) => [l, c]);
@@ -27,6 +27,10 @@
       const d = st.distribution;
       it.kind = "scale"; it.pos = (d[4] || 0) + (d[5] || 0); it.neu = d[3] || 0; it.neg = (d[1] || 0) + (d[2] || 0);
       it.mean5 = st.mean ?? null; it.dist = Object.entries(d).map(([l, c]) => [l, c]);
+      if (rev) { // cau dao chieu: diem cao = te -> dao diem va doi cho tich cuc / tieu cuc
+        it.reverse = true; [it.pos, it.neg] = [it.neg, it.pos];
+        if (it.mean5 !== null) it.mean5 = r2(6 - it.mean5);
+      }
     } else { it.kind = "text"; it.texts = st.texts || []; }
     if (it.kind === "scale" && it.answered) { it.high_pct = Math.round(100 * it.pos / it.answered); it.low_pct = Math.round(100 * it.neg / it.answered); }
     return it;
@@ -34,8 +38,14 @@
   function adaptFileStat(st) {
     const it = { id: st.id, question: st.question, group: st.group || "", kind: st.kind === "text" ? "text" : "choice", type: st.kind, answered: st.answered || 0,
       mean5: null, high_pct: null, low_pct: null, pos: 0, neu: 0, neg: 0, dist: (st.dist || []).map(d => [d[0], d[1]]), texts: st.texts || [],
-      themes: st.themes || null, nps: null, no_content: st.no_content || 0 };
-    if (st.mean5 !== undefined && st.mean5 !== null) {
+      themes: st.themes || null, nps: null, no_content: st.no_content || 0, reverse: !!st.reverse, alone: !!st.alone, serious: st.serious || null };
+    if (st.kind === "nps" && st.groups) {
+      const g = st.groups;
+      it.kind = "scale"; it.mean5 = st.mean5 ?? null; it.nps = st.nps ?? null;
+      it.pos = g.promoters || 0; it.neu = g.passives || 0; it.neg = g.detractors || 0;
+      const t = it.pos + it.neu + it.neg;
+      if (t) { it.high_pct = Math.round(100 * it.pos / t); it.low_pct = Math.round(100 * it.neg / t); }
+    } else if (st.mean5 !== undefined && st.mean5 !== null) {
       it.kind = "scale"; it.mean5 = st.mean5;
       for (const [, c, s5] of st.dist || []) { if (s5 === null || s5 === undefined) continue; if (s5 >= 4) it.pos += c; else if (s5 <= 2) it.neg += c; else it.neu += c; }
       const t = it.pos + it.neu + it.neg;
@@ -46,10 +56,12 @@
   const flatThemes = (items, base) => items.flatMap(it => (it.themes || []).map(t => ({ ...t, qid: it.id, question: it.question, share: base ? t.count / base : 0 })));
 
   // res = ket qua /results {n, stats}; analysis = ban phan tich AI da luu (co the null)
-  function viewFromSurvey(res, analysis) {
-    const items = res.stats.map(adaptSurveyStat);
-    const tm = {}; for (const st of analysis?.stats || []) if (st.themes) tm[st.id] = st;
-    for (const it of items) if (tm[it.id]) { it.themes = tm[it.id].themes; it.no_content = tm[it.id].no_content || 0; }
+  // questions (tuy chon): cau hoi cua khao sat, de biet cau nao "dao chieu"
+  function viewFromSurvey(res, analysis, questions) {
+    const revIds = new Set((questions || []).filter(q => q.reverse).map(q => q.id));
+    const items = res.stats.map(st => adaptSurveyStat(st, revIds.has(st.id)));
+    const tm = {}; for (const st of analysis?.stats || []) if (st.themes || st.serious) tm[st.id] = st;
+    for (const it of items) if (tm[it.id]) { it.themes = tm[it.id].themes; it.no_content = tm[it.id].no_content || 0; it.serious = tm[it.id].serious || null; }
     const themeBase = analysis?.n || res.n;
     return { n: res.n, items, themes: flatThemes(items, themeBase), summary: analysis?.summary || null, segments: segIndexes(analysis?.segments), themeBase };
   }
@@ -87,7 +99,8 @@
     return best || ["khac", "Tiêu chí khác"];
   }
   function criteria(items) {
-    const scored = items.filter(it => it.kind === "scale" && it.mean5 !== null);
+    // Cau "tinh rieng" (vd. eNPS tu file) khong gop vao diem gan ket chung
+    const scored = items.filter(it => it.kind === "scale" && it.mean5 !== null && !it.alone);
     if (!scored.length) return null;
     const useGroups = scored.some(it => it.group);
     const map = new Map();
@@ -116,26 +129,54 @@
   // Tu noi / tu khong mang nghia (viet co dau, khop dung tung am tiet de khong nham "do" voi "dở", "ca" voi "cả")
   const STOP = new Set(("và của là có không được cho một những các này khi với để trong thì mà cũng đã rất hơn nên còn như tôi mình em anh chị bị ở lại ra vào đến từ nhiều ít hay hoặc " +
     "nhưng vì nếu do bởi sẽ đang vẫn chưa quá lắm cần muốn nhất thêm về trên dưới theo việc người đi hết luôn cả tất mọi gì nào đây kia thế vậy sao ạ nhé ơi bạn thấy " +
-    "cái nữa rồi tuy mặc dù tại sau trước nhau từng").split(" "));
-  const STOP_BI = new Set(["công ty", "nhân viên", "công việc"]);
+    "cái nữa rồi tuy mặc dù tại sau trước nhau từng làm ok khác vào lúc cách mong thích").split(" "));
+  // Cum 2 tieng qua chung chung: khong hien, va 2 tieng cua cum cung khong duoc dem le (tranh "ty", "viên" con sot)
+  const STOP_BI = new Set(["công ty", "nhân viên", "công việc", "thường xuyên", "rõ ràng", "hiện tại", "nhiều hơn", "tốt hơn", "hơn nữa",
+    "ở lại", "không có", "có thể", "mong muốn", "đề xuất", "góp ý", "ý kiến", "cảm thấy", "mọi người", "chúng tôi", "bản thân",
+    "làm việc", "liên tục", "cải thiện", "tăng cường", "nâng cao", "hơn nữa", "rất nhiều"]);
+  // Tieng Viet viet tach tung tieng: ghep cap 2 tieng (tu ghep) truoc, tieng con le moi dem rieng.
+  // Tach cau theo dau cau de khong ghep qua ranh gioi; ghep tham lam khong chong lan, uu tien cap xuat hien nhieu hon
+  // ("cong ty linh hoat gio giac" -> "linh hoạt", "giờ giấc" chu khong phai "ty linh", "hoạt giờ").
+  // Tu ghep hay gap trong khao sat nhan su: uu tien ghep (ke ca khi co tieng nam trong STOP, vd. "thiết bị", "từ xa")
+  const DICT = new Set(("đánh giá|thiết bị|từ xa|làm việc|làm thêm|tăng ca|quản lý|lãnh đạo|môi trường|đồng nghiệp|thăng tiến|lộ trình|đào tạo|phát triển|" +
+    "lương thưởng|phúc lợi|chế độ|bảo hiểm|phụ cấp|áp lực|kiệt sức|căng thẳng|quá tải|khối lượng|ghi nhận|lắng nghe|minh bạch|công bằng|cơ hội|" +
+    "kỹ năng|văn hóa|văn hoá|gắn kết|gắn bó|hỗ trợ|giờ giấc|linh hoạt|cơ sở|vật chất|căng tin|nhà ăn|đưa đón|ca đêm|cuối tuần|thu nhập|nghỉ phép|" +
+    "sức khỏe|sức khoẻ|an toàn|tiến độ|chi phí|giá cả|chất lượng|dịch vụ|sản phẩm|khách hàng|giao hàng|thái độ|phục vụ|thủ tục|quy trình|" +
+    "nghỉ việc|tuyển dụng|nhân sự|thời gian|team building|máy tính|đồng phục|bãi xe|thăng chức|tăng lương").split("|"));
   function keywords(texts, max = 20) {
-    const uni = new Map(), bi = new Map();
-    const inc = (m, k) => m.set(k, (m.get(k) || 0) + 1);
-    for (const raw of texts || []) {
-      const toks = String(raw).toLowerCase().match(/[\p{L}\p{N}]+/gu) || [];
-      const ok = toks.map(t => !/^\d+$/.test(t) && t.length >= 2 && !STOP.has(t));
-      const u = new Set(), b = new Set();
-      toks.forEach((t, i) => {
-        if (ok[i]) u.add(t);
-        if (ok[i] && ok[i + 1] && !STOP_BI.has(t + " " + toks[i + 1])) b.add(t + " " + toks[i + 1]);
-      });
-      u.forEach(k => inc(uni, k)); b.forEach(k => inc(bi, k));
+    const phrases =(raw) => String(raw).toLowerCase().split(/[.,;:!?()\[\]"“”\n\/–-]+/).map(p => p.match(/[\p{L}\p{N}]+/gu) || []).filter(p => p.length);
+    const okTok = (t) => !/^\d+$/.test(t) && t.length >= 2 && !STOP.has(t);
+    const df = new Map(), inc = (m, k) => m.set(k, (m.get(k) || 0) + 1);
+    const docs = (texts || []).map(phrases);
+    for (const ps of docs) {                                   // lan 1: so nguoi nhac moi cap
+      const seen = new Set();
+      for (const p of ps) for (let i = 0; i + 1 < p.length; i++) {
+        const k = p[i] + " " + p[i + 1];
+        if (DICT.has(k) || (okTok(p[i]) && okTok(p[i + 1]))) seen.add(k);
+      }
+      seen.forEach(k => inc(df, k));
     }
-    const min = 2;
-    const picked = [...bi].filter(([, c]) => c >= min).map(([w, c]) => ({ word: w, count: c, bigram: true }));
-    const unis = [...uni].filter(([, c]) => c >= min).map(([w, c]) => ({ word: w, count: c, bigram: false }))
-      .filter(u => !picked.some(p => p.word.split(" ").includes(u.word) && p.count >= 0.7 * u.count));
-    return [...picked, ...unis].sort((a, b) => b.count - a.count || (b.bigram - a.bigram)).slice(0, max);
+    const f = (k) => df.get(k) || 0, min = 2;
+    const bi = new Map(), uni = new Map();
+    for (const ps of docs) {                                   // lan 2: tach tu tham lam
+      const b = new Set(), u = new Set();
+      for (const p of ps) {
+        for (let i = 0; i < p.length;) {
+          const pair = i + 1 < p.length ? p[i] + " " + p[i + 1] : null, next = i + 2 < p.length ? p[i + 1] + " " + p[i + 2] : null;
+          if (pair && STOP_BI.has(pair)) { i += 2; continue; }                       // bo ca cum chung chung
+          const dictP = pair && DICT.has(pair), dictN = next && DICT.has(next);
+          const usable = pair && f(pair) >= min && (dictP || (okTok(p[i]) && okTok(p[i + 1])));
+          // tu dien thang tan suat: "cach | danh gia | kpi" chu khong phai "cach danh | gia kpi"
+          const better = !next || (!STOP_BI.has(next) && ((dictP && !dictN) || (dictP === dictN && f(pair) >= f(next))));
+          if (usable && better) { b.add(pair); i += 2; continue; }
+          if (okTok(p[i])) u.add(p[i]);
+          i += 1;
+        }
+      }
+      b.forEach(k => inc(bi, k)); u.forEach(k => inc(uni, k));
+    }
+    const out = [...[...bi].map(([w, c]) => ({ word: w, count: c, bigram: true })), ...[...uni].map(([w, c]) => ({ word: w, count: c, bigram: false }))];
+    return out.filter(k => k.count >= min).sort((a, b) => b.count - a.count || (b.bigram - a.bigram)).slice(0, max);
   }
 
   // --------------------------------------------------------- 52. canh bao ----
@@ -143,14 +184,15 @@
   function alerts(view, crit, prev) {
     const out = [], add = (level, text, ev) => out.push({ level, text, evidence: ev || [] });
     const n = view.n;
+    for (const it of view.items) if (it.serious) add("cao", `${it.serious.count} ý kiến nghiêm trọng (xúc phạm, quấy rối, ép buộc, an toàn…) ở câu “${String(it.question).slice(0, 60)}”: cần xác minh, xử lý riêng.`, [it.serious.code]);
     if (n < TH.small_n) add("cao", `Chỉ có ${n} câu trả lời, số liệu chưa đủ tin cậy để kết luận.`);
     else if (n < TH.mid_n) add("thap", `Mẫu nhỏ (${n} người): tỷ lệ phản hồi thấp, không nên khái quát cho toàn bộ đối tượng.`);
     for (const it of view.items) {
       if (it.kind !== "scale" || it.mean5 === null) continue;
-      const lbl = `Câu “${it.question.slice(0, 80)}”`;
-      if (it.mean5 < TH.index_bad) add("cao", `${lbl} chỉ đạt ${it.mean5}/5.`, [it.id]);
-      else if (it.mean5 < TH.index_low) add("trung_binh", `${lbl} dưới mức trung bình: ${it.mean5}/5.`, [it.id]);
-      else if (it.low_pct !== null && it.low_pct >= TH.low_pct) add("trung_binh", `${lbl}: ${it.low_pct}% người chọn mức thấp.`, [it.id]);
+      const lbl = `Câu “${it.question.slice(0, 80)}”`, rv = it.reverse ? " (điểm đã đảo chiều, cao = tốt)" : "";
+      if (it.mean5 < TH.index_bad) add("cao", `${lbl} chỉ đạt ${it.mean5}/5${rv}.`, [it.id]);
+      else if (it.mean5 < TH.index_low) add("trung_binh", `${lbl} dưới mức trung bình: ${it.mean5}/5${rv}.`, [it.id]);
+      else if (it.low_pct !== null && it.low_pct >= TH.low_pct) add("trung_binh", `${lbl}: ${it.low_pct}% ${it.reverse ? "trả lời theo hướng tiêu cực (câu đảo chiều)" : "người chọn mức thấp"}.`, [it.id]);
       if (it.nps !== null && it.nps < 0) add("cao", `Chỉ số NPS/eNPS âm (${it.nps}) ở câu “${it.question.slice(0, 80)}”: người phản đối nhiều hơn người ủng hộ.`, [it.id]);
     }
     for (const t of view.themes) {
@@ -189,6 +231,7 @@
   // diem = muc nghiem trong (cao 3 / trung binh 2 / thap 1) x (0,3 + ty le nguoi bi anh huong)
   function priority(view) {
     const byCode = new Map(view.themes.map(t => [t.code, t.share]));
+    for (const it of view.items) if (it.serious && view.n) byCode.set(it.serious.code, it.serious.count / view.n);   // y kien nghiem trong
     const byQ = new Map(view.items.map(it => [it.id, it]));
     const reachOf = (codes) => {
       const r = codes.map(c => (byCode.has(c) ? byCode.get(c) : byQ.get(c)?.kind === "scale" && byQ.get(c).low_pct !== null ? byQ.get(c).low_pct / 100 : null)).filter(x => x !== null && x !== undefined);
@@ -198,7 +241,14 @@
     for (const it of view.summary?.issues || []) {
       (it.evidence || []).forEach(c => covered.add(c));
       const reach = reachOf(it.evidence || []);
-      rows.push({ text: it.text, severity: SEV_W[it.severity] ? it.severity : "trung_binh", reach, evidence: it.evidence || [], source: "AI" });
+      rows.push({ text: it.text, severity: SEV_W[it.severity] ? it.severity : "trung_binh", reach, evidence: it.evidence || [], source: it.auto ? "Hệ thống" : "AI",
+        ...(it.unverified ? { unverified: it.unverified } : {}) });
+    }
+    // Y kien nghiem trong luon co mat (muc cao), ke ca khi chua chay AI hoac AI khong nhac
+    for (const it of view.items) if (it.serious && !covered.has(it.serious.code)) {
+      covered.add(it.serious.code);
+      rows.push({ text: `${it.serious.count} ý kiến nghiêm trọng (xúc phạm, quấy rối, ép buộc, an toàn…): cần xác minh, xử lý riêng`, severity: "cao",
+        reach: view.n ? it.serious.count / view.n : null, evidence: [it.serious.code], source: "Hệ thống" });
     }
     for (const t of view.themes) if (t.sentiment === "tieu_cuc" && !covered.has(t.code) && t.share >= 0.1) {
       rows.push({ text: `${t.name}: ${t.description || "chủ đề tiêu cực được nhiều người nêu"}`, severity: t.share >= TH.neg_theme_hi ? "cao" : t.share >= TH.neg_theme ? "trung_binh" : "thap",
@@ -209,7 +259,9 @@
         reach: it.low_pct !== null ? it.low_pct / 100 : null, evidence: [it.id], source: "Số liệu" });
     }
     for (const r of rows) r.score = r2(SEV_W[r.severity] * (0.3 + (r.reach ?? 0.2)));
-    rows.sort((a, b) => b.score - a.score);
+    // y kien nghiem trong (ma K) luon dung dau, du it nguoi neu
+    const isK = (r) => (r.evidence.some(c => /^K\d+$/.test(c)) ? 1 : 0);
+    rows.sort((a, b) => isK(b) - isK(a) || b.score - a.score);
     return rows.slice(0, 10).map((r, i) => ({ ...r, rank: i + 1 }));
   }
 
@@ -248,11 +300,12 @@
         return true;
       });
     }
-    const valid = new Map([...(a.stats || []).map(st => st.id), ...(a.sections || []).map(s => s.id), ...(a.stats || []).flatMap(st => (st.themes || []).map(t => t.code))].map(c => [String(c).toLowerCase(), c]));
+    const valid = new Map([...(a.stats || []).map(st => st.id), ...(a.sections || []).map(s => s.id), ...(a.stats || []).flatMap(st => (st.themes || []).map(t => t.code)),
+    ...(a.stats || []).filter(st => st.serious).map(st => st.serious.code)].map(c => [String(c).toLowerCase(), c]));
     const ev = (l) => [...new Set((Array.isArray(l) ? l : []).map(c => valid.get(String(c).trim().toLowerCase())).filter(Boolean))];
     a.summary = a.summary || {};
     const s = a.summary, es = e.summary && typeof e.summary === "object" ? e.summary : {};
-    if (typeof es.summary === "string") s.summary = str(es.summary, 2000);
+    if (typeof es.summary === "string") { if (es.summary.trim() !== String(s.summary || "").trim()) delete s.summary_unverified; s.summary = str(es.summary, 2000); }
     if (typeof es.limitations === "string") s.limitations = str(es.limitations, 1000);
     for (const [key] of LISTS) {
       if (!Array.isArray(es[key])) { if (Array.isArray(s[key])) s[key] = s[key].map(it => ({ ...it, evidence: ev(it.evidence) })); continue; }
@@ -343,6 +396,21 @@
 .ie-row{display:flex;gap:.4rem;align-items:flex-start;margin:.3rem 0}.ie-row textarea{flex:1}.ie-row select{width:auto}
 .ie-theme{display:grid;grid-template-columns:auto 1.2fr auto 2fr auto;gap:.4rem;align-items:center;margin:.4rem 0}.ie-theme small{grid-column:2/-1}
 .ie-theme .ie-del{display:inline;font-weight:400;margin:0}.ie-theme .ie-del input{width:auto}
+.ix-hero{border-top:4px solid var(--o)}
+.ix-kpis{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:.7rem;margin:.4rem 0 .9rem}
+.ix-kpi{background:var(--bl);border-radius:12px;padding:.7rem .9rem}.ix-kpi .l{font-size:.82rem;color:var(--mut)}.ix-kpi .v{font-size:1.7rem;font-weight:800;color:var(--bd);line-height:1.2}
+.ix-kpi .v small{font-size:.9rem;font-weight:600;color:var(--mut)}.ix-kpi .s{font-size:.8rem;color:var(--mut)}
+.ix-kpi.risk-cao{background:var(--bad-soft)}.ix-kpi.risk-cao .v{color:var(--bad)}.ix-kpi.risk-trung_binh{background:var(--warn-soft)}
+.ix-chip{display:inline-block;padding:.05rem .55rem;border-radius:99px;font-size:.8rem;font-weight:600;white-space:nowrap}
+.ix-chip.pos{background:#e3f8ec;color:#137a43}.ix-chip.neu{background:#eef1f5;color:#5b6775}.ix-chip.neg{background:#fdecea;color:#b3261e}
+.ix-th{padding:.6rem 0;border-bottom:1px solid var(--line)}.ix-th:last-of-type{border-bottom:0}
+.ix-th.serious{background:#fff6f5;border-left:4px solid #b3261e;padding-left:.7rem;border-radius:0 8px 8px 0}
+.ix-th-head{display:flex;flex-wrap:wrap;align-items:center;gap:.5rem}.ix-th-head b{font-weight:700}.ix-th-n{margin-left:auto;font-size:.9rem;color:var(--mut)}.ix-th-n b{color:var(--ink)}
+.ix-th .hb{height:8px;background:#eef2f7;border-radius:4px;overflow:hidden;margin:.35rem 0}.ix-th .hb i{display:block;height:100%}
+.ix-th-desc{font-size:.9rem}.ix-th-bg{font-size:.85rem;color:var(--mut);margin-top:.15rem}.ix-th-q{font-size:.88rem;color:var(--mut);font-style:italic;margin-top:.15rem}
+.ix-th-qn{font-size:.85rem;color:var(--mut);margin:.9rem 0 .2rem;font-weight:600}.ix-th-qn:first-child{margin-top:0}
+.ix-sec{margin:1.6rem 0 .6rem;color:var(--mut);font-size:1rem;text-transform:uppercase;letter-spacing:.04em}
+.ix-rec{margin:.3rem 0 .6rem;padding-left:1.2rem}.ix-rec li{margin:.35rem 0}
 @media(max-width:700px){.ie-theme{grid-template-columns:1fr}.ix-crit{grid-template-columns:1fr}}`;
   function injectCss() {
     if (typeof document === "undefined" || document.getElementById("ix-css")) return;
@@ -358,12 +426,107 @@
   const evLinks = (codes) => (codes || []).map(c => `<a class="code" href="#ev-${esc(c)}" data-ev="${esc(c)}">${esc(c)}</a>`).join(" ");
   const scoreColor = (m) => (m >= 4 ? "#1fc16b" : m >= 3.3 ? "#7cc96b" : m >= 3 ? "#e6a700" : "#d9534f");
 
+  // ------------------------------------- dashboard: phan tich trong tam ----
+  const unv = (l) => (l && l.length ? ` <span class="unv" title="Con số không khớp số liệu đã tính">⚠ chưa khớp số liệu: ${esc(l.join(", "))}</span>` : "");
+  const SENT_CLS = { tich_cuc: "pos", trung_lap: "neu", tieu_cuc: "neg" };
+  const chip = (s, extra = "") => (s ? `<span class="ix-chip ${SENT_CLS[s]}">${SENT[s]}${extra}</span>` : `<span class="muted">–</span>`);
+  const pct1 = (x) => (x === null || x === undefined ? "–" : `${Math.round(x * 1000) / 10}%`.replace(".", ","));
+  const RISK = { cao: "Cao", trung_binh: "Trung bình", thap: "Thấp", khong_ro: "Chưa rõ" };
+
+  // Cam xuc cua mot van de: theo chu de duoc trich (da so), y kien nghiem trong = tieu cuc, cau thang diem = % muc thap
+  function issueSentiment(row, view) {
+    const th = new Map(view.themes.map(t => [t.code, t])), q = new Map(view.items.map(it => [it.id, it]));
+    const cnt = { tich_cuc: 0, trung_lap: 0, tieu_cuc: 0 };
+    for (const c of row.evidence) {
+      if (th.has(c)) cnt[th.get(c).sentiment] = (cnt[th.get(c).sentiment] || 0) + th.get(c).count;
+      else if (/^K\d+$/.test(c)) cnt.tieu_cuc += 1000;
+    }
+    const best = Object.entries(cnt).sort((a, b) => b[1] - a[1])[0];
+    if (best[1] > 0) return { s: best[0] };
+    const sc = row.evidence.map(c => q.get(c)).find(it => it && it.kind === "scale" && it.low_pct !== null);
+    return sc ? { s: "tieu_cuc", pct: sc.low_pct } : null;
+  }
+
+  // Tat ca chu de y kien mo (+ y kien nghiem trong), xep theo so luot
+  function themesHtml(view) {
+    const serious = view.items.filter(it => it.serious);
+    const qs = view.items.filter(it => (it.themes || []).length);
+    if (!qs.length && !serious.length) return `<p class="muted">Chưa có nhóm chủ đề. Chạy “✨ Phân tích bằng AI” để AI nhóm các ý kiến mở thành chủ đề.</p>`;
+    const base = view.themeBase || view.n;
+    const row = (t) => `<div class="ix-th${t.serious ? " serious" : ""}">
+      <div class="ix-th-head"><a class="code" href="#ev-${esc(t.code)}" data-ev="${esc(t.code)}">${esc(t.code)}</a><b>${esc(t.name)}</b>${chip(t.sentiment)}
+        <span class="ix-th-n"><b>${t.count}</b> lượt · <b>${pct1(base ? t.count / base : null)}</b></span></div>
+      <div class="hb"><i style="width:${Math.min(100, Math.round(100 * (base ? t.count / base : 0)))}%;background:${COL[SENT_CLS[t.sentiment]] || COL.neu}"></i></div>
+      ${t.description ? `<div class="ix-th-desc">${esc(t.description)}</div>` : ""}
+      ${t.by_group ? `<div class="ix-th-bg">Theo nhóm: ${Object.entries(t.by_group).sort((a, b) => b[1] - a[1]).map(([g, c]) => `${esc(g)} <b>${c}</b>`).join(" · ")}</div>` : ""}
+      ${(t.examples || []).slice(0, 2).map(e => `<div class="ix-th-q">“${esc(e)}”</div>`).join("")}</div>`;
+    let h = "";
+    for (const it of view.items) {
+      const ts = [...(it.themes || [])].sort((a, b) => b.count - a.count);
+      if (!ts.length && !it.serious) continue;
+      if (qs.length + serious.length > 1 || it.serious) h += `<div class="ix-th-qn">Câu <span class="code">${esc(it.id)}</span> ${esc(it.question)}</div>`;
+      if (it.serious) h += row({ code: it.serious.code, name: "Ý kiến nghiêm trọng (xúc phạm, quấy rối, ép buộc, an toàn…)", sentiment: "tieu_cuc",
+        count: it.serious.count, description: "Hệ thống tự phát hiện theo từ khóa. Cần xác minh và xử lý riêng, bảo vệ người phản ánh.",
+        by_group: it.serious.by_group, examples: [], serious: true });
+      h += ts.map(row).join("");
+      if (it.no_content) h += `<p class="muted" style="margin:.3rem 0 0">${it.no_content} người trả lời không có nội dung cụ thể.</p>`;
+    }
+    return h + `<p class="muted" style="margin-bottom:0">% tính trên ${base} người trả lời khảo sát. Một ý kiến có thể thuộc nhiều chủ đề. Bấm mã để xem chi tiết.</p>`;
+  }
+
   function panelHtml(view, o = {}) {
     injectCss();
     const crit = criteria(view.items), sent = sentiment(view.items, view.themes);
     const texts = o.texts || view.items.flatMap(it => it.texts || []);
     const kw = keywords(texts), prev = o.prev || null, al = alerts(view, crit, prev), pr = priority(view), tr = trend(o.rounds);
+    const s = view.summary, withAi = o.summary !== false;
     let h = "";
+
+    // ===== 1. Tom tat
+    if (withAi) {
+      const nps = view.items.find(it => it.nps !== null && it.nps !== undefined), risk = s?.retention_risk;
+      const openNeg = sent.open.total ? sent.open.neg / sent.open.total : null;
+      const tiles = [["Người trả lời", `${view.n}`, ""],
+        crit ? ["Điểm gắn kết", `${crit.index}<small>/5</small>`, crit.level] : null,
+        nps ? ["eNPS", `${nps.nps > 0 ? "+" : ""}${nps.nps}`, nps.nps < 0 ? "Âm: phản đối nhiều hơn ủng hộ" : "Dương"] : null,
+        risk ? ["Nguy cơ nghỉ việc", RISK[risk.level] || "Chưa rõ", "", `risk-${risk.level}`] : null,
+        openNeg !== null ? ["Ý kiến mở tiêu cực", pct1(openNeg), `${sent.open.neg}/${sent.open.total} lượt nhắc`] : null].filter(Boolean);
+      h += `<div class="card ix-hero"><h3 style="margin-top:0">1. Tóm tắt kết quả</h3>
+        <div class="ix-kpis">${tiles.map(([l, v, sub, cls]) => `<div class="ix-kpi ${cls || ""}"><div class="l">${l}</div><div class="v">${v}</div>${sub ? `<div class="s">${esc(sub)}</div>` : ""}</div>`).join("")}</div>`;
+      if (s?.note) h += `<div class="notice warn" style="margin-top:.8rem">${esc(s.note)}</div>`;
+      h += s?.summary ? `<p class="summary" style="margin-bottom:0">${esc(s.summary)}${unv(s.summary_unverified)}</p>`
+        : `<p class="muted" style="margin-bottom:0">Chạy “✨ Phân tích bằng AI” để có bản tóm tắt, nhóm chủ đề ý kiến mở và đề xuất giữ chân.</p>`;
+      h += `</div>`;
+    }
+
+    // ===== 2. Van de noi bat (xep hang + cam xuc)
+    h += `<div class="card"><h3 style="margin-top:0">${withAi ? "2. " : ""}Vấn đề nổi bật</h3>` + (pr.length ? `<div class="tbl-wrap"><table><thead><tr><th>#</th><th>Vấn đề</th><th>Mức</th><th>Cảm xúc</th><th class="n">Ảnh hưởng</th><th class="n">Điểm</th><th>Nguồn</th></tr></thead><tbody>${pr.map(r => {
+        const se = issueSentiment(r, view);
+        return `<tr><td>${r.rank}</td><td>${esc(r.text)} ${evLinks(r.evidence)}${unv(r.unverified)}</td><td><span class="sev sev-${r.severity}">${SEV[r.severity]}</span></td>
+          <td>${se ? chip(se.s, se.pct !== undefined ? ` ${se.pct}%` : "") : chip(null)}</td><td class="n">${r.reach === null ? "–" : Math.round(r.reach * 100) + "%"}</td><td class="n">${r.score}</td><td>${r.source}</td></tr>`;
+      }).join("")}</tbody></table></div>
+      <p class="muted" style="margin-bottom:0">Xếp theo điểm ưu tiên = mức nghiêm trọng (cao 3, trung bình 2, thấp 1) × (0,3 + tỷ lệ người bị ảnh hưởng). Cảm xúc lấy từ chủ đề ý kiến mở được trích; với câu thang điểm là % chọn mức thấp.</p>` : `<p class="muted">Chưa có vấn đề nào cần ưu tiên.</p>`) + `</div>`;
+
+    // ===== 3. Nhom chu de y kien mo (so luot, %)
+    h += `<div class="card"><h3 style="margin-top:0">${withAi ? "3. " : ""}Nhóm chủ đề ý kiến mở</h3>${themesHtml(view)}</div>`;
+
+    // ===== 4. De xuat giu chan
+    if (withAi) {
+      const hrLike = !!s?.retention_risk || view.items.some(it => /nghỉ việc|gắn bó|giữ chân|enps|giới thiệu công ty|nơi đáng làm việc/i.test(it.question));
+      h += `<div class="card"><h3 style="margin-top:0">4. ${hrLike ? "Đề xuất giữ chân nhân viên" : "Đề xuất hành động"}</h3>`;
+      if (!s) h += `<p class="muted" style="margin-bottom:0">Chạy “✨ Phân tích bằng AI” để có đề xuất.</p>`;
+      else {
+        const r = s.retention_risk;
+        if (r) h += `<div class="risk ${esc(r.level)}"><b>Mức nguy cơ nghỉ việc:</b><span class="lvl">${RISK[r.level] || "Chưa rõ"}</span><p>${esc(r.reason || "")} ${evLinks(r.evidence)}${unv(r.unverified)}</p></div>`;
+        const list = (arr) => `<ul class="ix-rec">${arr.map(it => `<li>${esc(it.text)} ${evLinks(it.evidence)}${unv(it.unverified)}</li>`).join("")}</ul>`;
+        if (s.quick_actions?.length) h += `<h4>Việc nên làm ngay <small class="muted">(30 ngày tới)</small></h4>${list(s.quick_actions)}`;
+        if (s.recommendations?.length) h += `<h4>${s.quick_actions?.length ? "Đề xuất dài hạn" : "Đề xuất"}</h4>${list(s.recommendations)}`;
+        if (!r && !s.quick_actions?.length && !s.recommendations?.length) h += `<p class="muted">AI chưa đưa ra đề xuất.</p>`;
+      }
+      h += `</div>`;
+    }
+
+    h += `<h3 class="ix-sec">Chỉ số chi tiết</h3>`;
     // 38
     h += `<div class="card"><h3 style="margin-top:0">Điểm gắn kết &amp; tiêu chí</h3>`;
     if (crit) {
@@ -373,20 +536,17 @@
         <div class="hb"><i style="width:${Math.round(g.mean5 * 20)}%;background:${scoreColor(g.mean5)}"></i></div><b>${g.mean5} <small class="muted">${g.level}</small></b></div>`).join("");
     } else h += `<p class="muted">Chưa có câu thang điểm / sao / NPS nào để tính điểm gắn kết.</p>`;
     h += `</div>`;
+    // 52
+    h += `<div class="card"><h3 style="margin-top:0">Cảnh báo</h3>` + (al.length ? `<ul class="ix-al">${al.map(a => `<li class="${a.level}"><span class="sev sev-${a.level}">${SEV[a.level]}</span> ${esc(a.text)} ${evLinks(a.evidence)}</li>`).join("")}</ul>`
+      : `<p class="muted">Không phát hiện chỉ số thấp hay xu hướng xấu nào.</p>`) +
+      `<p class="muted" style="margin-bottom:0">Quy tắc: câu dưới 3/5, từ 30% chọn mức thấp, NPS âm, chủ đề tiêu cực từ 25% người nhắc, nhóm thấp hơn mức chung 0,5 điểm${prev ? ", giảm từ 0,3 điểm so với kỳ trước" : ""}, mẫu dưới ${TH.mid_n} người.</p></div>`;
+    // 54
     // 34 + 47
     h += `<div class="card"><h3 style="margin-top:0">Biểu đồ cảm xúc</h3><div class="ix-grid"><div><b>Từ câu thang điểm</b><p class="muted" style="margin:.1rem 0">Mức 4–5 là tích cực, 3 trung lập, 1–2 tiêu cực (NPS: 9–10 / 7–8 / 0–6).</p>${stack(sent.scale)}</div>
       <div><b>Từ ý kiến mở</b><p class="muted" style="margin:.1rem 0">Tính theo lượt nhắc của các chủ đề AI đã nhóm.</p>${view.themes.length ? stack(sent.open) : `<p class="muted">Cần chạy “✨ Phân tích bằng AI” để có cảm xúc của ý kiến mở.</p>`}</div></div></div>`;
     // 36
     h += `<div class="card"><h3 style="margin-top:0">Từ khóa nổi bật</h3>` + (kw.length ? `<div class="ix-kw">${kw.map(k => `<span>${esc(k.word)} <b>${k.count}</b></span>`).join("")}</div>
       <p class="muted" style="margin-bottom:0">Số bên cạnh là số người nhắc tới. Chỉ hiện từ có từ 2 người nhắc trở lên, đã bỏ từ nối thông dụng.</p>` : `<p class="muted">Chưa đủ ý kiến mở (cần ít nhất 2 người nhắc cùng một từ).</p>`) + `</div>`;
-    // 52
-    h += `<div class="card"><h3 style="margin-top:0">Cảnh báo</h3>` + (al.length ? `<ul class="ix-al">${al.map(a => `<li class="${a.level}"><span class="sev sev-${a.level}">${SEV[a.level]}</span> ${esc(a.text)} ${evLinks(a.evidence)}</li>`).join("")}</ul>`
-      : `<p class="muted">Không phát hiện chỉ số thấp hay xu hướng xấu nào.</p>`) +
-      `<p class="muted" style="margin-bottom:0">Quy tắc: câu dưới 3/5, từ 30% chọn mức thấp, NPS âm, chủ đề tiêu cực từ 25% người nhắc, nhóm thấp hơn mức chung 0,5 điểm${prev ? ", giảm từ 0,3 điểm so với kỳ trước" : ""}, mẫu dưới ${TH.mid_n} người.</p></div>`;
-    // 54
-    h += `<div class="card"><h3 style="margin-top:0">Vấn đề ưu tiên</h3>` + (pr.length ? `<div class="tbl-wrap"><table><thead><tr><th>#</th><th>Vấn đề</th><th>Mức</th><th class="n">Ảnh hưởng</th><th class="n">Điểm</th><th>Nguồn</th></tr></thead><tbody>${pr.map(r =>
-      `<tr><td>${r.rank}</td><td>${esc(r.text)} ${evLinks(r.evidence)}</td><td><span class="sev sev-${r.severity}">${SEV[r.severity]}</span></td><td class="n">${r.reach === null ? "–" : Math.round(r.reach * 100) + "%"}</td><td class="n">${r.score}</td><td>${r.source}</td></tr>`).join("")}</tbody></table></div>
-      <p class="muted" style="margin-bottom:0">Điểm ưu tiên = mức nghiêm trọng (cao 3, trung bình 2, thấp 1) × (0,3 + tỷ lệ người bị ảnh hưởng). Điểm càng cao càng nên xử lý trước.</p>` : `<p class="muted">Chưa có vấn đề nào cần ưu tiên.</p>`) + `</div>`;
     // 41 + 50
     h += `<div class="card"><h3 style="margin-top:0">So sánh các kỳ khảo sát</h3>` + (tr ? trendHtml(tr) : (o.compareHint || `<p class="muted">Cần ít nhất 2 kỳ có câu trả lời. Dùng “Tạo phiên bản mới” của khảo sát để khảo sát lại, rồi quay lại đây.</p>`)) + `</div>`;
     return h;

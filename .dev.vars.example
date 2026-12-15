@@ -4,3 +4,9 @@ APP_SECRET=chuoi-ngau-nhien-dai
 # Tuy chon: dang nhap Google
 GOOGLE_CLIENT_ID=
 GOOGLE_CLIENT_SECRET=
+# Tuy chon: gui email xac minh / dat lai mat khau qua Brevo (brevo.com)
+# BREVO_API_KEY: khoa API dang "xkeysib-..." (SMTP & API -> API Keys), KHONG phai khoa SMTP "xsmtpsib-..."
+# MAIL_FROM: dia chi nguoi gui da Verified tren Brevo (Senders). Chua co khoa: chay tren may thi in link ra log.
+BREVO_API_KEY=
+MAIL_FROM=
+MAIL_FROM_NAME=KhảoSát AI

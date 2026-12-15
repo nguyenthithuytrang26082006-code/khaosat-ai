@@ -28,6 +28,7 @@
       <button class="bt" id="btn">Đăng ký</button>
     </form>
     <div class="err" id="err"></div>
+    <div id="sent"></div>
     <div id="google"></div>
     <p class="tm">Đã có tài khoản? <a id="toLogin" href="/login">Đăng nhập</a></p>
   </section>
@@ -45,8 +46,10 @@
     if ($("password").value !== $("password2").value) { $("err").textContent = "Hai mật khẩu không khớp."; return; }
     if (!$("terms").checked) { $("err").textContent = "Bạn cần đồng ý với Điều khoản sử dụng và Chính sách quyền riêng tư."; return; }
     try {
-      await api("/api/register", { name: $("name").value, email: $("email").value, password: $("password").value, accept_terms: true });
-      location.href = next;
+      const r = await api("/api/register", { name: $("name").value, email: $("email").value, password: $("password").value, accept_terms: true, next });
+      // Phai bam link trong email moi dung duoc tai khoan
+      $("form").classList.add("hidden"); $("google").classList.add("hidden");
+      checkEmailBox($("sent"), r.email, next);
     } catch (err) { $("err").textContent = err.message; }
   }); };
 })();

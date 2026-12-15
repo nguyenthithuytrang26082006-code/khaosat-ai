@@ -1,0 +1,48 @@
+<!doctype html>
+<html lang="vi">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="referrer" content="no-referrer">
+<title>Đặt mật khẩu mới – KhảoSát AI</title>
+<link rel="preconnect" href="https://fonts.googleapis.com"><link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Be+Vietnam+Pro:wght@400;500;600;700;800&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="/assets/app.css">
+</head>
+<body>
+<main class="au">
+  <section class="ac">
+    <h1>Đặt mật khẩu mới</h1>
+    <form id="form">
+      <label for="password">Mật khẩu mới <small>(ít nhất 8 ký tự)</small></label>
+      <input type="password" id="password" autocomplete="new-password" minlength="8" required>
+      <label for="password2">Nhập lại mật khẩu mới</label>
+      <input type="password" id="password2" autocomplete="new-password" minlength="8" required>
+      <button class="bt" id="btn">Lưu mật khẩu mới</button>
+    </form>
+    <div class="err" id="err"></div>
+    <p class="muted" style="font-size:.86rem">Sau khi đổi, mọi thiết bị đang đăng nhập tài khoản này sẽ bị đăng xuất.</p>
+    <p class="tm"><a href="/forgot">Yêu cầu link mới</a> · <a href="/login">Đăng nhập</a></p>
+  </section>
+</main>
+<script src="/assets/app.js"></script>
+<script>
+(async () => {
+  // Lay ma ra khoi thanh dia chi ngay (khong de lai trong lich su / khi chia se man hinh)
+  const token = qs("token");
+  if (token) history.replaceState(null, "", "/reset");
+  await initPage({});
+  if (!token) { $("form").classList.add("hidden"); $("err").textContent = "Link không hợp lệ. Hãy mở đúng link trong email, hoặc yêu cầu link mới."; return; }
+  $("form").onsubmit = (e) => { e.preventDefault(); busy($("btn"), "Đang lưu…", async () => {
+    $("err").textContent = "";
+    if ($("password").value !== $("password2").value) { $("err").textContent = "Hai mật khẩu không khớp."; return; }
+    try {
+      await api("/api/password/reset", { token, password: $("password").value });
+      $("form").innerHTML = `<div class="notice ok-box"><b>✓ Đã đặt mật khẩu mới.</b> Bạn đã được đăng nhập. Đang chuyển trang…</div>`;
+      setTimeout(() => { location.href = "/dashboard"; }, 1200);
+    } catch (err) { $("err").textContent = err.message; }
+  }); };
+})();
+</script>
+</body>
+</html>

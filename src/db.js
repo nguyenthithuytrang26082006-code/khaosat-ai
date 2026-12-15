@@ -22,7 +22,7 @@ export const SCHEMA = [
      title TEXT NOT NULL DEFAULT '',
      description TEXT NOT NULL DEFAULT '',
      topic TEXT NOT NULL DEFAULT 'khac',
-     visibility TEXT NOT NULL DEFAULT 'public', -- public | link
+     visibility TEXT NOT NULL DEFAULT 'link',   -- public | link (mac dinh: chi ai co link)
      anonymous INTEGER NOT NULL DEFAULT 0,
      purpose TEXT NOT NULL DEFAULT '',
      decision TEXT NOT NULL DEFAULT '',
@@ -101,6 +101,14 @@ export const SCHEMA = [
      sat_by TEXT)`,                             // ai | hr
   `CREATE INDEX IF NOT EXISTS idx_fb_letters_box ON fb_letters (box_id, id)`,
   `CREATE INDEX IF NOT EXISTS idx_fb_letters_user ON fb_letters (user_id, day)`,
+  // Ma trong link email (xac minh email / dat lai mat khau): chi luu hash, dung 1 lan, co han
+  `CREATE TABLE IF NOT EXISTS email_tokens (
+     token_hash TEXT PRIMARY KEY,
+     user_id INTEGER NOT NULL,
+     kind TEXT NOT NULL,             -- verify | reset
+     expires INTEGER NOT NULL,
+     created INTEGER NOT NULL)`,
+  `CREATE INDEX IF NOT EXISTS idx_email_tokens_user ON email_tokens (user_id, kind)`,
   `CREATE TABLE IF NOT EXISTS fb_analyses (
      owner_id INTEGER NOT NULL, scope TEXT NOT NULL, period TEXT NOT NULL,
      data TEXT NOT NULL, created INTEGER NOT NULL,
@@ -112,13 +120,15 @@ const COLUMNS = {
   users: [["avatar", "TEXT"], ["google_sub", "TEXT"], ["terms_at", "INTEGER"],
     ["fb_hub", "TEXT"], ["fb_title", "TEXT"], // link chung cac hop thu gop y cua HR + ten hien thi (vd. ten cong ty)
     ["username", "TEXT"],   // ten dang nhap (tai khoan do admin tao), phan biet hoa thuong
-    ["role", "TEXT"]],      // admin | hr | NULL (nguoi dung thuong)
+    ["role", "TEXT"],       // admin | hr | NULL (nguoi dung thuong)
+    ["email_verified", "INTEGER"]], // 1 = da xac minh; 0 = dang ky moi chua xac minh (chua dang nhap duoc); NULL = tai khoan cu (dang nhap duoc, duoc nhac xac minh)
   responses: [["duration", "INTEGER"]], // thoi gian lam bai (giay)
   surveys: [["closes_at", "INTEGER"],   // han chot: qua thoi diem nay khao sat tu dong
     ["code", "TEXT"],                     // ma khao sat HR-RET-001 (cac phien ban cung root_id dung chung 1 ma)
     ["audience", "TEXT"], ["department", "TEXT"],
     ["starts_at", "INTEGER"],             // ngay bat dau nhan tra loi (NULL = ngay dang)
-    ["invited", "INTEGER"]],              // so nguoi duoc moi -> ty le phan hoi
+    ["invited", "INTEGER"],               // so nguoi duoc moi -> ty le phan hoi
+    ["require_login", "INTEGER"]],        // 1 = phai dang nhap (Google / email da xac minh) moi tra loi duoc; NULL/0 = khach tra loi duoc
   sessions: [["via", "TEXT"]],           // cach dang nhap: password | google
 };
 

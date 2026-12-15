@@ -94,6 +94,31 @@ export function validateQuestions(input) {
   });
 }
 
+// ------------------------------------------- cau hoi de lo danh tinh ----
+// Khao sat an danh khong nen hoi: ho ten, email, SDT, ma nhan vien, ngay sinh, CCCD, dia chi, ten quan ly... (so sanh khong dau)
+// Dung chung voi trinh duyet (public/assets/app.js: IDENTITY_RULES) -> sua o day thi sua ca o do.
+export const IDENTITY_RULES = [
+  [/\b(ho va ten|ho ten|ten day du|ten cua ban|ban ten (la )?gi|ten (anh|chi|em) la|full ?name|your name)\b/, "họ tên"],
+  [/\b(e-?mail|gmail|dia chi thu)\b/, "email"],
+  [/\b(so dien thoai|dien thoai|sdt|so dt|zalo|phone)\b/, "số điện thoại"],
+  [/\b(ma nhan vien|ma so nhan vien|ma nv|msnv|employee id|ma the)\b/, "mã nhân viên"],
+  [/\b(ngay sinh|nam sinh|sinh ngay|sinh nhat|date of birth)\b/, "ngày sinh"],
+  [/\b(cccd|cmnd|can cuoc|chung minh nhan dan|ho chieu|so bao hiem|ma so thue)\b/, "giấy tờ tùy thân"],
+  [/\b(dia chi nha|noi o|dia chi thuong tru|dia chi tam tru)\b/, "địa chỉ nhà"],
+  [/\b(ten (quan ly|truong phong|truong nhom|sep|cap tren|leader)|quan ly (cua ban|truc tiep) la ai)\b/, "tên quản lý (dễ suy ra nhóm rất nhỏ)"],
+  [/\b(chuc danh|chuc vu) (cu the|chinh xac|cua ban la gi)\b/, "chức danh cụ thể"],
+];
+const nrmQ = (t) => String(t ?? "").normalize("NFD").replace(/[̀-ͯ]/g, "").replace(/đ/g, "d").replace(/Đ/g, "D").toLowerCase().replace(/\s+/g, " ");
+export function identityRisks(questions) {
+  const out = [];
+  (questions || []).forEach((q, i) => {
+    const t = nrmQ(q.question);
+    const hit = IDENTITY_RULES.find(([re]) => re.test(t));
+    if (hit) out.push({ index: i, id: q.id, question: q.question, reason: hit[1] });
+  });
+  return out;
+}
+
 // Kiem tra chat hon khi dang khao sat
 export function assertPublishable(s) {
   if (!s.title.trim()) throw new HttpError(400, "Khảo sát cần có tiêu đề trước khi đăng.");
@@ -120,6 +145,7 @@ export function validateMeta(b) {
   if ("topic" in b) out.topic = TOPICS[b.topic] ? b.topic : "khac"; // chu de da an van hop le (giu khao sat cu); chon chu de moi chi liet ke chu de dang dung
   if ("visibility" in b) out.visibility = b.visibility === "link" ? "link" : "public";
   if ("anonymous" in b) out.anonymous = b.anonymous ? 1 : 0;
+  if ("require_login" in b) out.require_login = b.require_login ? 1 : 0;
   if ("purpose" in b) out.purpose = str(b.purpose, 1000);
   if ("decision" in b) out.decision = str(b.decision, 500);
   if ("audience" in b) out.audience = str(b.audience, 200);

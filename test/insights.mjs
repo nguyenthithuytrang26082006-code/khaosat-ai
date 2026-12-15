@@ -16,6 +16,12 @@ const IX = globalThis.Insights, FI = globalThis.FileImport;
   assert.ok(!w.includes("máy lạnh"), "chỉ 1 người nhắc thì không hiện");
   assert.deepEqual(IX.keywords([]), []); assert.deepEqual(IX.keywords(["x"]), []); }
 { const w = IX.keywords(["Lịch làm dở", "ca làm dở quá", "dở tệ"]).map(k => k.word); assert.ok(w.includes("dở"), "“dở” không bị coi là từ nối"); }
+// tieng Viet tach tung tieng: khong con mau vo nghia ("ty", "viên", "ty linh", "cách đánh") tu cac cum thuong gap
+{ const t = ["Công ty linh hoạt giờ giấc, được làm từ xa", "Công ty linh hoạt giờ giấc", "Mong công ty lắng nghe nhân viên nhiều hơn", "Mong công ty lắng nghe",
+    "Cần minh bạch cách đánh giá KPI", "Cần minh bạch cách đánh giá KPI", "Cải thiện máy tính, thiết bị làm việc", "Cải thiện thiết bị làm việc", "được làm từ xa"];
+  const w = IX.keywords(t).map(k => k.word);
+  for (const x of ["linh hoạt", "giờ giấc", "lắng nghe", "đánh giá", "thiết bị", "từ xa", "minh bạch"]) assert.ok(w.includes(x), `có “${x}”`);
+  for (const x of ["ty", "viên", "công", "ty linh", "hoạt giờ", "mong công", "cách đánh", "giá kpi", "thiết", "xa", "làm việc"]) assert.ok(!w.includes(x), `không có “${x}”`); }
 
 // ---- khao sat: du lieu mau dang computeStats
 const stats = [
@@ -91,5 +97,29 @@ if (process.env.SAMPLE_JSON && fs.existsSync(process.env.SAMPLE_JSON)) {
   const c = IX.criteria(v.items); assert.equal(c.basis, "group"); assert.ok(c.groups.length >= 4 && c.index >= 1 && c.index <= 5);
   const html = IX.panelHtml(v, { texts: [] }); assert.ok(html.includes("Điểm gắn kết") && html.includes("Vấn đề ưu tiên"));
   console.log(`  file mẫu: gắn kết ${c.index} (${c.level}); ${IX.alerts(v, c, null).length} cảnh báo; ${IX.priority(v).length} ưu tiên`);
+}
+
+// ---- cau dao chieu o khao sat da luu: dao diem + doi cho tich cuc/tieu cuc trong chi so nhan su
+{ const res = { n: 10, stats: [{ id: "q1", question: "Tôi thường cảm thấy kiệt sức", type: "rating", answered: 10, mean: 4, distribution: { 1: 0, 2: 1, 3: 1, 4: 4, 5: 4 } }] };
+  const raw = IX.viewFromSurvey(res, null), rev = IX.viewFromSurvey(res, null, [{ id: "q1", reverse: true }]);
+  assert.equal(raw.items[0].mean5, 4); assert.equal(rev.items[0].mean5, 2, "đảo: 6 - 4 = 2");
+  assert.equal(rev.items[0].low_pct, 80, "80% đồng ý kiệt sức = tiêu cực");
+  assert.ok(IX.alerts(rev, IX.criteria(rev.items), null).some(a => /kiệt sức.*2\/5.*đảo chiều/.test(a.text)), "cảnh báo dùng điểm đã đảo");
+}
+// ---- dashboard: y kien nghiem trong dung dau, chu de co so luot + %, 4 khoi trong tam
+{ const a = { n: 100, stats: [
+      { id: "q1", question: "Tôi hài lòng với lương", kind: "likert", answered: 100, mean: 2, mean5: 2, dist: [["1", 40, 1], ["2", 30, 2], ["3", 20, 3], ["4", 10, 4]] },
+      { id: "q2", question: "Điều gì khiến bạn muốn nghỉ việc?", kind: "text", answered: 90, serious: { code: "K1", count: 2, quotes: ["bị quấy rối"] },
+        themes: [{ code: "C1", name: "Tăng ca", sentiment: "tieu_cuc", count: 45, description: "OT nhiều", examples: ["Tăng ca liên tục"], by_group: { "Kỹ thuật": 30 } }] }],
+    sections: [], summary: { summary: "Tóm tắt.", issues: [{ text: "Lương thấp", severity: "cao", evidence: ["q1"], unverified: ["31%"] }], recommendations: [{ text: "Tăng lương", evidence: ["q1"] }] } };
+  const v = IX.viewFromFile(a), pr = IX.priority(v);
+  assert.deepEqual(pr[0].evidence, ["K1"], "ý kiến nghiêm trọng đứng đầu dù ít người"); assert.equal(pr[0].severity, "cao"); assert.equal(pr[0].reach, 0.02);
+  assert.deepEqual(pr.find(r => r.text === "Lương thấp").unverified, ["31%"], "giữ dấu số chưa khớp");
+  const h = IX.panelHtml(v, {});
+  for (const t of ["1. Tóm tắt kết quả", "2. Vấn đề nổi bật", "3. Nhóm chủ đề ý kiến mở", "4. Đề xuất giữ chân nhân viên", "Chỉ số chi tiết"]) assert.ok(h.includes(t), t);
+  assert.ok(/<b>45<\/b> lượt · <b>45%<\/b>/.test(h), "chủ đề: số lượt và %");
+  assert.ok(h.includes("Theo nhóm: Kỹ thuật <b>30</b>") && h.includes('data-ev="C1"') && h.includes('data-ev="K1"'));
+  assert.ok(h.includes("⚠ chưa khớp số liệu: 31%"));
+  assert.ok(!IX.panelHtml(v, { summary: false }).includes("1. Tóm tắt kết quả"), "báo cáo in: bỏ khối tóm tắt (đã có ở phần AI)");
 }
 console.log("insights: OK");

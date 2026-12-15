@@ -1,0 +1,41 @@
+<!doctype html>
+<html lang="vi">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="referrer" content="no-referrer">
+<title>Xác minh email – KhảoSát AI</title>
+<link rel="preconnect" href="https://fonts.googleapis.com"><link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Be+Vietnam+Pro:wght@400;500;600;700;800&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="/assets/app.css">
+</head>
+<body>
+<main class="au">
+  <section class="ac">
+    <h1>Xác minh email</h1>
+    <div id="msg"><p class="center"><span class="spinner"></span> Đang xác minh…</p></div>
+    <div class="err" id="err"></div>
+    <p class="tm"><a href="/login">Đăng nhập</a></p>
+  </section>
+</main>
+<script src="/assets/app.js"></script>
+<script>
+(async () => {
+  const token = qs("token"), next = safeNext(qs("next"));
+  if (token) history.replaceState(null, "", "/verify");
+  await initPage({});
+  if (!token) { $("msg").innerHTML = ""; $("err").textContent = "Link không hợp lệ. Hãy mở đúng link trong email."; return; }
+  // Xac minh bang POST (khong phai GET) de trinh quet link cua hop thu khong tu "bam" mat link
+  $("msg").innerHTML = `<p class="center">Bấm nút bên dưới để xác minh email và đăng nhập.</p><button class="bt" id="btn">Xác minh email</button>`;
+  $("btn").onclick = () => busy($("btn"), "Đang xác minh…", async () => {
+    $("err").textContent = "";
+    try {
+      await api("/api/verify", { token });
+      $("msg").innerHTML = `<div class="notice ok-box"><b>✓ Email đã được xác minh.</b> Bạn đã được đăng nhập. Đang chuyển trang…</div>`;
+      setTimeout(() => { location.href = next; }, 1000);
+    } catch (err) { $("err").textContent = err.message; }
+  });
+})();
+</script>
+</body>
+</html>

@@ -3,7 +3,8 @@
 // KHONG gui ten/email/thoi gian len AI: cot ca nhan da bi bo o trinh duyet, o day chi nhan thong ke tong hop + y kien mo.
 import { llmJson, LLMError } from "./llm.js";
 import { QTYPES, CHOICE_TYPES, activeTopics, isActiveTopic, isHrTopic } from "./questions.js";
-import { MIN_GROUP, cleanSummary, sanitizeThemes, notableThreshold } from "./survey.js";
+import { MIN_GROUP, cleanSummary, sanitizeThemes, notableThreshold, guardSummary, byGroupFacts, concList, SERIOUS_RULE, SEGMENT_RULE } from "./survey.js";
+import { describeByGroup, smallSampleHint, newFacts, addFacts, distFacts, concentrationOf, describeConcentration } from "./guard.js";
 
 const str = (v, max) => String(v ?? "").replace(/\s+/g, " ").trim().slice(0, max);
 const int = (v, max = 1e9) => Math.max(0, Math.min(max, Math.round(Number(v)) || 0));
@@ -74,7 +75,7 @@ Hãy dựng bảng khảo sát:
 }
 
 // ------------------------------------------- lam sach thong ke tu trinh duyet ----
-const KINDS = ["likert", "numeric", "choice", "multi", "text"];
+const KINDS = ["likert", "numeric", "nps", "choice", "multi", "text"];
 
 export function sanitizeFileStats(input) {
   const src = input && typeof input === "object" ? input : {};
@@ -91,6 +92,14 @@ export function sanitizeFileStats(input) {
       for (const k of ["mean", "mean5", "min", "max", "median", "sd"]) { const v = num(s[k]); if (v !== null) st[k] = v; }
       for (const k of ["high_pct", "low_pct"]) { const v = num(s[k]); if (v !== null) st[k] = Math.max(0, Math.min(100, Math.round(v))); }
       if (Array.isArray(s.scale) && s.scale.length === 2) st.scale = [num(s.scale[0]), num(s.scale[1])];
+      if (s.reverse === true && (kind === "likert" || kind === "numeric")) st.reverse = true;   // cau dao chieu (mean5 / % cao-thap da dao)
+      if (s.alone === true) st.alone = true;                                                     // tinh rieng, khong gop diem chung
+      if (kind === "nps") {
+        const nv = num(s.nps);
+        if (nv !== null) st.nps = Math.max(-100, Math.min(100, Math.round(nv)));
+        const g = s.groups && typeof s.groups === "object" ? s.groups : {};
+        st.groups = { promoters: int(g.promoters, n), passives: int(g.passives, n), detractors: int(g.detractors, n) };
+      }
     }
     st.clientId = str(s.id, 12); // ma cu o trinh duyet, dung de doi chieu chu de/nhom
     stats.push(st);
@@ -158,10 +167,11 @@ const SUMMARY_SCHEMA = {
   required: ["summary", "highlights", "issues", "positives", "notable", "recommendations", "limitations"],
 };
 
-const KIND_VI = { likert: "thang đo", numeric: "số", choice: "chọn một", multi: "chọn nhiều", text: "câu mở" };
+const KIND_VI = { likert: "thang đo", numeric: "số", nps: "eNPS/NPS 0-10", choice: "chọn một", multi: "chọn nhiều", text: "câu mở" };
 
 export function describeFileStats(a) {
   const lines = [`Tổng số người trả lời: ${a.n}`];
+  const sizes = Object.fromEntries((a.segments?.groups || []).map(g => [g.group, g.n]));
   if (a.overall) lines.push(`Điểm tổng hợp (quy về thang 5, trung bình ${a.overall.items} câu thang đo): ${a.overall.mean}/5`);
   if (a.sections.length) {
     lines.push("", "CÁC NHÓM CÂU HỎI (điểm trung bình quy về thang 5; alpha = độ tin cậy nhất quán, ≥0.7 là tốt):");
@@ -173,19 +183,35 @@ export function describeFileStats(a) {
     if (st.kind === "text") {
       lines.push(head);
       if (st.themes?.length) for (const t of st.themes) {
-        lines.push(`   [${t.code}] ${t.name} (${{ tich_cuc: "tích cực", tieu_cuc: "tiêu cực", trung_lap: "trung lập" }[t.sentiment]}): ${t.count} người — ${t.description}`);
+        lines.push(`   [${t.code}] ${t.name} (${{ tich_cuc: "tích cực", tieu_cuc: "tiêu cực", trung_lap: "trung lập" }[t.sentiment]}): ${t.count} người (${Math.round(100 * t.count / a.n)}%) — ${t.description}` +
+          describeByGroup(t.by_group, sizes, MIN_GROUP) + describeConcentration(concentrationOf(t, a.n, sizes, MIN_GROUP)));
         for (const e of t.examples.slice(0, 2)) lines.push(`      trích: "${e}"`);
       } else lines.push("   (không có chủ đề)");
+      if (st.serious) lines.push(`   [${st.serious.code}] Ý KIẾN NGHIÊM TRỌNG (code tự phát hiện theo từ khóa): ${st.serious.count} người` +
+        describeByGroup(st.serious.by_group, sizes, MIN_GROUP) + ` — trích: ${st.serious.quotes.slice(0, 3).map(q => `"${q.slice(0, 150)}"`).join("; ")}`);
       if (st.no_content) lines.push(`   ${st.no_content} người không có nội dung`);
       continue;
     }
     lines.push(head);
     const bits = [];
-    if (st.mean !== undefined) bits.push(`trung bình ${st.mean}${st.scale ? ` (thang ${st.scale[0]}–${st.scale[1]})` : ""}`);
-    if (st.median !== undefined) bits.push(`trung vị ${st.median}`);
-    if (st.sd !== undefined) bits.push(`độ lệch chuẩn ${st.sd}`);
-    if (st.high_pct !== undefined) bits.push(`${st.high_pct}% mức cao`);
-    if (st.low_pct !== undefined) bits.push(`${st.low_pct}% mức thấp`);
+    if (st.kind === "nps" && st.nps !== undefined) {
+      const g = st.groups || {};
+      bits.push(`eNPS = ${st.nps} (ủng hộ 9-10: ${g.promoters} người, trung lập 7-8: ${g.passives}, phản đối 0-6: ${g.detractors})`, `trung bình ${st.mean}/10`);
+    } else {
+      if (st.mean !== undefined) bits.push(`trung bình ${st.mean}${st.scale ? ` (thang ${st.scale[0]}–${st.scale[1]})` : ""}`);
+      if (st.median !== undefined) bits.push(`trung vị ${st.median}`);
+      if (st.sd !== undefined) bits.push(`độ lệch chuẩn ${st.sd}`);
+      if (st.reverse) {
+        // Viet theo nghia cua phat bieu goc de AI khong nham (vd. "37% DANG kiet suc", khong phai "37% muc thap")
+        bits.push(`CÂU ĐẢO CHIỀU: phát biểu mang nghĩa tiêu cực, đồng ý nhiều = TỆ; điểm sau khi đảo (cao = tốt) ${st.mean5}/5`);
+        if (st.low_pct !== undefined) bits.push(`${st.low_pct}% đồng ý / chọn mức cao với phát biểu này, tức là ĐANG gặp tình trạng tiêu cực đó`);
+        if (st.high_pct !== undefined) bits.push(`${st.high_pct}% không đồng ý / chọn mức thấp, tức là KHÔNG gặp tình trạng đó`);
+      } else {
+        if (st.high_pct !== undefined) bits.push(`${st.high_pct}% mức cao`);
+        if (st.low_pct !== undefined) bits.push(`${st.low_pct}% mức thấp`);
+      }
+    }
+    if (st.alone) bits.push("tính riêng, không gộp vào điểm tổng hợp");
     if (bits.length) lines.push(`   ${bits.join("; ")}`);
     const tot = st.dist.reduce((s, d) => s + d[1], 0) || 1;
     lines.push("   " + st.dist.map(d => `${d[0]}: ${d[1]} (${Math.round(100 * d[1] / tot)}%)`).join("; "));
@@ -220,29 +246,66 @@ Hãy viết:
 - notable: 0-3 ý kiến trái chiều hoặc ít người nêu nhưng đáng chú ý. Để trống nếu không có.
 - recommendations: 3-5 đề xuất cụ thể, mỗi đề xuất giải quyết một vấn đề.
 - limitations: 1-2 câu về hạn chế của dữ liệu (cỡ mẫu, thang đo, câu hỏi thiếu...).
-Mỗi mục có "evidence": danh sách mã làm bằng chứng — mã câu hỏi (vd. "q3"), mã nhóm câu hỏi (vd. "S1") hoặc mã chủ đề (vd. "C1"). Không có bằng chứng thì không viết mục đó.
+Mỗi mục có "evidence": danh sách mã làm bằng chứng — mã câu hỏi (vd. "q3"), mã nhóm câu hỏi (vd. "S1"), mã chủ đề (vd. "C1") hoặc mã ý kiến nghiêm trọng (vd. "K1"). Không có bằng chứng thì không viết mục đó.
 - topic: chủ đề phù hợp nhất của khảo sát, chỉ chọn một khóa trong: ${Object.entries(activeTopics()).map(([k, v]) => `${k} (${v})`).join(", ")}.
+${SERIOUS_RULE}${SEGMENT_RULE}Mọi con số phải lấy đúng từ KẾT QUẢ ở trên và kèm mã của chính câu/nhóm/chủ đề chứa con số đó.${smallSampleHint(a.n)}
 Nhóm dưới ${MIN_GROUP} người thì không kết luận. Nếu dữ liệu không đủ để kết luận điều gì, hãy nói rõ "không đủ dữ liệu".`;
   let summary = await llmJson(ctx, llm, system, user, SUMMARY_SCHEMA, { temperature: 0.2 });
-  const valid = [...a.stats.map(s => s.id), ...a.sections.map(s => s.id), ...a.stats.flatMap(s => (s.themes || []).map(t => t.code))];
+  const serious = a.stats.filter(s => s.serious).map(s => ({ ...s.serious, question: s.question }));
+  const valid = [...a.stats.map(s => s.id), ...a.sections.map(s => s.id), ...a.stats.flatMap(s => (s.themes || []).map(t => t.code)), ...serious.map(s => s.code)];
   const topic = isActiveTopic(summary?.topic) ? summary.topic : "khac";
   summary = cleanSummary(summary, valid, false);
   summary.topic = topic;
-  if (a.n < 5) summary.note = `Chỉ có ${a.n} câu trả lời, kết quả chỉ mang tính tham khảo.`;
-  else if (a.n < 30) summary.note = `Mẫu nhỏ (${a.n} người): không nên khái quát cho toàn bộ đối tượng.`;
+  guardSummary(summary, { n: a.n, serious, facts: fileFacts(a), hr: false, conc: concList(a.stats, a.n, a.segments) });
   return summary;
+}
+
+// So lieu de doi chieu con so AI viet (theo tung ma bang chung)
+export function fileFacts(a) {
+  const f = newFacts(), pct = (c, t) => (t && Number.isFinite(c) ? Math.round(100 * c / t) : null);
+  addFacts(f, "_global", { c: [a.n], p: [100] });
+  if (a.overall) addFacts(f, "_global", { v: [a.overall.mean], c: [a.overall.items] });
+  const sizes = Object.fromEntries((a.segments?.groups || []).map(g => [g.group, g.n]));
+  for (const st of a.stats) {
+    const k = { p: [pct(st.answered, a.n), st.high_pct, st.low_pct], c: [st.answered], v: [st.mean, st.mean5, st.median, st.sd, st.min, st.max, st.nps] };
+    if (st.high_pct !== undefined) k.p.push(100 - st.high_pct);
+    if (st.low_pct !== undefined) k.p.push(100 - st.low_pct);
+    if (st.groups) for (const c of Object.values(st.groups)) { k.c.push(c); k.p.push(pct(c, st.answered)); }
+    if (st.dist) {
+      const d = distFacts(st.dist.map(x => x[1]), st.dist.reduce((s, x) => s + x[1], 0), st.kind === "multi" ? a.n : 0);
+      k.p.push(...d.p); k.c.push(...d.c); k.v.push(...st.dist.map(x => x[2]).filter(x => x !== null));
+      if (st.kind === "numeric") k.v.push(...st.dist.map(x => parseFloat(x[0])).filter(Number.isFinite));
+    }
+    if (st.no_content) { k.c.push(st.no_content); k.p.push(pct(st.no_content, a.n)); }
+    addFacts(f, st.id, k);
+    for (const t of st.themes || []) {
+      const bg = byGroupFacts(t.by_group, sizes);
+      addFacts(f, t.code, { c: [t.count, ...bg.c], p: [pct(t.count, a.n), pct(t.count, st.answered), ...bg.p] });
+    }
+    if (st.serious) { const bg = byGroupFacts(st.serious.by_group, sizes); addFacts(f, st.serious.code, { c: [st.serious.count, ...bg.c], p: [pct(st.serious.count, a.n), ...bg.p] }); }
+  }
+  for (const s of a.sections) addFacts(f, s.id, { v: [s.mean, s.alpha], c: [s.items] });
+  for (const g of a.segments?.groups || []) {
+    addFacts(f, "_global", { v: [g.index] });   // so nguoi moi nhom da co trong so lieu cua cau phan nhom
+    for (const [q, v] of Object.entries(g.values || {})) addFacts(f, q, { v: [v] });
+  }
+  return f;
 }
 
 // Ghep thong ke da lam sach + chu de (tu buoc "themes") -> ket qua cuoi
 export async function analyzeFile(ctx, llm, body) {
   const a = sanitizeFileStats(body.analysis);
-  let code = 0;
+  let code = 0, kcode = 0;
   const themesIn = body.themes && typeof body.themes === "object" ? body.themes : {};
+  // Dem theo nhom do trinh duyet tinh: chi giu nhom co trong bang so sanh va du MIN_GROUP nguoi (tranh lo danh tinh)
+  const okGroup = new Set((a.segments?.groups || []).filter(g => g.n >= MIN_GROUP).map(g => g.group));
+  const keepGroups = (bg) => { if (!bg) return undefined; const o = Object.fromEntries(Object.entries(bg).filter(([g]) => okGroup.has(g))); return Object.keys(o).length ? o : undefined; };
   for (const st of a.stats) {
     if (st.kind !== "text") continue;
     const t = sanitizeThemes(themesIn[st.clientId]);
-    for (const th of t.themes) th.code = `C${++code}`;
+    for (const th of t.themes) { th.code = `C${++code}`; th.by_group = keepGroups(th.by_group); delete th.idx; }
     st.themes = t.themes; st.no_content = t.no_content;
+    if (t.serious) st.serious = { code: `K${++kcode}`, count: t.serious.count, quotes: t.serious.quotes, by_group: keepGroups(t.serious.by_group) };
   }
   const purpose = str(body.purpose, 1000), decision = str(body.decision, 500);
   const summary = await summarizeFile(ctx, llm, a, { purpose, decision, filename: str(body.filename, 120) });

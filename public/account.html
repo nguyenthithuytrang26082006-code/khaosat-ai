@@ -15,6 +15,7 @@
     <div class="row" style="gap:.9rem"><span class="avt" id="avt" style="width:52px;height:52px;font-size:1.1rem"></span>
       <div><b id="name" style="font-size:1.1rem;color:var(--bd)"></b><div class="muted" id="ident"></div></div></div>
     <p id="roleLine" style="margin-bottom:0"></p>
+    <div id="verifyLine"></div>
   </div>
 
   <div class="card">
@@ -27,7 +28,7 @@
       <input type="password" id="password" autocomplete="new-password" minlength="8" required>
       <label for="password2">Nhập lại mật khẩu mới</label>
       <input type="password" id="password2" autocomplete="new-password" minlength="8" required>
-      <div class="actions"><button id="btn">Đổi mật khẩu</button></div>
+      <div class="actions"><button id="btn">Đổi mật khẩu</button><a href="/forgot" class="muted" id="toForgot" style="font-size:.88rem">Quên mật khẩu hiện tại?</a></div>
       <div class="err" id="err"></div>
       <div class="notice ok hidden" id="done">Đã đổi mật khẩu. Các thiết bị khác đang đăng nhập tài khoản này đã bị đăng xuất.</div>
     </form>
@@ -43,6 +44,16 @@
   $("roleLine").innerHTML = ME.is_admin ? '<span class="badge">Quản trị viên</span> Có toàn quyền quản trị và quyền HR.'
     : ME.is_hr ? '<span class="badge published">HR</span> Bạn tạo được hộp thư góp ý cho nhân viên.'
     : '<span class="badge draft">Người dùng</span> Bạn tạo được khảo sát và gửi góp ý vào hộp thư của công ty.';
+  // Tai khoan cu chua xac minh email: nhac + nut gui email xac minh (can de tra loi khao sat bat buoc dang nhap)
+  if (!ME.verified && ME.email && !ME.email.startsWith("@")) {
+    $("verifyLine").innerHTML = `<div class="notice warn" style="margin-top:.8rem"><b>Email chưa được xác minh.</b> Một số khảo sát yêu cầu tài khoản đã xác minh mới trả lời được.
+      <div class="actions" style="margin-top:.5rem"><button class="ghost small" id="btnVerify">Gửi email xác minh</button><span class="muted" id="vMsg"></span></div></div>`;
+    $("btnVerify").onclick = () => busy($("btnVerify"), "Đang gửi…", async () => {
+      try { await api("/api/me/verify", { next: "/account" }); $("vMsg").textContent = `Đã gửi tới ${ME.email}. Kiểm tra cả mục Thư rác.`; }
+      catch (e) { $("vMsg").textContent = e.message; }
+    });
+  } else if (ME.email && !ME.email.startsWith("@")) $("verifyLine").innerHTML = `<p class="muted" style="margin:.5rem 0 0">✓ Email đã xác minh</p>`;
+  if (ME.email && !ME.email.startsWith("@")) $("toForgot").href = `/forgot?email=${encodeURIComponent(ME.email)}`; else $("toForgot").remove();
   if (!ME.has_password) { $("form").classList.add("hidden"); $("googleOnly").classList.remove("hidden"); return; }
   $("form").onsubmit = (e) => {
     e.preventDefault();

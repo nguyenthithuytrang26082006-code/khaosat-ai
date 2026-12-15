@@ -91,4 +91,68 @@ assert.throws(() => FI.parseTable([]), /dòng tiêu đề/);
   if (eng) { assert.equal(eng.type, "rating"); assert.equal(out.rows[0][eng.id], 5, "7/7 -> 5"); assert.equal(out.rows[2][eng.id], 1, "1/7 -> 1"); }
   assert.ok(out.rows.every(r => Object.values(r).every(v => v !== "" && v !== undefined)), "không có ô rỗng");
   assert.ok(out.questions.find(q => /Phòng/.test(q.question))?.options?.length === 2, "cột chọn một thành câu có đáp án"); }
+
+// ---- Nhom 1: cot ca nhan, cau dao chieu, eNPS, cau mo, "tinh rieng"
+{ const names = ["Nguyễn Văn An", "Trần Thị Bình", "Lê Minh Châu", "Phạm Ngọc Dũng", "Hoàng Thu Giang", "Vũ Quốc Hà", "Đặng Thanh Hùng", "Bùi Thị Lan", "Đỗ Văn Nam", "Phan Thị Vy"];
+  const L = ["Rất không đồng ý", "Không đồng ý", "Phân vân", "Đồng ý", "Hoàn toàn đồng ý"];
+  const head = ["Tên nhân viên", "Mã nhân viên", "Người khảo sát", "Code", "Phòng ban", "Phần A [Tôi hài lòng với công việc]", "Phần A [Tôi thường cảm thấy kiệt sức]",
+    "Phần A [Tôi được ghi nhận]", "Bạn có sẵn lòng giới thiệu công ty cho bạn bè? (0-10)", "Bạn có góp ý gì thêm?", "Quản lý đội ngũ tốt?", "Tôi KHÔNG cảm thấy áp lực"];
+  const gy = ["Không", "Nên tăng lương cho nhân viên", "Cần minh bạch KPI hơn nữa"];
+  const rows = names.map((n, i) => [n, `NV${1000 + i}`, n, `EMP-${100 + i}`, i % 2 ? "Kỹ thuật" : "Kinh doanh",
+    L[4 - (i % 3)], L[i % 3], L[4 - (i % 2)], i % 3 === 0 ? 10 : i % 3 === 1 ? 7 : 3, gy[i % 3], L[3], L[i % 2 ? 3 : 1]]);
+  const t = FI.parseTable([head, ...rows]), cols = FI.infer(t);
+  const k = (re) => cols.find(c => re.test(c.header));
+  for (const re of [/^Tên nhân viên/, /^Mã nhân viên/, /^Người khảo sát/, /^Code/]) assert.equal(k(re).kind, "skip", `${re} phải bị bỏ qua (thông tin cá nhân)`);
+  assert.equal(k(/kiệt sức/).reverse, true, "gợi ý đảo chiều câu kiệt sức");
+  assert.equal(k(/hài lòng với công việc/).reverse, false);
+  assert.equal(k(/KHÔNG cảm thấy áp lực/).reverse, false, "câu phủ định không bị đảo");
+  assert.equal(k(/giới thiệu/).kind, "nps", "câu 0-10 giới thiệu là eNPS");
+  assert.equal(k(/góp ý/).kind, "text", "câu góp ý là câu hỏi mở");
+  assert.notEqual(k(/Quản lý đội ngũ/).kind, "text", "'quản lý đội' không bị nhầm là 'lý do'");
+  const a = FI.analyze(t, cols, {});
+  const ks = a.stats.find(s => /kiệt sức/.test(s.question)), nps = a.stats.find(s => s.kind === "nps");
+  // kiet suc: diem goc 1,2,3 lap lai -> TB goc ~1.9; sau dao = 6 - TB
+  assert.equal(ks.reverse, true); assert.equal(ks.mean5, Math.round((6 - ks.mean) * 100) / 100, "mean5 = 6 - điểm gốc");
+  assert.ok(ks.dist.find(d => d[0] === L[0])[2] === 5, "‘Rất không đồng ý’ với câu kiệt sức = 5 điểm (tốt)");
+  // eNPS: 10,7,3 lap lai (4 x 10, 3 x 7, 3 x 3) -> (4 - 3) / 10 = +10
+  assert.equal(nps.nps, 10); assert.deepEqual(nps.groups, { promoters: 4, passives: 3, detractors: 3 }); assert.equal(nps.alone, true);
+  assert.equal(a.overall.items, 4, "eNPS không gộp vào điểm tổng hợp (3 câu Phần A + câu áp lực)");
+  assert.equal(a.sections[0].items, 3, "nhóm Phần A gồm 3 câu (kiệt sức đã đảo)");
+  // "tinh rieng" do nguoi dung chon
+  const c2 = cols.map(c => ({ ...c, alone: /ghi nhận/.test(c.header) ? true : c.alone }));
+  assert.equal(FI.analyze(t, c2, {}).sections[0].items, 2, "câu tính riêng bị loại khỏi nhóm");
+  // may chu giu co dao chieu / eNPS va mo ta ro cho AI
+  const san = sanitizeFileStats(JSON.parse(JSON.stringify(a)));
+  assert.equal(san.stats.find(s => /kiệt sức/.test(s.question)).reverse, true);
+  assert.equal(san.stats.find(s => s.kind === "nps").nps, 10);
+  const txt = describeFileStats(san);
+  assert.ok(/CÂU ĐẢO CHIỀU/.test(txt) && /eNPS = 10/.test(txt), "AI được báo câu đảo chiều và eNPS");
+  assert.ok(!names.some(n => txt.includes(n)) && !/NV10|EMP-/.test(txt), "không gửi tên / mã nhân viên cho AI");
+  // luu thanh khao sat: giu reverse, eNPS la cau nps 0-10
+  const sv = FI.toSurvey(t, cols, a);
+  assert.equal(sv.questions.find(q => /kiệt sức/.test(q.question)).reverse, true);
+  const nq = sv.questions.find(q => q.type === "nps"); assert.ok(nq && sv.rows.every(r => Number.isInteger(r[nq.id])));
+}
+// ---- Muc 18: gop cach viet ten phong ban, bo so thu tu dau cau, cot trung
+{ const dep = ["Kỹ thuật", "Kỹ thuật", "Kỹ thuật", "kỹ thuật ", "Phòng Kỹ thuật", "Ky thuat", "Kế toán", "Kế toán", "Kế toán", "P. Kế toán",
+    "Kinh doanh", "Kinh doanh", "KD", "KT", "Nhân sự", "Nhân Sự"];
+  const L = ["Đồng ý", "Không đồng ý", "Phân vân"];
+  const t = FI.parseTable([["1. Phòng ban", "Câu 2: Bạn hài lòng?", "Câu 2: Bạn hài lòng?", "3) Góp ý", "3) Góp ý"],
+    ...dep.map((d, i) => [d, L[i % 3], L[i % 3], ["Nên tăng lương", "Không", "Cần minh bạch KPI"][i % 3], ["A", "B", "C"][i % 3]])]);
+  const cols = FI.infer(t);
+  assert.equal(cols[0].label, "Phòng ban", "bỏ số thứ tự '1.'"); assert.equal(cols[1].label, "Bạn hài lòng?", "bỏ 'Câu 2:'");
+  assert.equal(cols[0].kind, "choice", "cột phòng ban viết lộn xộn vẫn là cột chọn một");
+  assert.deepEqual([...new Set(t.rows.map(r => r[0]))].sort(), ["Kế toán", "Kinh doanh", "KT", "Kỹ thuật", "Nhân sự"].sort(),
+    "gộp hoa/thường, dấu, tiền tố 'Phòng'/'P.', viết tắt KD; 'KT' mơ hồ (Kỹ thuật / Kế toán) giữ nguyên");
+  assert.ok(cols[0].merged.some(([to, from]) => to === "Kỹ thuật" && from.includes("Phòng Kỹ thuật") && from.includes("Ky thuat")));
+  assert.match(cols[0].reason, /Đã gộp cách viết khác nhau/);
+  assert.equal(cols[2].kind, "skip", "cột trùng cả tiêu đề lẫn dữ liệu bị bỏ"); assert.match(cols[2].reason, /Trùng hoàn toàn với cột 2/);
+  assert.equal(cols[4].label, "Góp ý (lần 2)", "chỉ trùng tiêu đề: đánh dấu lần 2");
+  const a = FI.analyze(t, cols, { segIdx: 0 });
+  assert.deepEqual(a.segments.groups.map(g => [g.group, g.n]).sort(), [["KT", 1], ["Kế toán", 4], ["Kinh doanh", 3], ["Kỹ thuật", 6], ["Nhân sự", 2]].sort());
+  // cot khong phai phong ban: chi gop hoa/thuong + dau, khong bo tien to
+  const t2 = FI.parseTable([["Màu yêu thích"], ...[..."Đỏ,đỏ,Đỏ ,Xanh,xanh,Phòng xanh,Xanh".split(","), ..."Đỏ,Xanh,Đỏ,Xanh,Đỏ,Xanh,Đỏ,Xanh".split(",")].map(x => [x])]);
+  FI.infer(t2);
+  assert.deepEqual([...new Set(t2.rows.map(r => r[0]))].sort(), ["Đỏ", "Phòng xanh", "Xanh"].sort());
+}
 console.log("fileanalysis: OK");

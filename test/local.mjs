@@ -108,7 +108,14 @@ function mockFetch(url, init = {}) {
 }
 
 // ------------------------------------------------------------- tro giup ----
-const env = { DB: new D1(), APP_SECRET: "test-secret", GOOGLE_CLIENT_ID: GOOGLE_CID, GOOGLE_CLIENT_SECRET: "secret-test" };
+const env = { DB: new D1(), APP_SECRET: "test-secret", GOOGLE_CLIENT_ID: GOOGLE_CID, GOOGLE_CLIENT_SECRET: "secret-test", MAIL_OUTBOX: [] };
+// Khao sat thu nhan tra loi cua khach (khao sat moi mac dinh bat buoc dang nhap)
+const allowGuests = (id) => env.DB.prepare("UPDATE surveys SET require_login = 0 WHERE id = ?").bind(id).run();
+// Lay ma trong link cua email gan nhat gui toi dia chi nay (verify | reset)
+const mailToken = (to, kind) => {
+  const m = [...env.MAIL_OUTBOX].reverse().find(x => x.to === to && x.text.includes(`/${kind}?token=`));
+  return m ? new URL(m.text.match(/https?:\/\/\S+/)[0]).searchParams.get("token") : null;
+};
 if (REAL) {
   env.GROQ_API_KEY = /^GROQ_API_KEY=(.+)$/m.exec(readFileSync(new URL("../../.env", import.meta.url), "utf8"))?.[1]?.trim();
   if (!env.GROQ_API_KEY) throw new Error("Không thấy GROQ_API_KEY trong ../.env");
@@ -167,10 +174,13 @@ async function googleLogin(c, profile, { next = "/dashboard", state } = {}) {
   return cb.location;
 }
 
+// Dang ky + bam link xac minh trong email (dang nhap luon)
 async function register(name, email, ip, password = "matkhau123") {
   const c = new Client(ip);
   const r = await c.post("/api/register", { name, email, password, accept_terms: true });
   assert.equal(r.status, 200, JSON.stringify(r.data));
+  const v = await c.post("/api/verify", { token: mailToken(email.toLowerCase(), "verify") });
+  assert.equal(v.status, 200, JSON.stringify(v.data));
   return c;
 }
 
@@ -313,7 +323,10 @@ async function mainTests() {
   ok("đăng: khóa nội dung; tìm kiếm không dấu + lọc chủ đề; 'chỉ ai có link' không hiện khi tìm nhưng mở bằng link được");
 
   // ---------- Tra loi ----------
-  await expect(anon.post(`/api/public/surveys/${sid}/responses`, { answers: { q1: "Năm 1" } }), 400, "khách không đăng nhập vẫn được trả lời, nhưng phải đủ câu bắt buộc");
+  // Khao sat moi mac dinh "bat buoc dang nhap" -> khach bi chan (che do khach: xem guestTests)
+  const anonTry = await expect(anon.post(`/api/public/surveys/${sid}/responses`, { answers: { q1: "Năm 1" } }), 401, "khảo sát mặc định bắt buộc đăng nhập: khách bị chặn");
+  assert.equal(anonTry.data.code, "login_required");
+  assert.equal((await anon.get(`/api/public/surveys/${sid}`)).data.require_login, true);
   await expect(alice.post(`/api/public/surveys/${sid}/responses`, { answers: { q1: "Năm 1", q2: 4 } }), 403, "không tự trả lời");
   await expect(bob.post(`/api/public/surveys/${sid}/responses`, { answers: { q1: "Năm 1" } }), 400, "thiếu câu bắt buộc");
   await expect(bob.post(`/api/public/surveys/${sid}/responses`, { answers: { q1: "Năm 1", q2: 4, q3: ["Cơm", "Hack"], q4: "B",
@@ -379,9 +392,12 @@ async function mainTests() {
   const a = (await alice.ai(`/api/surveys/${sid}/analyze/summary`, { run: start.run, segment: "q1", themes: { q7: th } })).data;
   assert.deepEqual(a.summary.highlights, [{ text: "Giá là vấn đề", evidence: ["C1", "q2"] }]);
   assert.equal(a.hr, true, "chủ đề nhân sự → phân tích nhân sự");
-  assert.deepEqual(a.summary.retention_risk, { level: "cao", reason: "eNPS âm", evidence: ["q6"] });
+  // Mau rat nho (3 nguoi): code khong cho ket luan nguy co nghi viec / van de muc "cao"
+  assert.deepEqual(a.summary.retention_risk, { level: "khong_ro", reason: "Mẫu quá nhỏ (3 người) để đánh giá nguy cơ nghỉ việc. eNPS âm", evidence: ["q6"] });
   assert.deepEqual(a.summary.quick_actions, [{ text: "Gặp riêng nhóm năm 2", evidence: ["q1"] }]);
-  assert.equal(a.summary.issues[0].severity, "cao");
+  assert.equal(a.summary.issues[0].severity, "trung_binh"); assert.equal(a.summary.issues[0].softened, true);
+  assert.ok(/quá ít/.test(a.summary.note), "ghi chú mẫu quá nhỏ");
+  assert.ok(mock.prompts.some(p => /MẪU RẤT NHỎ \(3 người\)/.test(p)), "dặn AI khi mẫu rất nhỏ");
   assert.ok(!mock.prompts.some(p => /Bob|Carol|bob@test|carol@test/.test(p)), "không gửi tên/email lên AI");
   assert.equal((await alice.get(`/api/surveys/${sid}`)).data.analysis.summary.summary, "Tóm tắt.");
   assert.equal((await alice.get("/api/my/quota")).data.ana.used, 1);
@@ -707,7 +723,9 @@ async function guestTests() {
   console.log("== Trả lời không cần đăng nhập");
   const own = await register("Chủ Khách", "chukhach@test.vn", "10.0.8.1");
   const { data: { id } } = await own.post("/api/surveys", { template: "pulse" });
-  await own.put(`/api/surveys/${id}`, { anonymous: false });
+  assert.equal((await own.get(`/api/surveys/${id}`)).data.require_login, 1, "khảo sát mới mặc định bắt buộc đăng nhập");
+  assert.equal((await own.get(`/api/surveys/${id}`)).data.visibility, "link", "khảo sát mới mặc định chỉ ai có link");
+  await own.put(`/api/surveys/${id}`, { anonymous: false, require_login: false });   // nguoi tao tat bat buoc dang nhap
   await own.post(`/api/surveys/${id}/publish`);
   const sv = (await own.get(`/api/surveys/${id}`)).data;
   const answers = Object.fromEntries(sv.questions.filter(q => q.required).map(q => [q.id, q.type === "scale" || q.type === "rating" ? 4 : q.type === "nps" ? 8 : q.options?.[0] ?? "Ổn"]));
@@ -725,6 +743,96 @@ async function guestTests() {
   assert.equal((await own.get(`/api/surveys/${id}/results`)).data.count ?? 2, 2);
   await expect(g1.post(`/api/public/surveys/${id}/report`, { reason: "Nội dung không phù hợp" }), 401, "báo cáo cần đăng nhập");
   ok("khách không đăng nhập trả lời được, mỗi trình duyệt 1 lần, hiện là 'Khách' với chủ khảo sát, báo cáo vi phạm vẫn cần đăng nhập");
+}
+
+async function emailAuthTests() {
+  console.log("== Xác minh email, quên / đặt lại mật khẩu, bắt buộc đăng nhập, câu hỏi lộ danh tính");
+  const { sha256 } = await import("../src/http.js");
+  // --- Dang ky: chua dang nhap duoc cho toi khi bam link
+  const c = new Client("10.0.12.1");
+  const reg = await expect(c.post("/api/register", { name: "Dung Phạm", email: "Dung@Test.vn", password: "matkhau123", accept_terms: true, next: "/s/abc" }), 200, "đăng ký");
+  assert.equal(reg.data.verify, true); assert.ok(!c.jar.ks_sess, "chưa đăng nhập ngay");
+  const vm = env.MAIL_OUTBOX.at(-1);
+  assert.equal(vm.to, "dung@test.vn"); assert.match(vm.subject, /Xác minh email/); assert.match(vm.html, /Xác minh email/);
+  assert.match(vm.text, /\/verify\?token=[\w-]{40,}&next=%2Fs%2Fabc/, "link xác minh giữ trang đích");
+  const login0 = await expect(c.post("/api/login", { email: "dung@test.vn", password: "matkhau123" }), 403, "chưa xác minh: không đăng nhập được");
+  assert.equal(login0.data.code, "unverified");
+  // gui lai: luon tra loi giong nhau, khong lo email nao co tai khoan; gioi han 3 lan / gio / email
+  const before = env.MAIL_OUTBOX.length;
+  await expect(c.post("/api/verify/resend", { email: "khongco@test.vn" }), 200, "email không tồn tại: vẫn trả lời ok");
+  assert.equal(env.MAIL_OUTBOX.length, before, "không gửi cho email không có tài khoản");
+  await expect(c.post("/api/verify/resend", { email: "dung@test.vn" }), 200, "gửi lại");
+  const tok = mailToken("dung@test.vn", "verify");
+  assert.ok(!(await env.DB.prepare("SELECT 1 FROM email_tokens WHERE token_hash = ?").bind(tok).first()), "chỉ lưu hash của mã");
+  assert.ok(await env.DB.prepare("SELECT 1 FROM email_tokens WHERE token_hash = ?").bind(await sha256(tok)).first());
+  await expect(c.post("/api/verify", { token: "sai-ma-xac-minh-aaaaaaaaaaaaaaaaaaaaaaaaaa" }), 400, "mã sai");
+  await expect(c.post("/api/verify", { token: tok }), 200, "bấm link xác minh");
+  assert.ok(c.jar.ks_sess, "xác minh xong là đăng nhập");
+  assert.equal((await c.get("/api/me")).data.user.verified, true);
+  await expect(new Client("10.0.12.2").post("/api/verify", { token: tok }), 400, "link chỉ dùng 1 lần");
+  await expect(new Client("10.0.12.3").post("/api/login", { email: "dung@test.vn", password: "matkhau123" }), 200, "đăng nhập được sau khi xác minh");
+  ok("đăng ký: phải bấm link xác minh mới đăng nhập được; link 1 lần, chỉ lưu hash, giữ trang đích; gửi lại không lộ email nào có tài khoản");
+
+  // --- Quen mat khau
+  const other = new Client("10.0.12.4");
+  const n0 = env.MAIL_OUTBOX.length;
+  await expect(other.post("/api/password/forgot", { email: "khongco@test.vn" }), 200, "email không có tài khoản: vẫn trả lời ok");
+  assert.equal(env.MAIL_OUTBOX.length, n0);
+  await expect(other.post("/api/password/forgot", { email: "DUNG@test.vn" }), 200, "quên mật khẩu");
+  const rm = env.MAIL_OUTBOX.at(-1); assert.match(rm.subject, /Đặt lại mật khẩu/); assert.match(rm.text, /30 phút/);
+  const rt = mailToken("dung@test.vn", "reset");
+  await expect(other.post("/api/password/reset", { token: rt, password: "ngan" }), 400, "mật khẩu mới quá ngắn");
+  await expect(other.post("/api/password/reset", { token: rt, password: "matkhau-moi-1" }), 200, "đặt mật khẩu mới");
+  assert.ok(other.jar.ks_sess, "đặt xong là đăng nhập");
+  assert.equal((await c.get("/api/me")).data.user, null, "phiên đăng nhập cũ bị đăng xuất");
+  await expect(new Client("10.0.12.5").post("/api/password/reset", { token: rt, password: "matkhau-khac-2" }), 400, "link đặt lại chỉ dùng 1 lần");
+  await expect(new Client("10.0.12.5").post("/api/login", { email: "dung@test.vn", password: "matkhau123" }), 401, "mật khẩu cũ hết dùng được");
+  await expect(new Client("10.0.12.5").post("/api/login", { email: "dung@test.vn", password: "matkhau-moi-1" }), 200, "mật khẩu mới dùng được");
+  // het han 30 phut
+  await other.post("/api/password/forgot", { email: "dung@test.vn" });
+  const old = mailToken("dung@test.vn", "reset");
+  await env.DB.prepare("UPDATE email_tokens SET expires = 1 WHERE token_hash = ?").bind(await sha256(old)).run();
+  await expect(other.post("/api/password/reset", { token: old, password: "matkhau-moi-3" }), 400, "link quá 30 phút");
+  for (let i = 0; i < 3; i++) await other.post("/api/password/forgot", { email: "spam@test.vn" });
+  await expect(other.post("/api/password/forgot", { email: "spam@test.vn" }), 429, "giới hạn 3 lần/giờ/email");
+  ok("quên mật khẩu: không lộ email, link 1 lần + 30 phút, đăng xuất mọi phiên cũ, giới hạn số lần");
+
+  // --- Bat buoc dang nhap: tai khoan cu (chua xac minh) phai xac minh moi tra loi duoc
+  const own = await register("Chủ Bắt Buộc", "chubb@test.vn", "10.0.12.6");
+  const { data: { id } } = await own.post("/api/surveys", { title: "Khảo sát bắt buộc đăng nhập" });
+  await own.put(`/api/surveys/${id}`, { questions: [{ question: "Bạn hài lòng không?", type: "rating", required: true }] });
+  await own.post(`/api/surveys/${id}/publish`);
+  await env.DB.prepare("INSERT INTO users (email, name, pass_hash, terms_at, created) VALUES (?, ?, ?, 1, 1)")
+    .bind("cu@test.vn", "Tài khoản cũ", await hashPassword("matkhau123")).run();   // email_verified = NULL
+  const legacy = await loginAs("cu@test.vn", "matkhau123", "10.0.12.7");
+  assert.equal((await legacy.get(`/api/public/surveys/${id}`)).data.viewer.verified, false);
+  const un = await expect(legacy.post(`/api/public/surveys/${id}/responses`, { answers: { q1: 4 } }), 403, "tài khoản chưa xác minh bị chặn");
+  assert.equal(un.data.code, "unverified");
+  await expect(legacy.post("/api/me/verify", { next: `/s/${id}` }), 200, "tự gửi email xác minh");
+  await expect(legacy.post("/api/verify", { token: mailToken("cu@test.vn", "verify") }), 200, "xác minh");
+  await expect(legacy.post(`/api/public/surveys/${id}/responses`, { answers: { q1: 4 } }), 200, "đã xác minh: trả lời được");
+  await expect(legacy.post(`/api/public/surveys/${id}/responses`, { answers: { q1: 5 } }), 409, "1 người 1 lần");
+  // tao phien ban moi giu cai dat bat buoc dang nhap
+  const { data: { id: v2 } } = await own.post(`/api/surveys/${id}/revise`, {});
+  assert.equal((await own.get(`/api/surveys/${v2}`)).data.require_login, 1);
+  ok("bắt buộc đăng nhập: khách và tài khoản chưa xác minh bị chặn, xác minh xong trả lời được 1 lần; phiên bản mới giữ cài đặt");
+
+  // --- Gop Google vao tai khoan chua tung xac minh: bo mat khau (chong chiem tai khoan)
+  const atk = new Client("10.0.12.8");
+  await atk.post("/api/register", { name: "Kẻ xấu", email: "nannhan@gmail.com", password: "matkhau-ke-xau", accept_terms: true });
+  const g = new Client("10.0.12.9");
+  await googleLogin(g, { sub: "g-nannhan", email: "nannhan@gmail.com", name: "Nạn nhân" });
+  const row = await env.DB.prepare("SELECT pass_hash, email_verified FROM users WHERE email = 'nannhan@gmail.com'").first();
+  assert.equal(row.pass_hash, "", "mật khẩu do người khác đặt trước bị xóa"); assert.equal(row.email_verified, 1);
+  await expect(atk.post("/api/login", { email: "nannhan@gmail.com", password: "matkhau-ke-xau" }), 401, "kẻ xấu không đăng nhập được");
+  ok("đăng nhập Google gộp vào tài khoản chưa xác minh: bỏ mật khẩu cũ (chống chiếm tài khoản)");
+
+  // --- Cau hoi lo danh tinh
+  const { identityRisks } = await import("../src/questions.js");
+  const r = identityRisks([{ question: "Họ và tên của bạn?" }, { question: "Bạn thuộc phòng ban nào?" }, { question: "Số điện thoại liên hệ" },
+    { question: "Mã nhân viên" }, { question: "Tên quản lý trực tiếp của bạn" }, { question: "Bạn hài lòng với lương?" }]);
+  assert.deepEqual(r.map(x => [x.index, x.reason]), [[0, "họ tên"], [2, "số điện thoại"], [3, "mã nhân viên"], [4, "tên quản lý (dễ suy ra nhóm rất nhỏ)"]]);
+  ok("phát hiện câu hỏi dễ lộ danh tính trong khảo sát ẩn danh");
 }
 
 async function taxonomyTests() {
@@ -762,7 +870,8 @@ async function taxonomyTests() {
   const ch = (await expect(own.put(`/api/surveys/${a2.id}`, { topic: "can_bang" }), 200, "đổi chủ đề bản nháp")).data;
   assert.match(ch.code, /^HR-WLB-\d{3}$/, "bản nháp đổi chủ đề → đổi tiền tố mã");
   assert.ok((await own.get("/api/my/surveys")).data.every(x => /^[A-Z]+-[A-Z]+-\d{3}$/.test(x.code)), "danh sách có mã");
-  // sau khi dang: ma co dinh, ban moi giu ma
+  // sau khi dang: ma co dinh, ban moi giu ma (bat "cong khai" de tim duoc: khao sat moi mac dinh chi ai co link)
+  await own.put(`/api/surveys/${a1.id}`, { visibility: "public" });
   await own.post(`/api/surveys/${a1.id}/publish`);
   await own.put(`/api/surveys/${a1.id}`, { topic: "nghi_viec" }).then(r => assert.equal(r.status, 409), () => {});
   const rev = (await own.post(`/api/surveys/${a1.id}/revise`)).data;
@@ -811,7 +920,7 @@ async function taxonomyTests() {
   await expect(own.put(`/api/surveys/${e.id}`, { starts_at: "ngày mai" }), 400, "ngày sai");
   await expect(own.post(`/api/surveys/${e.id}/archive`), 409, "bản nháp không lưu trữ");
   const future = new Date(Date.now() + 3 * 86400e3 + 7 * 3600e3).toISOString().slice(0, 10);
-  await own.put(`/api/surveys/${e.id}`, { starts_at: future });
+  await own.put(`/api/surveys/${e.id}`, { starts_at: future, require_login: false });   // khach tra loi (kiem tra ngay bat dau)
   await own.post(`/api/surveys/${e.id}/publish`);
   const ans = { [ed.questions[0].id]: "Kinh doanh", [ed.questions[1].id]: 4 };
   await expect(new Client("10.0.9.50").post(`/api/public/surveys/${e.id}/responses`, { answers: ans }), 403, "chưa đến ngày bắt đầu");
@@ -834,6 +943,7 @@ async function taxonomyTests() {
   const dsv = await mk(own, { topic: "gan_ket", invited: 20, department: "Kinh doanh", audience: "Toàn công ty" });
   const dq = (await own.get(`/api/surveys/${dsv.id}`)).data.questions;
   await own.post(`/api/surveys/${dsv.id}/publish`);
+  await allowGuests(dsv.id);
   const rows = [["Kinh doanh", 5, 5, "Có", "Hay"], ["Kinh doanh", 4, 4, "Không"], ["Kinh doanh", 4, 4, "Có", "Ổn"], ["Kinh doanh", 3, 4, "Không"],
     ["Kinh doanh", 5, 4, "Không", "Tốt"], ["Kinh doanh", 4, 4, "Chưa chắc"], ["Kinh doanh", 2, 3, "Có", "Tệ"], ["Kinh doanh", 5, 4, "Không"],
     ["Kỹ thuật", 2, 2, "Không", "Chán"], ["Kỹ thuật", 3, 2, "Không"]];
@@ -931,7 +1041,7 @@ async function metricTests() {
   // ---- so sanh nhieu khao sat
   const CQ = [{ question: "Bạn hài lòng với công việc ở mức nào?", type: "scale" }, { question: "Bạn gắn kết với công ty ở mức nào?", type: "scale" },
     { question: "Bạn có ý định nghỉ việc không?", type: "single_choice", options: ["Có", "Không"] }];
-  const answer = async (id, rows, ip) => { const qs = (await own.get(`/api/surveys/${id}`)).data.questions;
+  const answer = async (id, rows, ip) => { await allowGuests(id); const qs = (await own.get(`/api/surveys/${id}`)).data.questions;
     for (const [i, r] of rows.entries()) await expect(new Client(`10.0.${ip}.${i + 1}`).post(`/api/public/surveys/${id}/responses`, { answers: { [qs[0].id]: r[0], [qs[1].id]: r[1], [qs[2].id]: r[2] } }), 200, "trả lời"); };
   const mkp = async (extra, rows, ip, qs = CQ) => { const x = await mk(own, "gan_ket", qs, extra); await own.post(`/api/surveys/${x.id}/publish`); await answer(x.id, rows, ip); return x; };
   const r10a = Array.from({ length: 10 }, (_, i) => [i < 5 ? 3 : 4, 3, i < 6 ? "Có" : "Không"]);   // sat 3.5 ; eng 3 ; nghi viec 60%
@@ -984,6 +1094,7 @@ async function metricTests() {
   assert.equal(dEmpty.level1.satisfaction, null); assert.equal(dEmpty.level1.completion, null); assert.equal(dEmpty.level1.response_rate, null);
   assert.deepEqual(dEmpty.level2.trend, []); assert.equal(dEmpty.level2.by_topic[0].index, null, "chưa có phản hồi → không có điểm, không phải 0");
   const lq = (await own.get(`/api/surveys/${lblSv.id}`)).data.questions;
+  await allowGuests(lblSv.id);
   await new Client("10.0.23.1").post(`/api/public/surveys/${lblSv.id}/responses`, { answers: { [lq[0].id]: 5, [lq[1].id]: 1, [lq[2].id]: 1 } });
   const dl = (await own.get(`/api/dashboard?code=${lblSv.code}`)).data;
   assert.equal(dl.level1.satisfaction.mean5, 5, "câu gắn nhãn 'Hài lòng' dù không có từ khóa"); assert.equal(dl.level1.engagement.mean5, 5, "câu đảo chiều 1 → 5");
@@ -1208,5 +1319,5 @@ async function realRun() {
   assert.equal(a.hr, sug.topic !== "khac");
 }
 
-if (REAL) await realRun(); else { await mainTests(); await feedbackTests(); await accountTests(); await deadlineTests(); await guestTests(); await taxonomyTests(); await metricTests(); await fileTests(); await insightTests(); }
+if (REAL) await realRun(); else { await mainTests(); await feedbackTests(); await accountTests(); await emailAuthTests(); await deadlineTests(); await guestTests(); await taxonomyTests(); await metricTests(); await fileTests(); await insightTests(); }
 console.log("\nTất cả kiểm thử đều đạt.");
