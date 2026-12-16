@@ -1,7 +1,7 @@
 // Dashboard tong hop 3 cap (tong quan / theo chu de / AI insights). Moi chi so tinh tu du lieu that trong D1; khong co so gia lap.
 // Chi so nao khong co cau hoi phu hop -> null ("chua co du lieu"), khong doan.
 import { HttpError } from "./http.js";
-import { TOPICS, TOPIC_INFO, FIELDS, CHOICE_TYPES, METRICS, dayToTs, searchNorm } from "./questions.js";
+import { TOPICS, TOPIC_INFO, FIELDS, CHOICE_TYPES, METRICS, dayToTs, searchNorm, CATALOG, catCode } from "./questions.js";
 import { MIN_GROUP } from "./survey.js";
 import { surveyMetrics, personIndex, DEPT_Q } from "./metrics.js";
 
@@ -48,19 +48,27 @@ export async function buildDashboard(db, user, p) {
   // Phong ban / Doi tuong: thong tin cua KHAO SAT (chon khi luu / tao khao sat), so sanh khong phan biet hoa thuong, dau, dau cach.
   // Loc ca khao sat (khao sat khong khop bi loai khoi moi cho: the so, danh sach, theo chu de, AI insights).
   // Khong loc theo dap an "bo phan nao?" cua tung nguoi tra loi (bieu do "theo phong ban" van tinh tu dap an do).
-  const same = (a, b) => nrm(a || "") === nrm(b);
+  // Gia tri duoc quy ve ma chuan cua danh muc (gia tri cu go tay: "HR", "Nhân viên", "Kinh doanh"... van khop)
+  const key = (kind, v) => nrm(catCode(kind, v));
   let surveys = all.filter(s => (!code || nrm(`${s.code || ""} ${s.title}`).includes(code))
-    && (!dept || same(s.department, dept)) && (!audience || same(s.audience, audience)));
+    && (!dept || key("departments", s.department) === key("departments", dept))
+    && (!audience || key("audiences", s.audience) === key("audiences", audience)));
   const matched = surveys.length;
   surveys = surveys.slice(0, MAX_SURVEYS).map(s => ({ ...s, questions: JSON.parse(s.questions) }));
 
-  // Tuy chon cho bo loc: gia tri da gan cho cac khao sat trong pham vi (linh vuc/chu de), gop cach viet khac nhau
-  const uniq = (vals) => {
-    const m = new Map();
-    for (const v of vals) { const t = String(v || "").replace(/\s+/g, " ").trim(); if (t && !m.has(nrm(t))) m.set(nrm(t), t); }
-    return [...m.values()].sort((a, b) => a.localeCompare(b, "vi"));
+  // Tuy chon cho bo loc: luon du danh muc chuan + so khao sat moi muc (trong pham vi linh vuc/chu de); gia tri cu ngoai danh muc
+  // (go tay truoc day) them vao cuoi de van loc duoc
+  const optionsOf = (kind, field) => {
+    const n = new Map(), extra = new Map();
+    for (const s of all) {
+      const c = catCode(kind, s[field]); if (!c) continue;
+      n.set(nrm(c), (n.get(nrm(c)) || 0) + 1);
+      if (!CATALOG[kind].some(([code]) => code === c) && !extra.has(nrm(c))) extra.set(nrm(c), c);
+    }
+    return [...CATALOG[kind].map(([value, label]) => ({ value, label, n: n.get(nrm(value)) || 0 })),
+      ...[...extra.values()].sort((a, b) => a.localeCompare(b, "vi")).map(v => ({ value: v, label: v, n: n.get(nrm(v)), legacy: true }))];
   };
-  const options = { departments: uniq(all.map(s => s.department)), audiences: uniq(all.map(s => s.audience)) };
+  const options = { departments: optionsOf("departments", "department"), audiences: optionsOf("audiences", "audience") };
 
   // Phan hoi, loc theo thoi gian tai SQL
   const byS = new Map(surveys.map(s => [s.id, []]));

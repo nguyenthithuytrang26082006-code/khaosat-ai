@@ -5,7 +5,7 @@ import { ensureSchema } from "./db.js";
 import { hashPassword, verifyPassword, DUMMY_HASH, normEmail, USERNAME_RE, usernameEmail, createSession, sessionCookie,
   currentUser, requireUser, requireAdmin, ipKey, countHits, addHit, limit, createEmailToken, useEmailToken } from "./auth.js";
 import { mailEnabled, sendMail, verifyMail, resetMail, googleOnlyMail } from "./mail.js";
-import { TOPICS, TOPIC_INFO, FIELDS, activeTopics, isActiveTopic, CHOICE_TYPES, NUMERIC_TYPES, searchNorm, validateMeta, assertPublishable, cleanAnswers } from "./questions.js";
+import { catalogJson, TOPICS, TOPIC_INFO, FIELDS, activeTopics, isActiveTopic, CHOICE_TYPES, NUMERIC_TYPES, searchNorm, validateMeta, assertPublishable, cleanAnswers } from "./questions.js";
 import { loadTaxonomy, nextCode, codePrefix, adminTaxonomy } from "./taxonomy.js";
 import { buildDashboard, MAX_RESPONSES } from "./dashboard.js";
 import { autoMetric } from "./metrics.js";
@@ -392,6 +392,7 @@ async function route(request, env) {
 
   // ======================= Cong khai =======================
   if (path === "/api/topics" && method === "GET") return json(activeTopics());
+  if (path === "/api/catalog" && method === "GET") return json(catalogJson());
   if (path === "/api/taxonomy" && method === "GET") {
     return json(Object.entries(FIELDS).filter(([, f]) => f.active).map(([key, f]) => ({ key, code: f.code, label: f.label,
       topics: f.topics.filter(isActiveTopic).map(k => ({ key: k, code: TOPIC_INFO[k].code, label: TOPIC_INFO[k].label })) })));

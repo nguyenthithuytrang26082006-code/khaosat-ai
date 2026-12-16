@@ -990,10 +990,15 @@ async function taxonomyTests() {
   assert.equal(dash.level2.trend.length, 1); assert.equal(dash.level2.trend[0].n, 10);
   assert.equal(dash.level3.surveys_with_analysis, 0, "chưa có phân tích AI thì không bịa insight");
   // Phong ban / doi tuong = thong tin cua khao sat (khong lay dap an "bo phan" cua nguoi tra loi lam lua chon loc)
-  assert.ok(dash.options.departments.includes("Kinh doanh") && !dash.options.departments.includes("Kỹ thuật"), "ô Phòng ban: chỉ phòng ban gắn cho khảo sát");
-  assert.ok(dash.options.audiences.includes("Toàn công ty"));
+  // O loc: du danh muc chuan (10 phong ban, 6 doi tuong) + so khao sat; gia tri cu go tay duoc quy ve ma ("Kinh doanh" -> SALES)
+  const optD = dash.options.departments, optA = dash.options.audiences;
+  assert.equal(optD.filter(o => !o.legacy).length, 10); assert.equal(optA.filter(o => !o.legacy).length, 6);
+  assert.deepEqual(optD.find(o => o.value === "SALES"), { value: "SALES", label: "Sales – Kinh doanh", n: 2 }, "“Kinh doanh” gõ tay trước đây → Sales (2 khảo sát cùng chủ đề)");
+  assert.equal(optD.find(o => o.value === "HR").n, 0); assert.ok(!optD.some(o => o.value === "Kỹ thuật"), "không lấy đáp án của người trả lời");
+  assert.deepEqual(optA.find(o => o.value === "Toàn công ty"), { value: "Toàn công ty", label: "Toàn công ty", n: 1, legacy: true }, "giá trị cũ ngoài danh mục vẫn lọc được");
   // bo loc (giong tinh huong that: khao sat gan phong ban "HR" nhung co cau "bo phan nao?" voi dap an khac)
   const dq2 = (q) => own.get(`/api/dashboard?code=${dsv.code}&${q}`).then(r => r.data);
+  assert.equal((await dq2("dept=SALES")).level1.responses, 10, "lọc theo mã");
   const kdF = await dq2(`dept=${encodeURIComponent("  kinh DOANH ")}`);
   assert.equal(kdF.level1.surveys, 1); assert.equal(kdF.level1.responses, 10, "lọc theo phòng ban của khảo sát: tính đủ mọi phản hồi (kể cả người chọn bộ phận khác)");
   assert.equal(kdF.level2.by_dept.length, 2, "biểu đồ theo bộ phận vẫn tính từ câu trả lời");
@@ -1055,7 +1060,17 @@ async function taxonomyTests() {
   const hrD = (await boss.get("/api/dashboard?dept=hr")).data;
   assert.equal(hrD.level1.surveys, 2); assert.deepEqual(hrD.surveys.map(s => s.code).sort(), [l1.code, l2.code].sort());
   assert.equal(hrD.level3.surveys_with_analysis, 2); assert.deepEqual(hrD.level3.actions.map(g => g.topic), ["luong_thuong"], "AI insights chỉ của khảo sát phòng HR");
-  assert.deepEqual(hrD.options.departments, ["HR"]); assert.equal((await boss.get("/api/dashboard")).data.level1.surveys, 4, "Tất cả: không lọc");
+  assert.equal(hrD.options.departments.find(o => o.value === "HR").n, 2); assert.equal(hrD.options.departments.find(o => o.value === "IT").n, 0);
+  assert.equal((await boss.get("/api/dashboard?audience=EMPLOYEE")).data.level1.surveys, 2, "“Nhân viên” lưu trước đây = mã EMPLOYEE");
+  assert.equal((await boss.get("/api/dashboard?dept=IT")).data.level1.surveys, 0, "phòng ban chưa có khảo sát");
+  assert.equal((await boss.get("/api/dashboard")).data.level1.surveys, 4, "Tất cả: không lọc");
+  // Luu khao sat: Phong ban / Doi tuong luu ma chuan (go nhan hay cach viet cu deu quy ve ma); danh muc cho trinh duyet
+  const cat = (await anon.get("/api/catalog")).data;
+  assert.deepEqual(cat.departments.map(x => x.code), ["HR", "SALES", "PURCHASING", "PRODUCTION", "QUALITY", "FINANCE", "IT", "MARKETING", "LOGISTICS", "OTHER"]);
+  assert.deepEqual(cat.audiences.map(x => x.label), ["Nhân viên", "Quản lý", "Ứng viên", "Nhân viên mới", "Nhân viên nghỉ việc", "Khác"]);
+  const ns = await mk(boss, { topic: "gan_ket", department: "Nhân sự", audience: "nhân viên MỚI" });
+  const nsd = (await boss.get(`/api/surveys/${ns.id}`)).data;
+  assert.deepEqual([nsd.department, nsd.audience], ["HR", "NEW_HIRE"], "lưu mã chuẩn");
   ok("Dashboard 3 cấp tính từ dữ liệu thật (hài lòng, gắn kết, nghỉ việc, hoàn thành, tỷ lệ phản hồi), bộ lọc, nhóm <8 người không kết luận, phân quyền, AI insights lấy từ kết quả đã lưu, chia theo chủ đề, không cắt bớt, thứ tự cố định; lọc phòng ban/đối tượng theo thông tin khảo sát");
 }
 
