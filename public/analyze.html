@@ -136,31 +136,6 @@ function addByGroup(r, st, segIdx, sizes) {
 }
 
 // ------------------------------------------------------------ ket qua ----
-const scoreColor = (s5) => (s5 === null || s5 === undefined ? undefined : SAT_COLOR[Math.max(1, Math.min(5, Math.round(s5)))]);
-const KIND_LABEL = { likert: "Thang đo", numeric: "Số", nps: "eNPS / NPS", choice: "Chọn một", multi: "Chọn nhiều", text: "Câu mở" };
-
-function statBlock(st) {
-  if (st.kind === "text") return "";
-  const bits = [];
-  if (st.kind === "nps") {
-    const g = st.groups;
-    bits.push(`eNPS: <b style="color:var(--bd);font-size:1.05rem">${st.nps > 0 ? "+" : ""}${st.nps}</b> (ủng hộ 9–10: ${g.promoters} · trung lập 7–8: ${g.passives} · phản đối 0–6: ${g.detractors})`);
-    bits.push(`trung bình ${st.mean}/10`);
-  } else {
-    if (st.mean !== undefined) bits.push(`Trung bình: <b style="color:var(--bd);font-size:1.05rem">${st.mean}</b>${st.scale ? ` (thang ${st.scale[0]}–${st.scale[1]})` : ""}`);
-    if (st.median !== undefined) bits.push(`trung vị ${st.median}`);
-    if (st.sd !== undefined) bits.push(`độ lệch chuẩn ${st.sd}`);
-    // Cau dao chieu: % muc cao / thap tinh SAU khi dao (theo huong tot / xau)
-    if (st.high_pct !== undefined) bits.push(st.reverse ? `${st.high_pct}% trả lời theo hướng tích cực` : `${st.high_pct}% mức cao`);
-    if (st.low_pct !== undefined) bits.push(st.reverse ? `${st.low_pct}% theo hướng tiêu cực` : `${st.low_pct}% mức thấp`);
-  }
-  let note = "";
-  if (st.reverse) note += `<div class="notice" style="margin:.3rem 0">↺ <b>Câu đảo chiều</b>: điểm gốc cao = tiêu cực. Khi tính chỉ số đã đảo điểm → <b>${st.mean5}/5</b> (cao = tốt).</div>`;
-  if (st.alone) note += `<div class="muted" style="margin:.2rem 0">Tính riêng: không gộp vào điểm tổng hợp và điểm nhóm câu hỏi.</div>`;
-  const rows = st.dist.map(d => [d[0], d[1], scoreColor(d[2])]);
-  return note + (bits.length ? `<div class="muted" style="margin-bottom:.3rem">${bits.join(" · ")}</div>` : "") + chart(rows, st.kind === "multi" || st.kind === "choice" ? st.answered : rows.reduce((s, r) => s + r[1], 0));
-}
-
 function segTable(sg) {
   if (!sg) return "";
   let h = `<h3>So sánh theo nhóm</h3><p class="muted">Theo câu: ${esc(sg.question)}. Điểm quy về thang 5. Nhóm dưới ${sg.min_group} người được làm mờ: chỉ để tham khảo, AI không kết luận dựa trên các nhóm này.</p>
@@ -241,7 +216,7 @@ function renderResult(a) {
   html += segTable(a.segments);
   html += `<h3 style="margin-top:28px">Bằng chứng chi tiết</h3><p class="muted">Bấm vào mã như <span class="code">q3</span>, <span class="code">C1</span> ở trên để nhảy tới đây.</p>`;
   for (const st of a.stats) {
-    html += `<div class="qc" id="ev-${esc(st.id)}"><div class="qh"><small><span class="code">${esc(st.id)}</span>${KIND_LABEL[st.kind]} · ${fmtInt(st.answered)} trả lời</small></div>
+    html += `<div class="qc" id="ev-${esc(st.id)}"><div class="qh"><small><span class="code">${esc(st.id)}</span>${FILE_KIND_LABEL[st.kind]} · ${fmtInt(st.answered)} trả lời</small></div>
       <h3>${esc(st.group ? `${st.group} – ${st.question}` : st.question)}</h3>`;
     if (st.kind === "text") {
       html += (st.themes || []).length ? st.themes.map(t => `<div class="theme" id="ev-${esc(t.code)}">
@@ -251,7 +226,7 @@ function renderResult(a) {
         ${t.examples.map(e => `<div class="quote">“${esc(e)}”</div>`).join("")}</div>`).join("") : `<p class="muted">Không có ý kiến cụ thể.</p>`;
       html += seriousHtml(st.serious);
       if (st.no_content) html += `<p class="muted">${st.no_content} người trả lời không có nội dung cụ thể.</p>`;
-    } else html += statBlock(st);
+    } else html += fileStatBlock(st);
     html += `</div>`;
   }
   if (a.skipped?.length) html += `<h3>Cột đã bỏ qua</h3><ul class="list">${a.skipped.map(k => `<li>${esc(k.header)} <span class="muted">— ${esc(k.reason)}</span></li>`).join("")}</ul>`;

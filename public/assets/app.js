@@ -310,6 +310,35 @@ function renderStat(st, mode = "h") {
   return "";
 }
 
+// ---- So lieu tung cau cua ket qua phan tich FILE (dinh dang "kind": likert/numeric/nps/choice/multi/text).
+// Dung o trang Phan tich ket qua va o trang ket qua khao sat luu tu file (chua phan tich lai tren khao sat).
+const fileScoreColor = (s5) => (s5 === null || s5 === undefined ? undefined : SAT_COLOR[Math.max(1, Math.min(5, Math.round(s5)))]);
+const FILE_KIND_LABEL = { likert: "Thang đo", numeric: "Số", nps: "eNPS / NPS", choice: "Chọn một", multi: "Chọn nhiều", text: "Câu mở" };
+
+function fileStatBlock(st) {
+  if (st.kind === "text") return "";
+  const bits = [];
+  if (st.kind === "nps") {
+    const g = st.groups;
+    bits.push(`eNPS: <b style="color:var(--bd);font-size:1.05rem">${st.nps > 0 ? "+" : ""}${st.nps}</b> (ủng hộ 9–10: ${g.promoters} · trung lập 7–8: ${g.passives} · phản đối 0–6: ${g.detractors})`);
+    bits.push(`trung bình ${st.mean}/10`);
+  } else {
+    if (st.mean !== undefined) bits.push(`Trung bình: <b style="color:var(--bd);font-size:1.05rem">${st.mean}</b>${st.scale ? ` (thang ${st.scale[0]}–${st.scale[1]})` : ""}`);
+    if (st.median !== undefined) bits.push(`trung vị ${st.median}`);
+    if (st.sd !== undefined) bits.push(`độ lệch chuẩn ${st.sd}`);
+    // Cau dao chieu: % muc cao / thap tinh SAU khi dao (theo huong tot / xau)
+    if (st.high_pct !== undefined) bits.push(st.reverse ? `${st.high_pct}% trả lời theo hướng tích cực` : `${st.high_pct}% mức cao`);
+    if (st.low_pct !== undefined) bits.push(st.reverse ? `${st.low_pct}% theo hướng tiêu cực` : `${st.low_pct}% mức thấp`);
+  }
+  let note = "";
+  if (st.reverse) note += `<div class="notice" style="margin:.3rem 0">↺ <b>Câu đảo chiều</b>: điểm gốc cao = tiêu cực. Khi tính chỉ số đã đảo điểm → <b>${st.mean5}/5</b> (cao = tốt).</div>`;
+  if (st.alone) note += `<div class="muted" style="margin:.2rem 0">Tính riêng: không gộp vào điểm tổng hợp và điểm nhóm câu hỏi.</div>`;
+  const rows = st.dist.map(d => [d[0], d[1], fileScoreColor(d[2])]);
+  return note + (bits.length ? `<div class="muted" style="margin-bottom:.3rem">${bits.join(" · ")}</div>` : "") + chart(rows, st.kind === "multi" || st.kind === "choice" ? st.answered : rows.reduce((s, r) => s + r[1], 0));
+}
+// Ket qua AI luu tu luc phan tich file (khi "Luu thanh khao sat co ma"): stats co "kind", khong co "type"
+const isFileAnalysis = (a) => (a?.stats || []).some(st => st && st.kind && !st.type);
+
 // ------------------------------------------------------ hop thu gop y ----
 const SAT = { 1: "Rất không hài lòng", 2: "Không hài lòng", 3: "Trung lập", 4: "Hài lòng", 5: "Rất hài lòng" };
 const SAT_EMO = { 1: "😠", 2: "🙁", 3: "😐", 4: "🙂", 5: "😄" };
@@ -466,11 +495,13 @@ function renderSegments(seg) {
   return html + `</tbody></table></div>`;
 }
 
-function renderReport(el, a) {
-  const s = a.summary, u = a.usage;
+// opts.rerunHint: chu nhac phan tich lai khi ket qua la ban luu tu file (trang ket qua khao sat)
+function renderReport(el, a, { rerunHint = "" } = {}) {
+  const s = a.summary, u = a.usage, fromFile = isFileAnalysis(a);
   let html = `<p class="muted">Phân tích bởi <b>${esc(a.model)}</b> · ${a.n} câu trả lời · ${fmtDate(a.at)}` +
     (u ? ` · ${fmtInt(u.tokens)} token, ${u.calls} lần gọi AI, ${u.seconds} giây` + (u.waited ? ` (chờ giới hạn ${Math.round(u.waited)} giây)` : "") : "") + `</p>`;
   if (a.decision) html += `<p class="muted">Quyết định cần đưa ra: <b>${esc(a.decision)}</b></p>`;
+  if (fromFile && rerunHint) html += `<div class="notice warn" id="fileHint">${rerunHint}</div>`;
   if (s.note) html += `<div class="notice warn">${esc(s.note)}</div>`;
   if (a.edited) html += `<div class="notice">✎ Phần chữ của bản phân tích này đã được <b>${esc(a.edited.by)}</b> chỉnh sửa lúc ${fmtDate(a.edited.at)}. Số liệu vẫn do hệ thống tính.</div>`;
   if (s.retention_risk) {
@@ -491,9 +522,9 @@ function renderReport(el, a) {
   html += `<h3 style="margin-top:28px">Bằng chứng chi tiết</h3>
     <p class="muted">Ngưỡng "nổi bật": từ ${a.threshold} người trở lên. Bấm vào mã như <span class="code">q3</span>, <span class="code">C1</span> ở trên để nhảy tới đây.</p>`;
   for (const st of a.stats) {
-    html += `<div class="qc" id="ev-${esc(st.id)}"><div class="qh"><small><span class="code">${esc(st.id)}</span>${TYPE_LABEL[st.type]} · ${st.answered} trả lời</small></div>
-      <h3>${esc(st.question)}</h3>`;
-    if (st.type === "open_text") {
+    html += `<div class="qc" id="ev-${esc(st.id)}"><div class="qh"><small><span class="code">${esc(st.id)}</span>${TYPE_LABEL[st.type] || FILE_KIND_LABEL[st.kind] || "Câu hỏi"} · ${fmtInt(st.answered || 0)} trả lời</small></div>
+      <h3>${esc(st.group ? `${st.group} – ${st.question}` : st.question)}</h3>`;
+    if (st.type === "open_text" || st.kind === "text") {
       html += (st.themes || []).length ? st.themes.map(t => `<div class="theme" id="ev-${esc(t.code)}">
         <div class="theme-head"><span><span class="code">${esc(t.code)}</span>${esc(t.name)}</span>
         <span class="sent-${esc(t.sentiment)}" style="font-size:13px">${SENT[t.sentiment] || ""} · ${t.count} người</span></div>
@@ -501,7 +532,7 @@ function renderReport(el, a) {
         ${t.examples.map(e => `<div class="quote">“${esc(e)}”</div>`).join("")}</div>`).join("") : `<p class="muted">Không có ý kiến cụ thể.</p>`;
       html += seriousHtml(st.serious);
       if (st.no_content) html += `<p class="muted">${st.no_content} người trả lời không có nội dung cụ thể (vd. "không có ý kiến").</p>`;
-    } else html += renderStat(st);
+    } else html += st.kind && !st.type ? fileStatBlock(st) : renderStat(st);
     html += `</div>`;
   }
   el.innerHTML = html;

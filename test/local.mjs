@@ -998,9 +998,43 @@ async function taxonomyTests() {
     recommendations: [{ text: "Rà soát lương", evidence: [] }], quick_actions: [{ text: "Họp 1:1", evidence: [] }], retention_risk: { level: "cao", reason: "x", evidence: ["q4"] } } };
   env.DB.db.prepare("INSERT OR REPLACE INTO analyses (survey_id, data, created) VALUES (?, ?, ?)").run(dsv.id, JSON.stringify(aiData), 1);
   const d3 = (await own.get(`/api/dashboard?code=${dsv.code}`)).data.level3;
-  assert.equal(d3.surveys_with_analysis, 1); assert.equal(d3.issues[0].text, "Lương chậm"); assert.equal(d3.issues[0].code, dsv.code);
-  assert.equal(d3.risk.cao, 1); assert.ok(d3.actions.some(a => a.kind === "làm ngay") && d3.retain[0].text === "Đồng nghiệp tốt");
-  ok("Dashboard 3 cấp tính từ dữ liệu thật (hài lòng, gắn kết, nghỉ việc, hoàn thành, tỷ lệ phản hồi), bộ lọc, nhóm <8 người không kết luận, phân quyền, AI insights lấy từ kết quả đã lưu");
+  const it0 = (k) => d3[k][0].items[0];
+  assert.equal(d3.surveys_with_analysis, 1); assert.equal(it0("issues").text, "Lương chậm"); assert.equal(it0("issues").code, dsv.code);
+  assert.equal(d3.issues[0].topic, "gan_ket"); assert.equal(d3.risk.cao, 1);
+  assert.equal(it0("actions").kind, "làm ngay", "làm ngay trước dài hạn"); assert.equal(it0("positives").text, "Đồng nghiệp tốt");
+  assert.deepEqual([it0("leave").kind, it0("leave").severity, it0("leave").text], ["nguy cơ", "cao", "x"], "nhận định nguy cơ nghỉ việc");
+
+  // Nhieu khao sat, nhieu chu de: khong cat bot; "Tat ca" = cong du cac nhom; moi nhom giong het khi loc rieng chu de do; thu tu co dinh
+  const boss = await register("Chủ Nhiều KS", "nhieuks@test.vn", "10.0.9.60");
+  const mkAi = async (topic, nIss, nAct, risk, created) => {
+    const s = await mk(boss, { topic }); await boss.post(`/api/surveys/${s.id}/publish`);
+    env.DB.db.prepare("UPDATE surveys SET created = ? WHERE id = ?").run(created, s.id);
+    const iss = Array.from({ length: nIss }, (_, i) => ({ text: `${topic} vấn đề ${i}`, severity: i === 0 ? "cao" : "trung_binh", evidence: ["q1"] }));
+    const recs = Array.from({ length: nAct }, (_, i) => ({ text: `${topic} đề xuất ${i}`, evidence: [] }));
+    const sum = { issues: iss, positives: [{ text: `${topic} tốt`, evidence: ["q1"] }], recommendations: recs, quick_actions: [{ text: `${topic} làm ngay`, evidence: [] }],
+      ...(risk ? { retention_risk: { level: risk, reason: `${topic} có nguy cơ`, evidence: ["q1"] } } : {}) };
+    env.DB.db.prepare("INSERT OR REPLACE INTO analyses (survey_id, data, created) VALUES (?, ?, ?)").run(s.id, JSON.stringify({ n: 10, summary: sum }), 1);
+    return s;
+  };
+  // 2 khao sat luong thuong nhieu muc (truoc day chiem het cho), 1 phat trien, 1 gan ket
+  const l1 = await mkAi("luong_thuong", 6, 8, "trung_binh", 100), l2 = await mkAi("luong_thuong", 5, 7, "trung_binh", 200);
+  await mkAi("phat_trien", 4, 8, null, 300); await mkAi("gan_ket", 4, 7, "cao", 400);
+  const all3 = (await boss.get("/api/dashboard")).data.level3;
+  const cnt = (gs) => gs.reduce((s, g) => s + g.n, 0);
+  assert.equal(cnt(all3.issues), 19, "không cắt bớt vấn đề"); assert.equal(cnt(all3.actions), 34, "không cắt bớt đề xuất (30 dài hạn + 4 làm ngay)");
+  assert.equal(cnt(all3.positives), 4); assert.equal(cnt(all3.leave), 3, "3 khảo sát có nhận định nguy cơ");
+  assert.deepEqual(all3.actions.map(g => g.topic).sort(), ["gan_ket", "luong_thuong", "phat_trien"], "mọi chủ đề đều có mặt");
+  for (const k of ["issues", "leave", "positives", "actions"]) for (const g of all3[k]) {
+    const one = (await boss.get(`/api/dashboard?topic=${g.topic}`)).data.level3[k];
+    assert.equal(one.length, 1); assert.deepEqual(one[0], g, `“Tất cả” giống hệt khi lọc riêng chủ đề ${g.topic} (${k})`);
+  }
+  assert.equal(all3.issues[0].topic, "luong_thuong", "nhóm nhiều mục Cao đứng trước (2 khảo sát lương = 2 mục Cao)");
+  const lt = all3.issues[0].items;
+  assert.deepEqual(lt.slice(0, 2).map(x => x.code), [l2.code, l1.code], "cùng mức Cao: khảo sát mới hơn trước");
+  assert.ok(lt.slice(2).every(x => x.severity === "trung_binh"), "Cao trước Trung bình");
+  assert.equal(all3.actions.find(g => g.topic === "phat_trien").items[0].kind, "làm ngay");
+  assert.deepEqual((await boss.get("/api/dashboard")).data.level3, all3, "thứ tự cố định giữa các lần tải");
+  ok("Dashboard 3 cấp tính từ dữ liệu thật (hài lòng, gắn kết, nghỉ việc, hoàn thành, tỷ lệ phản hồi), bộ lọc, nhóm <8 người không kết luận, phân quyền, AI insights lấy từ kết quả đã lưu, chia theo chủ đề, không cắt bớt, thứ tự cố định");
 }
 
 async function metricTests() {

@@ -134,6 +134,11 @@ async function loadStats() {
   renderIx();
 }
 
+// Ket qua AI luu tu luc phan tich file (khi "Luu thanh khao sat co ma") chua co phan nhan su -> nhac phan tich lai
+const fileHint = () => "Kết quả này được lưu từ lúc phân tích file" + (S.topic !== "khac"
+  ? " nên <b>chưa có mức nguy cơ nghỉ việc và việc nên làm ngay</b>." : ".") +
+  " Bấm “✨ Phân tích bằng AI” ở trên để phân tích lại trên khảo sát này (tốn 1 lượt).";
+
 function setupFilter() {
   for (const q of S.questions.filter(q => FILTERABLE.includes(q.type))) $("fq").add(new Option(`Câu ${S.questions.indexOf(q) + 1}: ${q.question}`.slice(0, 70), q.id));
   $("fq").onchange = () => {
@@ -141,6 +146,7 @@ function setupFilter() {
     $("fv").innerHTML = "";
     if (!q) { $("fv").classList.add("hidden"); return loadStats(); }
     const vals = q.options.length ? q.options : q.type === "nps" ? [...Array(11).keys()].map(String) : ["1", "2", "3", "4", "5"];
+    $("fv").add(new Option("Tất cả", ""));
     for (const v of vals) $("fv").add(new Option(q.type === "rating" ? `${v} sao` : v, v));
     $("fv").classList.remove("hidden");
     loadStats();
@@ -289,7 +295,7 @@ $("btnEdit").onclick = () => {
   $("edSave").onclick = () => busy($("edSave"), "Đang lưu…", async () => {
     try {
       S.analysis = await api(`/api/surveys/${id}/analysis/edit`, Insights.readEditor(box));
-      renderReport($("report"), S.analysis); box.classList.add("hidden"); showEditBar(); renderIx();
+      renderReport($("report"), S.analysis, { rerunHint: fileHint() }); box.classList.add("hidden"); showEditBar(); renderIx();
     } catch (e) { $("edErr").textContent = e.message; }
   });
 };
@@ -325,7 +331,7 @@ document.querySelector(".stab").onclick = (e) => {
     const deptQ = S.questions.find(q => ["single_choice", "dropdown"].includes(q.type) && /\b(phong ban|bo phan|don vi|khoi|department|team)\b/.test(Insights.nrm(q.question)));
     $("segment").value = S.analysis?.segments?.qid || deptQ?.id || (["single_choice", "dropdown"].includes(S.questions[0]?.type) ? S.questions[0].id : "");
     $("hrNote").textContent = S.topic !== "khac" ? "Khảo sát nhân sự: báo cáo có thêm mức nguy cơ nghỉ việc và việc nên làm ngay." : "";
-    if (S.analysis) { $("report").classList.remove("hidden"); renderReport($("report"), S.analysis); }
+    if (S.analysis) { $("report").classList.remove("hidden"); renderReport($("report"), S.analysis, { rerunHint: fileHint() }); }
     showEditBar();
     showAnaQuota();
     // Da co phan tich AI -> mo thang Dashboard (trong tam: tom tat, van de, chu de, de xuat)

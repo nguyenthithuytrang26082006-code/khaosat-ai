@@ -12,8 +12,22 @@ const nrm = (t) => searchNorm(t);
 const vnMonth = (ts) => new Date((ts + 7 * 3600) * 1000).toISOString().slice(0, 7);
 
 const SEV = { cao: 0, trung_binh: 1, thap: 2 };
-function topItems(list, max = 6) {
-  return list.sort((a, b) => (SEV[a.severity] ?? 3) - (SEV[b.severity] ?? 3) || b.n - a.n).slice(0, max);
+const RISK_TEXT = { cao: "cao", trung_binh: "trung bình", thap: "thấp" };
+// Trong cung muc nghiem trong: "nguy co" truoc "van de", "lam ngay" truoc "dai han"
+const KIND_RANK = { "nguy cơ": 0, "vấn đề": 1, "làm ngay": 0, "dài hạn": 1 };
+
+// AI insights: KHONG cat bot. Chia theo chu de cua khao sat; "Tat ca" = ghep du cac nhom (moi nhom giong het khi loc rieng chu de do).
+// Thu tu co dinh: trong nhom Cao > Trung binh > Thap (> khong co muc), roi theo loai, roi khao sat moi hon, roi thu tu AI viet.
+// Nhom co nhieu muc "Cao" dung truoc, roi nhom nhieu muc hon, roi theo ten.
+export function groupByTopic(list) {
+  const cmp = (a, b) => (SEV[a.severity] ?? 3) - (SEV[b.severity] ?? 3) || (KIND_RANK[a.kind] ?? 0) - (KIND_RANK[b.kind] ?? 0)
+    || b.created - a.created || String(a.code || "").localeCompare(String(b.code || "")) || a.i - b.i;
+  const by = new Map();
+  for (const it of list) { if (!by.has(it.topic)) by.set(it.topic, []); by.get(it.topic).push(it); }
+  return [...by].map(([topic, items]) => ({
+    topic, label: TOPICS[topic] || TOPICS.khac, n: items.length, high: items.filter(x => x.severity === "cao").length,
+    items: items.sort(cmp).map(({ created, i, topic: _t, ...x }) => x),
+  })).sort((a, b) => b.high - a.high || b.n - a.n || a.label.localeCompare(b.label, "vi"));
 }
 
 export async function buildDashboard(db, user, p) {
@@ -114,26 +128,35 @@ export async function buildDashboard(db, user, p) {
 
   // Cap 3: ket qua AI da luu cua cac khao sat trong pham vi (khong goi lai AI)
   const aiIds = surveys.map(s => s.id);
-  const ai = { surveys_with_analysis: 0, surveys_total: surveys.length, issues: [], engagement: [], leave: [], retain: [], actions: [], risk: { cao: 0, trung_binh: 0, thap: 0 } };
+  const ai = { surveys_with_analysis: 0, surveys_total: surveys.length, risk: { cao: 0, trung_binh: 0, thap: 0 },
+    issues: [], leave: [], positives: [], actions: [] };
   if (aiIds.length) {
     const { results } = await db.prepare(`SELECT survey_id, data FROM analyses WHERE survey_id IN (${aiIds.map(() => "?").join(",")})`).bind(...aiIds).all();
     const sv = new Map(surveys.map(s => [s.id, s]));
-    const add = (list, it, s, extra = {}) => { if (it?.text) list.push({ text: String(it.text).slice(0, 300), severity: it.severity || it.priority || null, code: s.code, survey: s.title, n: 1, ...extra }); };
     for (const r of results) {
       let a; try { a = JSON.parse(r.data); } catch { continue; }
       const s = sv.get(r.survey_id), sm = a?.summary;
       if (!s || !sm) continue;
       ai.surveys_with_analysis++;
-      const isRet = s.topic === "nghi_viec", isEng = ["gan_ket", "hai_long", "phat_trien", "luong_thuong", "moi_truong", "can_bang"].includes(s.topic);
-      for (const it of sm.issues || []) { add(ai.issues, it, s); if (isEng) add(ai.engagement, it, s, { dir: "giảm" }); if (isRet) add(ai.leave, it, s); }
-      for (const it of sm.positives || []) { if (isEng) add(ai.engagement, it, s, { dir: "tăng" }); if (isRet || s.topic === "gan_ket") add(ai.retain, it, s); }
-      for (const it of [...(sm.quick_actions || []), ...(sm.recommendations || [])]) add(ai.actions, it, s, { kind: sm.quick_actions?.includes(it) ? "làm ngay" : "dài hạn" });
-      const lv = sm.retention_risk?.level;
-      if (ai.risk[lv] !== undefined) ai.risk[lv]++;
+      const base = { code: s.code, survey: s.title, topic: TOPICS[s.topic] ? s.topic : "khac", created: s.created || 0 };
+      const add = (list, it, i, extra = {}) => { if (it?.text) list.push({ text: String(it.text).slice(0, 300), severity: null, ...base, i, ...extra }); };
+      const sevOf = (it) => (SEV[it?.severity] !== undefined ? it.severity : null);
+      (sm.issues || []).forEach((it, i) => {
+        add(ai.issues, it, i, { severity: sevOf(it) });
+        if (s.topic === "nghi_viec") add(ai.leave, it, i, { severity: sevOf(it), kind: "vấn đề" });
+      });
+      // Nhan dinh nguy co nghi viec cua AI (khao sat nhan su da phan tich tren khao sat); "khong_ro" thi khong dua vao
+      const rr = sm.retention_risk;
+      if (rr && SEV[rr.level] !== undefined) {
+        ai.risk[rr.level]++;
+        add(ai.leave, { text: String(rr.reason || "").trim() || `Nguy cơ nghỉ việc ở mức ${RISK_TEXT[rr.level]}.` }, -1, { severity: rr.level, kind: "nguy cơ" });
+      }
+      (sm.positives || []).forEach((it, i) => add(ai.positives, it, i));
+      (sm.quick_actions || []).forEach((it, i) => add(ai.actions, it, i, { kind: "làm ngay" }));
+      (sm.recommendations || []).forEach((it, i) => add(ai.actions, it, i, { kind: "dài hạn" }));
     }
-    ai.issues = topItems(ai.issues, 8); ai.engagement = topItems(ai.engagement, 6); ai.leave = topItems(ai.leave, 6);
-    ai.retain = ai.retain.slice(0, 6); ai.actions = topItems(ai.actions, 8);
   }
+  for (const k of ["issues", "leave", "positives", "actions"]) ai[k] = groupByTopic(ai[k]);
 
   return {
     filters: { field, topic, code: p.get("code") || "", dept, audience, from: fromD, to: toD },
