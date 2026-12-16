@@ -191,7 +191,7 @@ function renderResult(a) {
   RES = a;
   const s = a.summary, u = a.usage;
   let html = `<div class="row noprint" style="margin-top:1.4rem"><h2 style="flex:1;margin:0">Kết quả phân tích</h2><button class="ghost small" id="btnEdit">✎ Chỉnh sửa kết quả AI</button><button class="ghost small" id="btnXlsx">⤓ Xuất Excel</button><button class="ghost small" id="btnPrint">🖨 In / lưu PDF</button></div>
-    <p class="muted">${esc(a.filename)} · phân tích bởi <b>${esc(a.model)}</b> · ${fmtDate(a.at)}` +
+    <p class="muted">${esc(a.filename)} · phân tích bởi AI · ${fmtDate(a.at)}` +
     (u ? ` · ${fmtInt(u.tokens)} token, ${u.calls} lần gọi AI` + (u.waited ? ` (chờ giới hạn ${Math.round(u.waited)} giây)` : "") : "") + `</p>`;
   if (a.purpose) html += `<p class="muted">Mục đích: <b>${esc(a.purpose)}</b></p>`;
   if (a.decision) html += `<p class="muted">Quyết định cần đưa ra: <b>${esc(a.decision)}</b></p>`;

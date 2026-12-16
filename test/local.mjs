@@ -401,7 +401,15 @@ async function mainTests() {
   assert.ok(!mock.prompts.some(p => /Bob|Carol|bob@test|carol@test/.test(p)), "không gửi tên/email lên AI");
   assert.equal((await alice.get(`/api/surveys/${sid}`)).data.analysis.summary.summary, "Tóm tắt.");
   assert.equal((await alice.get("/api/my/quota")).data.ana.used, 1);
-  ok("phân tích: theo phiên (run), bỏ mã bằng chứng sai, xếp mức nghiêm trọng, nguy cơ nghỉ việc + việc nên làm ngay, KHÔNG gửi tên/email lên AI");
+  assert.equal((await alice.get("/api/my/quota")).data.ana.limit, 10, "mặc định 10 lượt phân tích/ngày");
+  {
+    const adm = await loginAs(ADMIN_USER, ADMIN_PASS, "10.0.0.9"), aid = (await alice.get("/api/me")).data.user.id;
+    for (const [v, want] of [[25, 25], [3, 3], ["", 10]]) {
+      await expect(adm.post(`/api/admin/users/${aid}`, { quota_ana: v }), 200, "admin đặt hạn mức riêng");
+      assert.equal((await alice.get("/api/my/quota")).data.ana.limit, want, `hạn mức riêng ${JSON.stringify(v)} → ${want}`);
+    }
+  }
+  ok("phân tích: theo phiên (run), bỏ mã bằng chứng sai, xếp mức nghiêm trọng, nguy cơ nghỉ việc + việc nên làm ngay, KHÔNG gửi tên/email lên AI; hạn mức phân tích mặc định 10, admin đặt riêng từng người");
 
   // ---------- Mau nhan su ----------
   const tpls = (await anon.get("/api/templates")).data;

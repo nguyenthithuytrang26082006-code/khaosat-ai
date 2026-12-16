@@ -147,7 +147,7 @@ function setupFilter() {
     if (!q) { $("fv").classList.add("hidden"); return loadStats(); }
     const vals = q.options.length ? q.options : q.type === "nps" ? [...Array(11).keys()].map(String) : ["1", "2", "3", "4", "5"];
     $("fv").add(new Option("Tất cả", ""));
-    for (const v of vals) $("fv").add(new Option(q.type === "rating" ? `${v} sao` : v, v));
+    for (const v of vals) $("fv").add(new Option(v, v));
     $("fv").classList.remove("hidden");
     loadStats();
   };
@@ -159,7 +159,7 @@ function setupFilter() {
 
 // ------------------------------------------------------------ phan hoi ca nhan ----
 const ansText = (v) => (Array.isArray(v) ? v.join("; ") : v ?? "");
-const fmtAns = (q, v) => (v === undefined || v === "" ? "—" : q.type === "rating" ? `${v} sao` : ansText(v));
+const fmtAns = (q, v) => (v === undefined || v === "" ? "—" : ansText(v));
 
 function fullAnswer(r) {
   return `<span class="badge published">Hoàn thành</span>

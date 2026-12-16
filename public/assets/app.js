@@ -302,8 +302,8 @@ function renderStat(st, mode = "h") {
   }
   if (st.distribution) {
     const [lo, hi] = st.scale || ["Rất thấp", "Rất cao"];
-    const label = (k) => (st.type === "rating" ? `${k} sao` : k === "1" ? `1 – ${lo}` : k === "5" ? `5 – ${hi}` : k);
-    return `<div class="muted" style="margin-bottom:.3rem">Trung bình: <b style="color:var(--bd);font-size:1.05rem">${st.mean ?? "–"}</b>/5 · 1 = ${esc(lo)}, 5 = ${esc(hi)}</div>` +
+    const label = (k) => (st.type === "rating" ? k : k === "1" ? `1 – ${lo}` : k === "5" ? `5 – ${hi}` : k);
+    return `<div class="muted" style="margin-bottom:.3rem">Trung bình: <b style="color:var(--bd);font-size:1.05rem">${st.mean ?? "–"}</b>/5${st.type === "rating" ? "" : ` · 1 = ${esc(lo)}, 5 = ${esc(hi)}`}</div>` +
       chart(Object.entries(st.distribution).map(([k, v]) => [label(k), v]), a, mode);
   }
   if (st.texts) return st.texts.length ? `<div class="texts">${st.texts.map(t => `<div class="quote">“${esc(t)}”</div>`).join("")}</div>` : `<p class="muted">Chưa có ý kiến.</p>`;
@@ -420,7 +420,7 @@ function fbChartsHtml(s, all) {
 function fbReportHtml(a) {
   const s = a.summary, r = s.retention_risk;
   let html = `<h2 style="margin-bottom:.2rem">Đánh giá tình hình: ${esc(a.scope_name)}</h2>
-    <p class="muted" style="margin-top:0">${esc(a.period_label)} · ${a.n} thư (${a.scored} đã chấm) · Phân tích bởi <b>${esc(a.model)}</b> lúc ${fmtDate(a.at)}` +
+    <p class="muted" style="margin-top:0">${esc(a.period_label)} · ${a.n} thư (${a.scored} đã chấm) · Phân tích bởi AI lúc ${fmtDate(a.at)}` +
     (a.usage ? ` · ${fmtInt(a.usage.tokens)} token, ${a.usage.calls} lần gọi AI` : "") + `</p>`;
   if (s.note) html += `<div class="notice warn">${esc(s.note)}</div>`;
   html += `<div class="risk ${esc(r.level)}"><b>Mức nguy cơ nghỉ việc:</b><span class="lvl">${RISK[r.level] || "Không rõ"}</span>
@@ -498,7 +498,7 @@ function renderSegments(seg) {
 // opts.rerunHint: chu nhac phan tich lai khi ket qua la ban luu tu file (trang ket qua khao sat)
 function renderReport(el, a, { rerunHint = "" } = {}) {
   const s = a.summary, u = a.usage, fromFile = isFileAnalysis(a);
-  let html = `<p class="muted">Phân tích bởi <b>${esc(a.model)}</b> · ${a.n} câu trả lời · ${fmtDate(a.at)}` +
+  let html = `<p class="muted">Phân tích bởi AI · ${a.n} câu trả lời · ${fmtDate(a.at)}` +
     (u ? ` · ${fmtInt(u.tokens)} token, ${u.calls} lần gọi AI, ${u.seconds} giây` + (u.waited ? ` (chờ giới hạn ${Math.round(u.waited)} giây)` : "") : "") + `</p>`;
   if (a.decision) html += `<p class="muted">Quyết định cần đưa ra: <b>${esc(a.decision)}</b></p>`;
   if (fromFile && rerunHint) html += `<div class="notice warn" id="fileHint">${rerunHint}</div>`;
