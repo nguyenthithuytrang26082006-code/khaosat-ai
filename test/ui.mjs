@@ -403,6 +403,7 @@ admin.click('#reports [data-act="hide"]');
 await admin.waitFor(() => db("SELECT hidden FROM surveys WHERE id = ?", v2).hidden === 1, "ẩn khảo sát");
 admin.click('.stab button[data-tab="users"]');
 await admin.waitFor(() => admin.text("#users").includes("bob@test.vn"), "danh sách người dùng");
+await admin.waitFor(() => /10 gợi ý; phân tích: HR 10, người dùng 5/.test(admin.text("#defQuota")), "mặc định hạn mức theo vai trò");
 const bobRow = [...admin.d.querySelectorAll("#users tr")].find(tr => tr.textContent.includes("bob@test.vn"));
 bobRow.querySelector('[data-k="quota_gen"]').value = "3";
 bobRow.querySelector('[data-k="quota_gen"]').dispatchEvent(new admin.w.Event("change", { bubbles: true }));

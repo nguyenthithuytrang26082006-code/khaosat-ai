@@ -401,15 +401,25 @@ async function mainTests() {
   assert.ok(!mock.prompts.some(p => /Bob|Carol|bob@test|carol@test/.test(p)), "không gửi tên/email lên AI");
   assert.equal((await alice.get(`/api/surveys/${sid}`)).data.analysis.summary.summary, "Tóm tắt.");
   assert.equal((await alice.get("/api/my/quota")).data.ana.used, 1);
-  assert.equal((await alice.get("/api/my/quota")).data.ana.limit, 10, "mặc định 10 lượt phân tích/ngày");
+  assert.equal((await alice.get("/api/my/quota")).data.ana.limit, 5, "người dùng thường: mặc định 5 lượt phân tích/ngày");
+  assert.equal((await alice.get("/api/my/quota")).data.gen.limit, 10, "gợi ý câu hỏi vẫn 10 lượt/ngày");
   {
     const adm = await loginAs(ADMIN_USER, ADMIN_PASS, "10.0.0.9"), aid = (await alice.get("/api/me")).data.user.id;
-    for (const [v, want] of [[25, 25], [3, 3], ["", 10]]) {
+    assert.deepEqual((await adm.get("/api/admin/ai")).data.defaults, { gen: 10, ana: 10, ana_user: 5 }, "trang quản trị hiện mặc định theo vai trò");
+    assert.equal((await adm.get("/api/my/quota")).data.ana.limit, null, "admin không giới hạn");
+    for (const [v, want] of [[25, 25], [3, 3], ["", 5]]) {
       await expect(adm.post(`/api/admin/users/${aid}`, { quota_ana: v }), 200, "admin đặt hạn mức riêng");
       assert.equal((await alice.get("/api/my/quota")).data.ana.limit, want, `hạn mức riêng ${JSON.stringify(v)} → ${want}`);
     }
+    await adm.post(`/api/admin/users/${aid}`, { hr: true });
+    assert.equal((await alice.get("/api/my/quota")).data.ana.limit, 10, "được cấp quyền HR → mặc định 10");
+    assert.equal((await alice.get("/api/my/quota")).data.gen.limit, 10);
+    await adm.post(`/api/admin/users/${aid}`, { quota_ana: 2 });
+    assert.equal((await alice.get("/api/my/quota")).data.ana.limit, 2, "HR có hạn mức riêng → dùng hạn mức riêng");
+    await adm.post(`/api/admin/users/${aid}`, { quota_ana: "", hr: false });
+    assert.equal((await alice.get("/api/my/quota")).data.ana.limit, 5, "bỏ quyền HR → về 5");
   }
-  ok("phân tích: theo phiên (run), bỏ mã bằng chứng sai, xếp mức nghiêm trọng, nguy cơ nghỉ việc + việc nên làm ngay, KHÔNG gửi tên/email lên AI; hạn mức phân tích mặc định 10, admin đặt riêng từng người");
+  ok("phân tích: theo phiên (run), bỏ mã bằng chứng sai, xếp mức nghiêm trọng, nguy cơ nghỉ việc + việc nên làm ngay, KHÔNG gửi tên/email lên AI; hạn mức phân tích mặc định HR 10 / người dùng 5, admin không giới hạn, admin đặt riêng từng người");
 
   // ---------- Mau nhan su ----------
   const tpls = (await anon.get("/api/templates")).data;

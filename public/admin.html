@@ -101,7 +101,7 @@ async function loadOverview() {
     k("AI phân tích hôm nay", s.ai_today.ana?.count || 0, `${fmtInt(s.ai_today.ana?.tokens)} token`);
   $("repCount").innerHTML = s.open_reports ? `<span class="badge closed">${s.open_reports}</span>` : "";
   const ai = await api("/api/admin/ai");
-  $("defQuota").textContent = `${ai.defaults.gen} gợi ý / ${ai.defaults.ana} phân tích`;
+  $("defQuota").textContent = `${ai.defaults.gen} gợi ý; phân tích: HR ${ai.defaults.ana}, người dùng ${ai.defaults.ana_user}`;
   $("ai").innerHTML = ai.ok ? `Model đang dùng: <b>${esc(ai.model)}</b> · kết nối tốt · ${ai.models.length} model khả dụng. Gói miễn phí của Groq dùng chung cho mọi người dùng.`
     : `<span style="color:var(--bad)">Lỗi kết nối Groq: ${esc(ai.error)}</span>`;
 }

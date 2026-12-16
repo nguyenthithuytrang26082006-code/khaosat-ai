@@ -20,7 +20,7 @@ import { TEMPLATES } from "./templates.js";
 import { googleEnabled, googleStart, googleCallback, redirect } from "./google.js";
 import { handleFeedback } from "./feedback.js";
 
-const DEFAULT_QUOTA = { gen: 10, ana: 10 };
+const DEFAULT_QUOTA = { gen: 10, ana: 10, ana_user: 5 }; // ana = HR, ana_user = nguoi dung thuong
 const PAGE_SIZE = 20;
 
 // ------------------------------------------------------------ khao sat ----
@@ -107,7 +107,13 @@ function quotaLimit(env, user, kind) {
   if (user.is_admin) return null; // khong gioi han
   const own = kind === "gen" ? user.quota_gen : user.quota_ana;
   if (own !== null && own !== undefined) return own;
-  return parseInt(env[kind === "gen" ? "QUOTA_GEN" : "QUOTA_ANA"], 10) || DEFAULT_QUOTA[kind];
+  return defaultQuota(env, kind, user.is_hr);
+}
+
+// Muc mac dinh (khi admin chua dat rieng): phan tich AI chia theo vai tro (HR / nguoi dung thuong), goi y cau hoi dung chung
+function defaultQuota(env, kind, hr) {
+  if (kind === "gen") return parseInt(env.QUOTA_GEN, 10) || DEFAULT_QUOTA.gen;
+  return hr ? parseInt(env.QUOTA_ANA, 10) || DEFAULT_QUOTA.ana : parseInt(env.QUOTA_ANA_USER, 10) || DEFAULT_QUOTA.ana_user;
 }
 
 async function usageToday(db, userId) {
@@ -1013,7 +1019,7 @@ async function route(request, env) {
     if (path === "/api/admin/ai" && method === "GET") {
       const groq = await listModels(cfg, "groq");
       return json({ provider: llm.provider, model: llm.model, ok: groq.ok, error: groq.error, models: groq.models,
-        defaults: { gen: parseInt(env.QUOTA_GEN, 10) || DEFAULT_QUOTA.gen, ana: parseInt(env.QUOTA_ANA, 10) || DEFAULT_QUOTA.ana } });
+        defaults: { gen: defaultQuota(env, "gen"), ana: defaultQuota(env, "ana", true), ana_user: defaultQuota(env, "ana", false) } });
     }
 
     if (path === "/api/admin/users" && method === "GET") {

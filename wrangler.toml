@@ -7,9 +7,10 @@ compatibility_date = "2026-11-01"
 LLM_PROVIDER = "groq"
 GROQ_MODEL = "openai/gpt-oss-120b"
 GEMINI_MODEL = "gemini-flash-latest"
-# Han muc AI mac dinh moi nguoi / ngay (admin chinh rieng tung nguoi duoc)
-QUOTA_GEN = "10"
-QUOTA_ANA = "10"
+# Han muc AI mac dinh moi nguoi / ngay (admin chinh rieng tung nguoi duoc; admin khong gioi han)
+QUOTA_GEN = "10"       # goi y cau hoi (moi tai khoan)
+QUOTA_ANA = "10"       # phan tich AI - tai khoan HR
+QUOTA_ANA_USER = "5"   # phan tich AI - nguoi dung thuong
 
 # Database D1 da tao bang: npx wrangler d1 create khaosat-db
 [[d1_databases]]
