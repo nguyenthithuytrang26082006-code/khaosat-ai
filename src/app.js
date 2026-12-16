@@ -20,7 +20,7 @@ import { TEMPLATES } from "./templates.js";
 import { googleEnabled, googleStart, googleCallback, redirect } from "./google.js";
 import { handleFeedback } from "./feedback.js";
 
-const DEFAULT_QUOTA = { gen: 10, ana: 5 };
+const DEFAULT_QUOTA = { gen: 10, ana: 10 };
 const PAGE_SIZE = 20;
 
 // ------------------------------------------------------------ khao sat ----

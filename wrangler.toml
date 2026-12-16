@@ -9,7 +9,7 @@ GROQ_MODEL = "openai/gpt-oss-120b"
 GEMINI_MODEL = "gemini-flash-latest"
 # Han muc AI mac dinh moi nguoi / ngay (admin chinh rieng tung nguoi duoc)
 QUOTA_GEN = "10"
-QUOTA_ANA = "5"
+QUOTA_ANA = "10"
 
 # Database D1 da tao bang: npx wrangler d1 create khaosat-db
 [[d1_databases]]
