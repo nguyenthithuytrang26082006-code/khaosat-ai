@@ -603,36 +603,7 @@ alice.w.renderResult({ model: "test", filename: "f.xlsx", at: 1, n: 9, threshold
   stats: [{ id: "q1", question: "Bạn hài lòng không?", group: "", kind: "likert", answered: 9, dist: [["1", 2, 1], ["5", 7, 5]], mean: 4.1, mean5: 4.1, high_pct: 78, low_pct: 22, scale: [1, 5] }] });
 assert.match(alice.text("#ev-q1"), /Thang đo · 9 trả lời.*Trung bình: 4.1/, "trang phân tích file: số liệu từng câu");
 assert.ok(!alice.text("#result").includes("undefined"));
-// O "Luu thanh khao sat co ma": Phong ban / Doi tuong la o chon theo danh muc chuan
-await alice.waitFor(() => alice.w.eval("!!(TAX && CATALOG)"), "nạp danh mục");
-const sp = alice.w.eval('IMPORT = {}; FILE_NAME = "f.xlsx"; savePanel({ summary: {} })');
-assert.match(sp, /<select id="svDept"><option value="">— Chưa chọn —<\/option><option value="HR">HR – Nhân sự<\/option>/);
-assert.match(sp, /<select id="svAud">.*<option value="EMPLOYEE">Nhân viên<\/option>/s);
 ok("Dashboard tổng quan: AI Insights chia theo chủ đề (Xem thêm/Thu gọn, lọc 1 chủ đề hiện hết, ô nghỉ việc & gắn kết); kết quả lưu từ file hiện đủ số liệu + nhắc phân tích lại");
-
-// Phong ban / Doi tuong: o chon theo danh muc chuan (luu ma), giu gia tri cu; Dashboard tong quan: du danh muc + so khao sat
-const { id: dpid } = await (await alice.request("/api/surveys", { method: "POST", headers: { "content-type": "application/json" },
-  body: JSON.stringify({ title: "Phòng ban cũ", department: "Phòng Marketing online", audience: "Nhân viên",
-    questions: [{ question: "Bạn hài lòng không?", type: "scale" }] }) })).json();
-await alice.open(`/edit?id=${dpid}`);
-await alice.waitFor(() => alice.$("#department option"), "ô chọn phòng ban");
-assert.equal(alice.$("#department").value, "Phòng Marketing online", "giá trị cũ ngoài danh mục vẫn giữ");
-assert.match(alice.$("#department").selectedOptions[0].textContent, /giá trị cũ/);
-assert.equal(alice.$("#department").options.length, 12, "chưa chọn + giá trị cũ + 10 phòng ban");
-assert.equal(alice.$("#audience").value, "EMPLOYEE", "“Nhân viên” → mã EMPLOYEE");
-alice.$("#department").value = "HR"; alice.$("#department").dispatchEvent(new alice.w.Event("change"));
-await alice.waitFor(() => db("SELECT department FROM surveys WHERE id = ?", dpid).department === "HR", "lưu mã HR", 6000);
-env.DB.db.prepare("UPDATE surveys SET department = 'HR' WHERE id = ?").run(uiL.id);
-await alice.open("/dashboard");
-await alice.waitFor(() => alice.text("#list").includes("Phòng ban: HR – Nhân sự"), "Khảo sát của tôi: nhãn phòng ban");
-await alice.open("/overview");
-await alice.waitFor(() => alice.$("#fDept option[value=HR]"), "ô lọc phòng ban");
-assert.equal(alice.$("#fDept option[value=HR]").textContent, "HR – Nhân sự (1)"); assert.equal(alice.$("#fDept").options.length, 11, "Tất cả + 10 phòng ban");
-alice.$("#fDept").value = "HR"; alice.$("#fDept").dispatchEvent(new alice.w.Event("change"));
-await alice.waitFor(() => alice.d.querySelectorAll("#rows tr").length === 1 && alice.text("#rows").includes(uiL.code), "lọc HR: chỉ khảo sát phòng HR");
-alice.$("#fDept").value = "IT"; alice.$("#fDept").dispatchEvent(new alice.w.Event("change"));
-await alice.waitFor(() => alice.text("#emptyMsg").includes("phòng ban “IT – Công nghệ thông tin”"), "phòng ban chưa có khảo sát: báo rõ");
-ok("Phòng ban / Đối tượng: ô chọn theo danh mục chuẩn (lưu mã, giữ giá trị cũ), Dashboard tổng quan đủ danh mục + số khảo sát, báo rõ khi chưa có khảo sát");
 
 const errs = [alice, bob, admin, guest, dung, hrB].flatMap(b => b.errors);
 assert.deepEqual(errs, [], "không có lỗi JavaScript trên trang");

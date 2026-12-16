@@ -57,7 +57,7 @@
   </nav>
 
   <div id="loading" class="muted" style="padding:2rem 0;text-align:center"><span class="spinner"></span> Đang tổng hợp số liệu…</div>
-  <div class="card empty hidden" id="empty"><div class="ico">∅</div><p id="emptyMsg"></p>
+  <div class="card empty hidden" id="empty"><div class="ico">∅</div><p>Chưa có khảo sát nào khớp bộ lọc (hoặc chưa có khảo sát nào được đăng).</p>
     <div class="actions" style="justify-content:center"><a class="btn" href="/create">+ Tạo khảo sát</a></div></div>
 
   <section id="tab-l1" class="hidden">
@@ -70,7 +70,7 @@
   <section id="tab-l2" class="hidden">
     <div class="ov-two">
       <div class="card"><h2>So sánh giữa các chủ đề <span class="ov-sub">điểm chung, thang 5</span></h2><div id="byTopic"></div></div>
-      <div class="card"><h2>Giữa các phòng ban <span class="ov-sub">điểm chung, thang 5 · theo câu trả lời “bộ phận nào” của người làm khảo sát</span></h2><div id="byDept"></div></div>
+      <div class="card"><h2>Giữa các phòng ban <span class="ov-sub">điểm chung, thang 5</span></h2><div id="byDept"></div></div>
     </div>
     <div class="ov-two" style="margin-top:1rem">
       <div class="card"><h2>Mức độ hài lòng <span class="ov-sub">thang 5</span></h2><div id="bySat"></div></div>
@@ -114,11 +114,6 @@ const bars = (items, { max = 5, unit = "", empty = na, fmt = (v) => fx(v, 2) } =
 function render() {
   const L1 = D.level1, L2 = D.level2, L3 = D.level3, none = !D.surveys.length;
   $("empty").classList.toggle("hidden", !none);
-  // Chon phong ban / doi tuong chua co khao sat nao: noi ro va chi cach gan
-  const sel = (id) => $(id).value ? $(id).selectedOptions[0].textContent.replace(/ \(\d+\)$/, "") : "";
-  const who = [sel("fDept") && `phòng ban “${sel("fDept")}”`, sel("fAud") && `đối tượng “${sel("fAud")}”`].filter(Boolean).join(" và ");
-  $("emptyMsg").textContent = who ? `Chưa có khảo sát nào thuộc ${who}. Gắn phòng ban / đối tượng khi “Lưu thành khảo sát có mã” hoặc ở bước Thiết kế của khảo sát.`
-    : "Chưa có khảo sát nào khớp bộ lọc (hoặc chưa có khảo sát nào được đăng).";
   for (const t of ["l1", "l2", "l3"]) $(`tab-${t}`).classList.toggle("hidden", none || t !== tab);
   $("trunc").classList.toggle("hidden", !D.truncated);
   $("trunc").textContent = `Dữ liệu rất lớn nên chỉ tính ${D.limits.surveys} khảo sát mới nhất / ${D.limits.responses} phản hồi đầu tiên trong bộ lọc. Hãy thu hẹp bộ lọc để xem đầy đủ.`;
@@ -202,8 +197,8 @@ async function load() {
     const d = await api(`/api/dashboard?${query()}`);
     if (my !== seq) return;
     D = d;
-    // Phong ban / doi tuong: danh muc chuan + so khao sat moi muc (gia tri cu go tay o cuoi); giu lua chon hien tai
-    const keep = (id, arr) => { const cur = $(id).value; $(id).innerHTML = `<option value="">Tất cả</option>` + arr.map(o => `<option value="${esc(o.value)}">${esc(o.label)}${o.legacy ? " (giá trị cũ)" : ""} (${o.n})</option>`).join(""); $(id).value = arr.some(o => o.value === cur) ? cur : ""; };
+    // Danh sach phong ban / doi tuong lay tu du lieu that; giu lua chon hien tai
+    const keep = (id, arr) => { const cur = $(id).value; $(id).innerHTML = `<option value="">Tất cả</option>` + arr.map(v => `<option>${esc(v)}</option>`).join(""); $(id).value = arr.includes(cur) ? cur : ""; };
     keep("fDept", D.options.departments); keep("fAud", D.options.audiences);
     render();
   } catch (e) { if (my === seq) $("err").textContent = e.message; }
