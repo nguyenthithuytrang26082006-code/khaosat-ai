@@ -989,10 +989,18 @@ async function taxonomyTests() {
   assert.ok(kd.enough && kd.index > 3); assert.ok(!kt.enough && kt.index === null, "phòng dưới 8 người: không kết luận");
   assert.equal(dash.level2.trend.length, 1); assert.equal(dash.level2.trend[0].n, 10);
   assert.equal(dash.level3.surveys_with_analysis, 0, "chưa có phân tích AI thì không bịa insight");
-  assert.ok(dash.options.departments.includes("Kỹ thuật") && dash.options.audiences.includes("Toàn công ty"));
-  // bo loc
-  assert.equal((await own.get(`/api/dashboard?code=${dsv.code}&dept=${encodeURIComponent("Kỹ thuật")}`)).data.level1.responses, 2);
-  assert.equal((await own.get(`/api/dashboard?code=${dsv.code}&audience=Khac`)).data.level1.surveys, 0);
+  // Phong ban / doi tuong = thong tin cua khao sat (khong lay dap an "bo phan" cua nguoi tra loi lam lua chon loc)
+  assert.ok(dash.options.departments.includes("Kinh doanh") && !dash.options.departments.includes("Kỹ thuật"), "ô Phòng ban: chỉ phòng ban gắn cho khảo sát");
+  assert.ok(dash.options.audiences.includes("Toàn công ty"));
+  // bo loc (giong tinh huong that: khao sat gan phong ban "HR" nhung co cau "bo phan nao?" voi dap an khac)
+  const dq2 = (q) => own.get(`/api/dashboard?code=${dsv.code}&${q}`).then(r => r.data);
+  const kdF = await dq2(`dept=${encodeURIComponent("  kinh DOANH ")}`);
+  assert.equal(kdF.level1.surveys, 1); assert.equal(kdF.level1.responses, 10, "lọc theo phòng ban của khảo sát: tính đủ mọi phản hồi (kể cả người chọn bộ phận khác)");
+  assert.equal(kdF.level2.by_dept.length, 2, "biểu đồ theo bộ phận vẫn tính từ câu trả lời");
+  const ktF = await dq2(`dept=${encodeURIComponent("Kỹ thuật")}`);
+  assert.equal(ktF.level1.surveys, 0, "đáp án của người trả lời không phải phòng ban của khảo sát"); assert.equal(ktF.surveys.length, 0);
+  assert.equal((await dq2(`audience=${encodeURIComponent("toàn CÔNG ty")}`)).level1.surveys, 1, "đối tượng: không phân biệt hoa thường");
+  assert.equal((await dq2("audience=Khac")).level1.surveys, 0);
   assert.equal((await own.get(`/api/dashboard?code=${dsv.code}&field=khac`)).data.level1.surveys, 0, "lọc theo lĩnh vực");
   const tomorrow = new Date(Date.now() + 86400e3 + 7 * 3600e3).toISOString().slice(0, 10);
   assert.equal((await own.get(`/api/dashboard?code=${dsv.code}&from=${tomorrow}`)).data.level1.responses, 0, "lọc theo thời gian");
@@ -1042,7 +1050,13 @@ async function taxonomyTests() {
   assert.ok(lt.slice(2).every(x => x.severity === "trung_binh"), "Cao trước Trung bình");
   assert.equal(all3.actions.find(g => g.topic === "phat_trien").items[0].kind, "làm ngay");
   assert.deepEqual((await boss.get("/api/dashboard")).data.level3, all3, "thứ tự cố định giữa các lần tải");
-  ok("Dashboard 3 cấp tính từ dữ liệu thật (hài lòng, gắn kết, nghỉ việc, hoàn thành, tỷ lệ phản hồi), bộ lọc, nhóm <8 người không kết luận, phân quyền, AI insights lấy từ kết quả đã lưu, chia theo chủ đề, không cắt bớt, thứ tự cố định");
+  // Loc phong ban: khao sat khong khop bi loai khoi moi cho (the so, danh sach, AI insights)
+  for (const s of [l1, l2]) env.DB.db.prepare("UPDATE surveys SET department = 'HR', audience = 'Nhân viên' WHERE id = ?").run(s.id);
+  const hrD = (await boss.get("/api/dashboard?dept=hr")).data;
+  assert.equal(hrD.level1.surveys, 2); assert.deepEqual(hrD.surveys.map(s => s.code).sort(), [l1.code, l2.code].sort());
+  assert.equal(hrD.level3.surveys_with_analysis, 2); assert.deepEqual(hrD.level3.actions.map(g => g.topic), ["luong_thuong"], "AI insights chỉ của khảo sát phòng HR");
+  assert.deepEqual(hrD.options.departments, ["HR"]); assert.equal((await boss.get("/api/dashboard")).data.level1.surveys, 4, "Tất cả: không lọc");
+  ok("Dashboard 3 cấp tính từ dữ liệu thật (hài lòng, gắn kết, nghỉ việc, hoàn thành, tỷ lệ phản hồi), bộ lọc, nhóm <8 người không kết luận, phân quyền, AI insights lấy từ kết quả đã lưu, chia theo chủ đề, không cắt bớt, thứ tự cố định; lọc phòng ban/đối tượng theo thông tin khảo sát");
 }
 
 async function metricTests() {

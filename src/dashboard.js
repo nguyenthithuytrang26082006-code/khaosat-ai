@@ -42,16 +42,25 @@ export async function buildDashboard(db, user, p) {
   if (!user.is_admin) { where.push("s.owner_id = ?"); args.push(user.id); }
   if (topic) { where.push("s.topic = ?"); args.push(topic); }
   else if (field) { const ts = FIELDS[field].topics; where.push(`s.topic IN (${ts.map(() => "?").join(",") || "''"})`); args.push(...ts); }
-  if (audience) { where.push("s.audience = ?"); args.push(audience); }
   const { results: all } = await db.prepare(
     `SELECT s.id, s.code, s.title, s.topic, s.status, s.audience, s.department, s.invited, s.questions, s.root_id, s.published_at, s.created
      FROM surveys s WHERE ${where.join(" AND ")} ORDER BY s.created DESC`).bind(...args).all();
-  let surveys = all.filter(s => !code || nrm(`${s.code || ""} ${s.title}`).includes(code));
+  // Phong ban / Doi tuong: thong tin cua KHAO SAT (chon khi luu / tao khao sat), so sanh khong phan biet hoa thuong, dau, dau cach.
+  // Loc ca khao sat (khao sat khong khop bi loai khoi moi cho: the so, danh sach, theo chu de, AI insights).
+  // Khong loc theo dap an "bo phan nao?" cua tung nguoi tra loi (bieu do "theo phong ban" van tinh tu dap an do).
+  const same = (a, b) => nrm(a || "") === nrm(b);
+  let surveys = all.filter(s => (!code || nrm(`${s.code || ""} ${s.title}`).includes(code))
+    && (!dept || same(s.department, dept)) && (!audience || same(s.audience, audience)));
   const matched = surveys.length;
   surveys = surveys.slice(0, MAX_SURVEYS).map(s => ({ ...s, questions: JSON.parse(s.questions) }));
 
-  // Tuy chon cho bo loc (tu chinh du lieu dang co)
-  const options = { departments: new Set(), audiences: new Set(all.map(s => s.audience).filter(Boolean)) };
+  // Tuy chon cho bo loc: gia tri da gan cho cac khao sat trong pham vi (linh vuc/chu de), gop cach viet khac nhau
+  const uniq = (vals) => {
+    const m = new Map();
+    for (const v of vals) { const t = String(v || "").replace(/\s+/g, " ").trim(); if (t && !m.has(nrm(t))) m.set(nrm(t), t); }
+    return [...m.values()].sort((a, b) => a.localeCompare(b, "vi"));
+  };
+  const options = { departments: uniq(all.map(s => s.department)), audiences: uniq(all.map(s => s.audience)) };
 
   // Phan hoi, loc theo thoi gian tai SQL
   const byS = new Map(surveys.map(s => [s.id, []]));
@@ -73,13 +82,7 @@ export async function buildDashboard(db, user, p) {
 
   for (const s of surveys) {
     const deptQ = s.questions.find(q => (q.metric === "demo" || !q.metric) && CHOICE_TYPES.includes(q.type) && q.type !== "multiple_choice" && DEPT_Q.test(nrm(q.question)));
-    for (const o of deptQ?.options || []) options.departments.add(o);
-    if (s.department) options.departments.add(s.department);
-    let list = byS.get(s.id);
-    if (dept) {
-      if (deptQ) list = list.filter(r => r.a[deptQ.id] === dept);
-      else if (nrm(s.department || "") !== nrm(dept)) list = [];
-    }
+    const list = byS.get(s.id);
     const resp = list.map(r => r.a);
     const m = surveyMetrics(s.questions, resp);
     for (const r of list) people.add(r.u);
@@ -160,7 +163,7 @@ export async function buildDashboard(db, user, p) {
 
   return {
     filters: { field, topic, code: p.get("code") || "", dept, audience, from: fromD, to: toD },
-    options: { departments: [...options.departments].sort(), audiences: [...options.audiences].sort() },
+    options,
     truncated, limits: { surveys: MAX_SURVEYS, responses: MAX_RESPONSES, min_group: MIN_GROUP },
     level1: lvl1, level2: lvl2, level3: ai, surveys: rows,
     defs: {
