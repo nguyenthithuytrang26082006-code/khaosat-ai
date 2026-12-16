@@ -21,6 +21,10 @@
   .ov-ins li { padding: .55rem 0; border-bottom: 1px solid var(--line); }
   .ov-ins li:last-child { border: 0; }
   .ov-ins .src { font-size: .75rem; color: var(--mut); }
+  .ov-grp + .ov-grp { margin-top: .9rem; }
+  .ov-grp h3 { font-size: .9rem; margin: 0 0 .1rem; padding: .35rem .5rem; background: #f4f6fa; border-radius: 6px; }
+  .ov-grp h3 .ov-sub { margin-left: .3rem; }
+  .ov-more { margin-top: .3rem; }
   .ov-na { color: var(--mut); font-size: .85rem; }
   .ov-def { cursor: help; border-bottom: 1px dotted var(--mut); }
   @media (max-width: 560px) { .ov-bar { grid-template-columns: 1fr 60px; } .ov-bar .track { grid-column: 1 / -1; order: 3; } }
@@ -81,12 +85,11 @@
   <section id="tab-l3" class="hidden">
     <div class="notice" id="aiNote"></div>
     <div class="ov-two" style="margin-top:1rem">
-      <div class="card"><h2>Top vấn đề nổi bật</h2><ul class="ov-ins" id="aiIssues"></ul></div>
-      <div class="card"><h2>Yếu tố ảnh hưởng đến gắn kết</h2><ul class="ov-ins" id="aiEng"></ul></div>
-      <div class="card"><h2>Yếu tố khiến nhân viên muốn nghỉ việc</h2><ul class="ov-ins" id="aiLeave"></ul></div>
-      <div class="card"><h2>Yếu tố giúp giữ chân nhân viên</h2><ul class="ov-ins" id="aiRetain"></ul></div>
+      <div class="card"><h2>Top vấn đề nổi bật</h2><div id="aiIssues"></div></div>
+      <div class="card"><h2>Yếu tố khiến nhân viên muốn nghỉ việc</h2><div id="aiLeave"></div></div>
+      <div class="card"><h2>Yếu tố giúp gắn kết &amp; giữ chân</h2><div id="aiPos"></div></div>
     </div>
-    <div class="card" style="margin-top:1rem"><h2>Đề xuất hành động ưu tiên</h2><ul class="ov-ins" id="aiActions"></ul></div>
+    <div class="card" style="margin-top:1rem"><h2>Đề xuất hành động ưu tiên</h2><div id="aiActions"></div></div>
   </section>
 
   <p class="muted" id="defs" style="margin-top:1.2rem;font-size:.8rem"></p>
@@ -142,18 +145,26 @@ function render() {
     : '<p class="ov-na">Chưa có dữ liệu phòng ban (cần một câu hỏi chọn phòng ban/bộ phận trong khảo sát).</p>';
   $("trend").innerHTML = trendSvg(L2.trend);
 
-  const li = (it, extra = "") => `<li><b>${esc(it.text)}</b> ${it.severity ? `<span class="badge ${it.severity === "cao" ? "closed" : ""}">${esc(sev[it.severity] || it.severity)}</span>` : ""}${extra}
-    <div class="src">${it.code ? esc(it.code) + " · " : ""}${esc(it.survey || "")} · do AI diễn giải, xem số liệu gốc trong kết quả khảo sát</div></li>`;
-  const list = (id, arr, msg) => { $(id).innerHTML = arr.length ? arr.map(it => li(it, it.kind ? ` <span class="badge">${esc(it.kind)}</span>` : it.dir ? ` <span class="badge">${esc(it.dir)} gắn kết</span>` : "")).join("") : `<li class="ov-na">${msg}</li>`; };
+  // AI insights chia theo chu de. Nhieu nhom (vd. "Tat ca") -> moi nhom hien 3 muc + "Xem them"; 1 nhom (loc 1 chu de) -> hien het.
+  const SHOW = 3;
+  const li = (it, hide) => `<li${hide ? ' class="hidden" data-more' : ""}><b>${esc(it.text)}</b>${it.severity
+      ? ` <span class="badge ${it.severity === "cao" ? "closed" : ""}">${it.kind === "nguy cơ" ? "Nguy cơ " + sev[it.severity].toLowerCase() : sev[it.severity]}</span>` : ""}${it.kind && it.kind !== "vấn đề" && it.kind !== "nguy cơ" ? ` <span class="badge">${esc(it.kind)}</span>` : ""}
+    <div class="src">${it.kind === "nguy cơ" ? "Nhận định nguy cơ nghỉ việc · " : ""}${it.code ? esc(it.code) + " · " : ""}${esc(it.survey || "")} · do AI diễn giải, xem số liệu gốc trong kết quả khảo sát</div></li>`;
+  const groups = (id, gs, msg) => {
+    const fold = gs.length > 1;
+    $(id).innerHTML = gs.length ? gs.map(g => `<div class="ov-grp"><h3>${esc(g.label)}<span class="ov-sub">${fmtInt(g.n)} mục</span></h3>
+      <ul class="ov-ins">${g.items.map((it, i) => li(it, fold && i >= SHOW)).join("")}</ul>
+      ${fold && g.n > SHOW ? `<button type="button" class="ghost small ov-more" data-toggle>Xem thêm (${g.n - SHOW})</button>` : ""}</div>`).join("")
+      : `<p class="ov-na">${msg}</p>`;
+  };
   const risk = L3.risk;
   $("aiNote").innerHTML = L3.surveys_with_analysis
-    ? `Tổng hợp từ <b>${L3.surveys_with_analysis}/${L3.surveys_total}</b> khảo sát đã được AI phân tích. Nguy cơ nghỉ việc theo AI: cao ${risk.cao} · trung bình ${risk.trung_binh} · thấp ${risk.thap} khảo sát. Đây là nhận định của AI, không phải số liệu thống kê.`
+    ? `Tổng hợp từ <b>${L3.surveys_with_analysis}/${L3.surveys_total}</b> khảo sát đã được AI phân tích, chia theo chủ đề khảo sát. Nguy cơ nghỉ việc theo AI: cao ${risk.cao} · trung bình ${risk.trung_binh} · thấp ${risk.thap} khảo sát. Đây là nhận định của AI, không phải số liệu thống kê.`
     : `Chưa có khảo sát nào trong phạm vi này được AI phân tích. Mở một khảo sát → “Phân tích bằng AI” để tạo kết quả; Dashboard chỉ hiển thị kết quả đã lưu, không tự bịa.`;
-  list("aiIssues", L3.issues, "Chưa có dữ liệu.");
-  list("aiEng", L3.engagement, "Chưa có phân tích AI của khảo sát về gắn kết/hài lòng.");
-  list("aiLeave", L3.leave, "Chưa có phân tích AI của khảo sát về ý định nghỉ việc.");
-  list("aiRetain", L3.retain, "Chưa có dữ liệu.");
-  list("aiActions", L3.actions, "Chưa có dữ liệu.");
+  groups("aiIssues", L3.issues, "Chưa có dữ liệu.");
+  groups("aiLeave", L3.leave, "Chưa có nhận định nguy cơ nghỉ việc. Mở khảo sát nhân sự → “Phân tích bằng AI” để có (kết quả lưu từ lúc phân tích file chưa có phần này).");
+  groups("aiPos", L3.positives, "Chưa có điểm tích cực nào.");
+  groups("aiActions", L3.actions, "Chưa có dữ liệu.");
 }
 
 function trendSvg(tr) {
@@ -207,6 +218,12 @@ async function load() {
   let timer;
   for (const id of FIELDS.slice(1)) $(id).addEventListener(id === "fCode" ? "input" : "change", () => { clearTimeout(timer); timer = setTimeout(load, id === "fCode" ? 400 : 0); });
   $("btnReset").onclick = () => { for (const id of FIELDS) $(id).value = ""; $("fField").onchange(); };
+  $("tab-l3").addEventListener("click", (e) => {
+    const b = e.target.closest("button[data-toggle]"); if (!b) return;
+    const items = b.closest(".ov-grp").querySelectorAll("li[data-more]"), open = b.dataset.open !== "1";
+    items.forEach(x => x.classList.toggle("hidden", !open));
+    b.dataset.open = open ? "1" : ""; b.textContent = open ? "Thu gọn" : `Xem thêm (${items.length})`;
+  });
   document.querySelector(".stab").onclick = (e) => {
     const b = e.target.closest("button[data-tab]"); if (!b) return;
     tab = b.dataset.tab;

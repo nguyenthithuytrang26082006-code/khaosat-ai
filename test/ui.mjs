@@ -551,6 +551,52 @@ alice.$("#anonymous").checked = false; alice.$("#anonymous").dispatchEvent(new a
 assert.ok(alice.$("#idWarn").classList.contains("hidden"), "không ẩn danh → không cảnh báo");
 ok("trình soạn: mặc định chỉ ai có link + bắt buộc đăng nhập; cảnh báo câu hỏi lộ danh tính khi ẩn danh");
 
+// Dashboard tong quan -> AI Insights: chia theo chu de, "Xem them"; ket qua luu tu file: khong "undefined", co nhac phan tich lai
+const mkS = async (topic) => {
+  const s = await (await alice.request("/api/surveys", { method: "POST", headers: { "content-type": "application/json" },
+    body: JSON.stringify({ title: "UI " + topic, topic, anonymous: true, questions: [{ question: "Bạn hài lòng không?", type: "scale" }] }) })).json();
+  await alice.request(`/api/surveys/${s.id}/publish`, { method: "POST" });
+  return s;
+};
+const putAi = (id, data) => env.DB.db.prepare("INSERT OR REPLACE INTO analyses (survey_id, data, created) VALUES (?, ?, ?)").run(id, JSON.stringify(data), 1);
+const uiL = await mkS("luong_thuong"), uiP = await mkS("phat_trien");
+putAi(uiL.id, { n: 9, summary: { issues: Array.from({ length: 5 }, (_, i) => ({ text: `UI lương ${i}`, severity: "trung_binh", evidence: ["q1"] })),
+  positives: [], recommendations: [], retention_risk: { level: "cao", reason: "UI nguy cơ lương", evidence: ["q1"] } } });
+putAi(uiP.id, { n: 9, summary: { issues: [{ text: "UI phát triển", severity: "cao", evidence: ["q1"] }], positives: [{ text: "UI tích cực", evidence: ["q1"] }], recommendations: [] } });
+await alice.open("/overview");
+await alice.waitFor(() => alice.$("#tab-l1:not(.hidden)"), "dashboard tổng quan");
+alice.click('.stab button[data-tab="l3"]');
+const grpOf = (txt) => [...alice.d.querySelectorAll("#aiIssues .ov-grp")].find(g => g.textContent.includes(txt));
+const gL = await alice.waitFor(() => grpOf("UI lương 0"), "nhóm Lương thưởng trong Top vấn đề");
+assert.ok(alice.d.querySelectorAll("#aiIssues .ov-grp").length >= 2, "chia theo nhiều chủ đề");
+assert.match(gL.querySelector("h3").textContent, /Lương thưởng/);
+assert.equal(gL.querySelectorAll("li:not(.hidden)").length, 3, "nhiều nhóm: mỗi nhóm hiện 3 mục");
+const more = gL.querySelector("button[data-toggle]"); assert.match(more.textContent, /Xem thêm \(2\)/);
+more.click(); assert.equal(gL.querySelectorAll("li.hidden").length, 0, "Xem thêm → hiện hết"); assert.equal(more.textContent, "Thu gọn");
+assert.ok(alice.text("#aiLeave").includes("UI nguy cơ lương") && alice.text("#aiLeave").includes("Nguy cơ cao"), "ô nghỉ việc: nhận định nguy cơ");
+assert.ok(alice.text("#aiPos").includes("UI tích cực"), "ô gắn kết & giữ chân: điểm tích cực");
+alice.$("#fTopic").value = "luong_thuong"; alice.$("#fTopic").dispatchEvent(new alice.w.Event("change"));
+await alice.waitFor(() => !alice.text("#aiIssues").includes("UI phát triển") && alice.text("#aiIssues").includes("UI lương 4"), "lọc 1 chủ đề");
+assert.equal(alice.d.querySelectorAll("#aiIssues li.hidden").length, 0, "lọc 1 chủ đề: hiện hết, không cần Xem thêm");
+// Ket qua AI luu tu file (dinh dang "kind") tren trang ket qua khao sat
+putAi(uiL.id, { model: "test", n: 9, at: 1, threshold: 2, summary: { summary: "Tóm tắt file", highlights: [], issues: [], positives: [], notable: [], recommendations: [] },
+  stats: [{ id: "q1", question: "Bạn hài lòng không?", group: "Phần A", kind: "likert", answered: 9, dist: [["1", 2, 1], ["5", 7, 5]], mean: 4.1, mean5: 4.1, high_pct: 78, low_pct: 22, scale: [1, 5] },
+    { id: "q2", question: "Ý kiến khác?", group: "", kind: "text", answered: 3, themes: [], no_content: 0 }] });
+await alice.open(`/results?id=${uiL.id}`);
+await alice.waitFor(() => alice.$("#report #fileHint"), "nhắc phân tích lại kết quả lưu từ file");
+assert.match(alice.text("#fileHint"), /chưa có mức nguy cơ nghỉ việc/);
+assert.ok(!alice.text("#report").includes("undefined"), "không còn chữ undefined");
+assert.match(alice.text("#ev-q1"), /Thang đo · 9 trả lời.*Phần A – Bạn hài lòng không\?.*Trung bình: 4.1/);
+assert.match(alice.text("#ev-q2"), /Câu mở/);
+// Trang "Phan tich ket qua" van hien so lieu tung cau bang ham dung chung (fileStatBlock chuyen sang app.js)
+await alice.open("/analyze");
+alice.w.renderResult({ model: "test", filename: "f.xlsx", at: 1, n: 9, threshold: 2, sections: [], segments: null, skipped: [], overall: null,
+  summary: { summary: "S", highlights: [], issues: [], positives: [], notable: [], recommendations: [] },
+  stats: [{ id: "q1", question: "Bạn hài lòng không?", group: "", kind: "likert", answered: 9, dist: [["1", 2, 1], ["5", 7, 5]], mean: 4.1, mean5: 4.1, high_pct: 78, low_pct: 22, scale: [1, 5] }] });
+assert.match(alice.text("#ev-q1"), /Thang đo · 9 trả lời.*Trung bình: 4.1/, "trang phân tích file: số liệu từng câu");
+assert.ok(!alice.text("#result").includes("undefined"));
+ok("Dashboard tổng quan: AI Insights chia theo chủ đề (Xem thêm/Thu gọn, lọc 1 chủ đề hiện hết, ô nghỉ việc & gắn kết); kết quả lưu từ file hiện đủ số liệu + nhắc phân tích lại");
+
 const errs = [alice, bob, admin, guest, dung, hrB].flatMap(b => b.errors);
 assert.deepEqual(errs, [], "không có lỗi JavaScript trên trang");
 console.log("\nKhông có lỗi JavaScript nào trên các trang. Tất cả kiểm thử giao diện đều đạt.");
