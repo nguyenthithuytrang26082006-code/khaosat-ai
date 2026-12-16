@@ -161,7 +161,7 @@ function roundOf(a, label) {
 
 // Luu ket qua thanh khao sat co ma (vao "Khao sat cua toi", Dashboard tong quan va so sanh)
 function savePanel(a) {
-  if (!IMPORT || !TAX) return "";
+  if (!IMPORT || !TAX || !CATALOG) return "";
   if (a.saved) return `<div class="notice noprint" style="margin-top:24px">✓ Đã lưu thành khảo sát <b>${esc(a.saved.code)}</b> (${a.saved.n} câu trả lời). <a href="/results?id=${esc(a.saved.id)}">Xem</a> · <a href="/overview">Dashboard tổng quan</a></div>`;
   const topic = a.summary?.topic || "khac";
   const opts = TAX.map(f => `<optgroup label="${esc(f.label)}">${f.topics.map(t => `<option value="${esc(t.key)}"${t.key === topic ? " selected" : ""}>${esc(t.label)} (${esc(t.code)})</option>`).join("")}</optgroup>`).join("");
@@ -170,8 +170,8 @@ function savePanel(a) {
     <label for="svTitle">Tên khảo sát</label><input id="svTitle" maxlength="200" value="${esc(FILE_NAME.replace(/\.[^.]+$/, ""))}">
     <div class="grid2"><div><label for="svTopic">Lĩnh vực › Chủ đề</label><select id="svTopic">${opts}</select></div>
       <div><label for="svInvited">Số người được mời <small>(để tính tỷ lệ phản hồi)</small></label><input id="svInvited" type="number" min="1" max="1000000"></div></div>
-    <div class="grid2"><div><label for="svDept">Phòng ban</label><input id="svDept" maxlength="100"></div>
-      <div><label for="svAud">Đối tượng</label><input id="svAud" maxlength="200"></div></div>
+    <div class="grid2"><div><label for="svDept">Phòng ban</label><select id="svDept">${catOptions("departments", "")}</select></div>
+      <div><label for="svAud">Đối tượng</label><select id="svAud">${catOptions("audiences", "")}</select></div></div>
     <div class="actions"><button id="svBtn">Lưu thành khảo sát</button><span class="muted" id="svErr" style="color:var(--bad,#b3261e)"></span></div></div>`;
 }
 function wireSave(a) {
@@ -305,6 +305,7 @@ function loadQuota() {
   await initPage({ active: "analyze", requireLogin: true, sidebar: "analyze" });
   loadQuota();
   api("/api/taxonomy").then(t => { TAX = t; }).catch(() => {});
+  loadCatalog().catch(() => {});   // danh muc Phong ban / Doi tuong cho o "Luu thanh khao sat co ma"
   const pick = () => $("fileIn").click();
   $("dz").onclick = pick;
   $("dz").onkeydown = (e) => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); pick(); } };

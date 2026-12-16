@@ -52,6 +52,27 @@ const str = (v, max) => String(v ?? "").replace(/\s+/g, " ").trim().slice(0, max
 export const searchNorm = (t) => String(t || "").normalize("NFD").replace(/[̀-ͯ]/g, "")
   .replace(/đ/g, "d").replace(/Đ/g, "D").toLowerCase().replace(/\s+/g, " ").trim();
 
+// ---- Danh muc chuan Phong ban / Doi tuong cua KHAO SAT: luu MA, hien NHAN. Dung chung cho form luu khao sat, trinh soan,
+// bo loc Dashboard tong quan (qua /api/catalog). Gia tri cu go tay duoc nhan theo ma / nhan / tung phan cua nhan
+// (vd. "Nhân viên" -> EMPLOYEE, "Kinh doanh" -> SALES); khong khop thi giu nguyen (khong mat du lieu).
+export const CATALOG = {
+  departments: [["HR", "HR – Nhân sự"], ["SALES", "Sales – Kinh doanh"], ["PURCHASING", "Purchasing – Mua hàng"], ["PRODUCTION", "Production – Sản xuất"],
+    ["QUALITY", "Quality – Chất lượng"], ["FINANCE", "Finance – Tài chính"], ["IT", "IT – Công nghệ thông tin"], ["MARKETING", "Marketing"],
+    ["LOGISTICS", "Logistics – Kho vận"], ["OTHER", "Khác"]],
+  audiences: [["EMPLOYEE", "Nhân viên"], ["MANAGER", "Quản lý"], ["CANDIDATE", "Ứng viên"], ["NEW_HIRE", "Nhân viên mới"],
+    ["LEAVER", "Nhân viên nghỉ việc"], ["OTHER", "Khác"]],
+};
+const CAT_KEYS = Object.fromEntries(Object.entries(CATALOG).map(([kind, list]) => [kind,
+  new Map(list.flatMap(([code, label]) => [code, label, ...label.split(" – ")].map(k => [searchNorm(k), code])))]));
+// Danh muc gui cho trinh duyet: { departments: [{ code, label, keys }], ... } (keys: cac cach viet duoc nhan ra)
+export const catalogJson = () => Object.fromEntries(Object.entries(CATALOG).map(([kind, list]) => [kind,
+  list.map(([code, label]) => ({ code, label, keys: [...CAT_KEYS[kind]].filter(([, c]) => c === code).map(([k]) => k) }))]));
+export function catCode(kind, v) {
+  const t = String(v ?? "").replace(/\s+/g, " ").trim();
+  return t ? CAT_KEYS[kind].get(searchNorm(t)) || t : "";
+}
+export const catLabel = (kind, v) => { const c = catCode(kind, v); return CATALOG[kind].find(([code]) => code === c)?.[1] || c; };
+
 // Nhan chi so HR cua cau hoi. Cau chua gan nhan thi he thong tu nhan dang theo noi dung (xem metrics.js).
 export const METRICS = {
   sat: "Hài lòng", eng: "Gắn kết", turnover: "Ý định nghỉ việc", env: "Môi trường & đồng nghiệp", career: "Phát triển & thăng tiến",
@@ -148,8 +169,8 @@ export function validateMeta(b) {
   if ("require_login" in b) out.require_login = b.require_login ? 1 : 0;
   if ("purpose" in b) out.purpose = str(b.purpose, 1000);
   if ("decision" in b) out.decision = str(b.decision, 500);
-  if ("audience" in b) out.audience = str(b.audience, 200);
-  if ("department" in b) out.department = str(b.department, 100);
+  if ("audience" in b) out.audience = catCode("audiences", str(b.audience, 200));       // luu ma chuan (gia tri la giu nguyen)
+  if ("department" in b) out.department = catCode("departments", str(b.department, 100));
   if ("starts_at" in b) out.starts_at = dayToTs(b.starts_at, "Ngày bắt đầu");
   if ("invited" in b) {
     const n = b.invited === null || b.invited === "" ? null : Number(b.invited);
