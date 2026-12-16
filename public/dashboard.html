@@ -65,7 +65,7 @@ function render() {
       <div style="flex:1;min-width:240px">
         <div class="row" style="gap:.4rem">${s.code ? `<span class="badge code" title="Mã khảo sát">${esc(s.code)}</span>` : ""}${statusBadge(s.status)}<a class="tt" href="${main}">${esc(s.title || "(Chưa có tiêu đề)")}</a></div>
         ${s.status === "published" ? `<div class="url"><span>${esc(link)}</span><button class="ghost small" data-copy="${esc(link)}">Sao chép URL</button></div>` : ""}
-        <div class="muted">${s.field_label ? esc(s.field_label) + " › " : ""}${esc(s.topic_label)}${s.audience ? ` · Đối tượng: ${esc(catLabel("audiences", s.audience))}` : ""}${s.department ? ` · Phòng ban: ${esc(catLabel("departments", s.department))}` : ""} · ${s.visibility === "public" ? "Công khai" : "Chỉ ai có link"}${s.anonymous ? " · Ẩn danh" : ""}${s.version > 1 ? ` · Phiên bản ${s.version}` : ""}
+        <div class="muted">${s.field_label ? esc(s.field_label) + " › " : ""}${esc(s.topic_label)}${s.audience ? ` · Đối tượng: ${esc(s.audience)}` : ""}${s.department ? ` · ${esc(s.department)}` : ""} · ${s.visibility === "public" ? "Công khai" : "Chỉ ai có link"}${s.anonymous ? " · Ẩn danh" : ""}${s.version > 1 ? ` · Phiên bản ${s.version}` : ""}
           ${s.status === "published" && s.closes_at ? ` · <span title="Tự đóng lúc ${fmtDate(s.closes_at)}">⏰ ${fmtLeft(s.closes_at)}</span>` : ""}
           ${s.starts_at && s.starts_at > Date.now() / 1000 ? ` · Bắt đầu ${fmtDate(s.starts_at)}` : ""}
           · Cập nhật ${fmtDate(s.updated)}${s.hidden ? ' · <span style="color:var(--bad)">Bị ẩn khỏi tìm kiếm</span>' : ""}</div>
@@ -83,7 +83,6 @@ function render() {
 
 (async () => {
   await initPage({ active: "dashboard", requireLogin: true, sidebar: "dashboard" });
-  await loadCatalog().catch(() => {});   // nhan Phong ban / Doi tuong
   $("fText").addEventListener("input", render);
   // Tai file khao sat len -> AI dung lai thanh ban khao sat nhap -> mo trang sua
   $("btnFile").onclick = () => $("fileIn").click();

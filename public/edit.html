@@ -31,9 +31,9 @@
     </div>
     <div class="grid2">
       <div><label for="audience">Đối tượng khảo sát <small>(không bắt buộc)</small></label>
-        <select id="audience"></select></div>
-      <div><label for="department">Phòng ban <small>(dùng để lọc ở Dashboard tổng quan)</small></label>
-        <select id="department"></select></div>
+        <input type="text" id="audience" maxlength="200" placeholder="VD: Nhân viên toàn công ty, Quản lý cấp trung"></div>
+      <div><label for="department">Phòng ban <small>(nếu khảo sát riêng một phòng)</small></label>
+        <input type="text" id="department" maxlength="100" placeholder="VD: Kinh doanh"></div>
     </div>
     <div class="grid2">
       <div><label for="startDay">Ngày bắt đầu nhận trả lời <small>(trống = ngay khi đăng)</small></label><input type="date" id="startDay"></div>
@@ -262,7 +262,7 @@ $("btnSuggest").onclick = () => busy($("btnSuggest"), "AI đang gợi ý…", as
   $("sugErr").textContent = ""; $("sugProg").classList.remove("hidden");
   $("sugProg").innerHTML = '<span class="spinner"></span> AI đang soạn câu hỏi mẫu…';
   try {
-    const { r } = await aiStep("/api/ai/suggest", { purpose: $("purpose").value, audience: catLabel("audiences", $("audience").value),
+    const { r } = await aiStep("/api/ai/suggest", { purpose: $("purpose").value, audience: $("audience").value,
       decision: $("decision").value, count: +$("count").value }, (msg) => { $("sugProg").innerHTML = `<span class="spinner"></span> ${esc(msg)}`; });
     suggestions = r.questions;
     $("sugTitle").textContent = `AI gợi ý ${suggestions.length} câu hỏi` + (r.title ? ` · Tiêu đề gợi ý: "${r.title}"` : "");
@@ -328,10 +328,6 @@ $("btnDelete").onclick = async () => {
   document.title = "Soạn khảo sát – KhảoSát AI";
   try {
     S = await api(`/api/surveys/${id}`);
-    // O chon Phong ban / Doi tuong theo danh muc chuan; gia tri cu go tay duoc quy ve ma (hoac giu nguyen kem "gia tri cu")
-    await loadCatalog();
-    S.department = catCode("departments", S.department); S.audience = catCode("audiences", S.audience);
-    $("department").innerHTML = catOptions("departments", S.department); $("audience").innerHTML = catOptions("audiences", S.audience);
     if (!S.is_owner) throw new Error("Chỉ người tạo mới sửa được khảo sát này.");
     if (S.status !== "draft") return location.replace(`/results?id=${id}`);
     const tax = await api("/api/taxonomy");
@@ -344,7 +340,7 @@ $("btnDelete").onclick = async () => {
     $("invited").addEventListener("input", () => { S.invited = $("invited").value; markDirty(); });
     $("newType").innerHTML = Object.entries(TYPE_LABEL).map(([k, v]) => `<option value="${k}">${v}</option>`).join("");
     surveyBar(S, 0);
-    for (const k of META) { $(k).value = S[k] ?? ""; $(k).addEventListener($(k).tagName === "SELECT" ? "change" : "input", () => { S[k] = $(k).value; markDirty(); }); }
+    for (const k of META) { $(k).value = S[k] ?? ""; $(k).addEventListener("input", () => { S[k] = $(k).value; markDirty(); }); }
     $("anonymous").checked = !!S.anonymous;
     $("anonymous").onchange = () => { S.anonymous = $("anonymous").checked; markDirty(); };
     $("require_login").checked = !!S.require_login;

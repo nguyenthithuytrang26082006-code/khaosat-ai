@@ -339,22 +339,6 @@ function fileStatBlock(st) {
 // Ket qua AI luu tu luc phan tich file (khi "Luu thanh khao sat co ma"): stats co "kind", khong co "type"
 const isFileAnalysis = (a) => (a?.stats || []).some(st => st && st.kind && !st.type);
 
-// ---- Danh muc chuan Phong ban / Doi tuong (tu /api/catalog): luu MA, hien NHAN. Gia tri cu go tay duoc nhan ra theo "keys".
-let CATALOG = null;
-async function loadCatalog() { return CATALOG || (CATALOG = await api("/api/catalog")); }
-const catNorm = (t) => String(t ?? "").normalize("NFD").replace(/[\u0300-\u036f]/g, "").replace(/đ/g, "d").replace(/Đ/g, "D").toLowerCase().replace(/\s+/g, " ").trim();
-function catCode(kind, v) {
-  const t = String(v ?? "").replace(/\s+/g, " ").trim();
-  return t ? (CATALOG?.[kind] || []).find(x => x.keys.includes(catNorm(t)))?.code || t : "";
-}
-const catLabel = (kind, v) => { const c = catCode(kind, v); return (CATALOG?.[kind] || []).find(x => x.code === c)?.label || c; };
-// <option> cho o chon; gia tri cu ngoai danh muc van hien (kem "gia tri cu") de khong mat khi luu lai
-function catOptions(kind, cur, empty = "— Chưa chọn —") {
-  const c = catCode(kind, cur), list = CATALOG?.[kind] || [];
-  return `<option value="">${esc(empty)}</option>` + (c && !list.some(x => x.code === c) ? `<option value="${esc(c)}">${esc(c)} (giá trị cũ)</option>` : "") +
-    list.map(x => `<option value="${esc(x.code)}">${esc(x.label)}</option>`).join("");
-}
-
 // ------------------------------------------------------ hop thu gop y ----
 const SAT = { 1: "Rất không hài lòng", 2: "Không hài lòng", 3: "Trung lập", 4: "Hài lòng", 5: "Rất hài lòng" };
 const SAT_EMO = { 1: "😠", 2: "🙁", 3: "😐", 4: "🙂", 5: "😄" };
