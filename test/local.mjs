@@ -423,7 +423,7 @@ async function mainTests() {
 
   // ---------- Mau nhan su ----------
   const tpls = (await anon.get("/api/templates")).data;
-  assert.equal(tpls.length, 20, "20 mẫu nhân sự");
+  assert.equal(tpls.length, 30, "30 mẫu nhân sự");
   for (const t of tpls) {
     assert.ok(t.count >= 6 && t.count <= 10 && t.questions.length === t.count, `${t.key}: 6-10 câu`);
     assert.ok(t.topic !== "khac" && t.topic_label, `${t.key}: chủ đề nhân sự`);
