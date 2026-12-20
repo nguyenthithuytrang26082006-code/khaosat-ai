@@ -37,14 +37,16 @@ export async function buildDashboard(db, user, p) {
   const from = dayToTs(fromD, "Từ ngày"), toS = dayToTs(toD, "Đến ngày"), to = toS === null ? null : toS + 86400;
   if (from !== null && to !== null && from >= to) throw new HttpError(400, "“Từ ngày” phải trước hoặc bằng “đến ngày”.");
 
-  // Pham vi: chi khao sat cua minh (admin: tat ca). Ban nhap khong co du lieu nen bo qua.
+  // Pham vi: HR va admin xem tong quan TOAN BO khao sat (giong nhau); nguoi dung thuong chi thay khao sat cua minh.
+  // Ban nhap khong co du lieu nen bo qua.
   const where = ["s.status <> 'draft'"], args = [];
-  if (!user.is_admin) { where.push("s.owner_id = ?"); args.push(user.id); }
+  if (!user.is_hr) { where.push("s.owner_id = ?"); args.push(user.id); }
   if (topic) { where.push("s.topic = ?"); args.push(topic); }
   else if (field) { const ts = FIELDS[field].topics; where.push(`s.topic IN (${ts.map(() => "?").join(",") || "''"})`); args.push(...ts); }
   if (audience) { where.push("s.audience = ?"); args.push(audience); }
   const { results: all } = await db.prepare(
-    `SELECT s.id, s.code, s.title, s.topic, s.status, s.audience, s.department, s.invited, s.questions, s.root_id, s.published_at, s.created
+    `SELECT s.id, s.code, s.title, s.topic, s.status, s.audience, s.department, s.invited, s.questions, s.root_id, s.published_at, s.created, s.owner_id,
+            (SELECT u.name FROM users u WHERE u.id = s.owner_id) AS owner_name
      FROM surveys s WHERE ${where.join(" AND ")} ORDER BY s.created DESC`).bind(...args).all();
   let surveys = all.filter(s => !code || nrm(`${s.code || ""} ${s.title}`).includes(code));
   const matched = surveys.length;
@@ -66,6 +68,7 @@ export async function buildDashboard(db, user, p) {
   }
 
   const rows = [], deptAgg = new Map(), monthAgg = new Map(), topicAgg = new Map(), metricAgg = new Map(), people = new Set();
+  const aiScopeIds = new Set();
   let nAll = 0, invitedSum = 0, invitedN = 0, invitedSurveys = 0;
   const acc = { sat: [], satRate: [], eng: [], turn: [], comp: [] }; // (gia tri, trong so n)
   const w = (arr, v, n) => { if (v !== null && v !== undefined) arr.push([v, n]); };
@@ -80,12 +83,14 @@ export async function buildDashboard(db, user, p) {
       if (deptQ) list = list.filter(r => r.a[deptQ.id] === dept);
       else if (nrm(s.department || "") !== nrm(dept)) list = [];
     }
+    if ((!dept && from === null && to === null) || list.length) aiScopeIds.add(s.id);
     const resp = list.map(r => r.a);
     const m = surveyMetrics(s.questions, resp);
     for (const r of list) people.add(r.u);
     for (const [k, v] of Object.entries(m.by_metric)) if (v.mean5 !== null) { const t = metricAgg.get(k) || []; t.push([v.mean5, m.n]); metricAgg.set(k, t); }
     const info = TOPIC_INFO[s.topic] || TOPIC_INFO.khac;
     rows.push({ id: s.id, code: s.code, title: s.title, topic: s.topic, topic_label: TOPICS[s.topic] || TOPICS.khac, field_label: info?.field_label || "",
+      owner_name: s.owner_name || "", mine: s.owner_id === user.id, can_open: s.owner_id === user.id || !!user.is_admin,
       status: s.status, n: m.n, invited: s.invited, rate: s.invited ? Math.min(100, Math.round(100 * m.n / s.invited)) : null,
       index: m.index, sat: m.sat?.mean5 ?? null, eng: m.eng?.mean5 ?? null, turnover: m.turnover?.rate ?? null });
     nAll += m.n;
@@ -127,12 +132,18 @@ export async function buildDashboard(db, user, p) {
   };
 
   // Cap 3: ket qua AI da luu cua cac khao sat trong pham vi (khong goi lai AI)
-  const aiIds = surveys.map(s => s.id);
-  const ai = { surveys_with_analysis: 0, surveys_total: surveys.length, risk: { cao: 0, trung_binh: 0, thap: 0 },
+  const aiScopeSurveys = surveys.filter(s => aiScopeIds.has(s.id));
+  const aiIds = aiScopeSurveys.map(s => s.id);
+  const ai = { surveys_with_analysis: 0, surveys_total: aiScopeSurveys.length,
+    scope_note: (dept || from !== null || to !== null)
+      ? "Bộ lọc phòng ban/thời gian chỉ chọn các khảo sát có phản hồi phù hợp; mức nguy cơ AI vẫn là kết luận cấp toàn khảo sát, không phải kết luận riêng cho phòng ban hoặc khoảng thời gian."
+      : "",
+    surveys_without_analysis: 0, surveys_without_risk: 0,
+    risk: { cao: 0, trung_binh: 0, thap: 0, khong_ro: 0, high_risk_surveys: [] },
     issues: [], leave: [], positives: [], actions: [] };
   if (aiIds.length) {
     const { results } = await db.prepare(`SELECT survey_id, data FROM analyses WHERE survey_id IN (${aiIds.map(() => "?").join(",")})`).bind(...aiIds).all();
-    const sv = new Map(surveys.map(s => [s.id, s]));
+    const sv = new Map(aiScopeSurveys.map(s => [s.id, s]));
     for (const r of results) {
       let a; try { a = JSON.parse(r.data); } catch { continue; }
       const s = sv.get(r.survey_id), sm = a?.summary;
@@ -145,17 +156,31 @@ export async function buildDashboard(db, user, p) {
         add(ai.issues, it, i, { severity: sevOf(it) });
         if (s.topic === "nghi_viec") add(ai.leave, it, i, { severity: sevOf(it), kind: "vấn đề" });
       });
-      // Nhan dinh nguy co nghi viec cua AI (khao sat nhan su da phan tich tren khao sat); "khong_ro" thi khong dua vao
+      // Ghi nhan ca 4 muc; khong_ro khac voi chua phan tich va khong co truong danh gia.
       const rr = sm.retention_risk;
-      if (rr && SEV[rr.level] !== undefined) {
+      if (rr && ["cao", "trung_binh", "thap", "khong_ro"].includes(rr.level)) {
         ai.risk[rr.level]++;
-        add(ai.leave, { text: String(rr.reason || "").trim() || `Nguy cơ nghỉ việc ở mức ${RISK_TEXT[rr.level]}.` }, -1, { severity: rr.level, kind: "nguy cơ" });
+        if (rr.level === "cao") {
+          ai.risk.high_risk_surveys.push({
+            id: s.id, code: s.code, survey: s.title,
+            reason: String(rr.reason || "").trim(),
+            evidence: Array.isArray(rr.evidence) ? rr.evidence.filter(x => typeof x === "string").slice(0, 12) : [],
+            created: s.created || 0,
+          });
+        }
+        if (rr.level !== "khong_ro") {
+          add(ai.leave, { text: String(rr.reason || "").trim() || `Nguy cơ nghỉ việc ở mức ${RISK_TEXT[rr.level]}.` }, -1, { severity: rr.level, kind: "nguy cơ" });
+        }
+      } else {
+        ai.surveys_without_risk++;
       }
       (sm.positives || []).forEach((it, i) => add(ai.positives, it, i));
       (sm.quick_actions || []).forEach((it, i) => add(ai.actions, it, i, { kind: "làm ngay" }));
       (sm.recommendations || []).forEach((it, i) => add(ai.actions, it, i, { kind: "dài hạn" }));
     }
   }
+  ai.surveys_without_analysis = Math.max(0, ai.surveys_total - ai.surveys_with_analysis);
+  ai.risk.high_risk_surveys.sort((a, b) => b.created - a.created);
   for (const k of ["issues", "leave", "positives", "actions"]) ai[k] = groupByTopic(ai[k]);
 
   return {
