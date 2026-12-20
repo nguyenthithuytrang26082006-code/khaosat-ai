@@ -517,6 +517,62 @@ async function route(request, env) {
   // ======================= Nguoi dung =======================
   if (!path.startsWith("/api/")) throw new HttpError(404, "Không tìm thấy.");
   const user = await requireUser(request, env);
+  if (path === "/api/me/delete-info" && method === "GET") {
+    const canDelete = !user.is_hr && !user.is_admin;
+    const row = await db.prepare(
+      "SELECT COUNT(*) AS n FROM surveys WHERE owner_id = ?"
+    ).bind(user.id).first();
+    return json({ can_delete: canDelete, surveys: row?.n || 0 });
+  }
+
+  if (path === "/api/me/delete" && method === "POST") {
+    if (user.is_hr || user.is_admin) {
+      throw new HttpError(403, "Tài khoản HR và quản trị viên không được tự xóa.");
+    }
+
+    const b = await readJson(request);
+    if (String(b.confirm || "") !== "XOA") {
+      throw new HttpError(400, "Vui lòng nhập chính xác XOA để xác nhận.");
+    }
+
+    const account = await db.prepare(
+      "SELECT email, name, created, pass_hash FROM users WHERE id = ?"
+    ).bind(user.id).first();
+
+    if (!account) throw new HttpError(401, "Phiên đăng nhập không còn hợp lệ.");
+    if (!account.pass_hash || !await verifyPassword(String(b.password || ""), account.pass_hash)) {
+      throw new HttpError(400, "Mật khẩu không đúng.");
+    }
+
+    const deletedAt = now();
+    await db.batch([
+      db.prepare(
+        "INSERT INTO deleted_users (email, name, created, deleted_at) VALUES (?, ?, ?, ?)"
+      ).bind(account.email, account.name, account.created, deletedAt),
+
+      db.prepare("DELETE FROM responses WHERE survey_id IN (SELECT id FROM surveys WHERE owner_id = ?)").bind(user.id),
+      db.prepare("DELETE FROM analyses WHERE survey_id IN (SELECT id FROM surveys WHERE owner_id = ?)").bind(user.id),
+      db.prepare("DELETE FROM reports WHERE survey_id IN (SELECT id FROM surveys WHERE owner_id = ?)").bind(user.id),
+      db.prepare("DELETE FROM analysis_runs WHERE survey_id IN (SELECT id FROM surveys WHERE owner_id = ?) OR user_id = ?").bind(user.id, user.id),
+      db.prepare("DELETE FROM responses WHERE user_id = ?").bind(user.id),
+      db.prepare("DELETE FROM reports WHERE user_id = ?").bind(user.id),
+      db.prepare("DELETE FROM surveys WHERE owner_id = ?").bind(user.id),
+
+      db.prepare("DELETE FROM fb_letters WHERE user_id = ?").bind(user.id),
+      db.prepare("DELETE FROM fb_letters WHERE box_id IN (SELECT id FROM fb_boxes WHERE owner_id = ?)").bind(user.id),
+      db.prepare("DELETE FROM fb_analyses WHERE owner_id = ?").bind(user.id),
+      db.prepare("DELETE FROM fb_boxes WHERE owner_id = ?").bind(user.id),
+
+      db.prepare("DELETE FROM ai_usage WHERE user_id = ?").bind(user.id),
+      db.prepare("DELETE FROM email_tokens WHERE user_id = ?").bind(user.id),
+      db.prepare("DELETE FROM sessions WHERE user_id = ?").bind(user.id),
+      db.prepare("DELETE FROM users WHERE id = ?").bind(user.id),
+    ]);
+
+    return json({ ok: true }, 200, {
+      "Set-Cookie": sessionCookie(request, "", 0)
+    });
+  }
 
   if (path === "/api/my/quota" && method === "GET") return json(await quotaInfo(db, env, user));
 
@@ -562,7 +618,7 @@ async function route(request, env) {
               (SELECT COUNT(*) FROM responses r WHERE r.survey_id = s.id) AS n,
               ROW_NUMBER() OVER (PARTITION BY root_id ORDER BY created) AS version
        FROM surveys s WHERE owner_id = ? ORDER BY updated DESC`).bind(user.id).all();
-    return json(results.map(r => ({ ...withTaxo(r), anonymous: !!r.anonymous, hidden: !!r.hidden, rate: r.invited ? Math.min(100, Math.round(100 * r.n / r.invited)) : null })));
+    return json(results.map(r => ({ ...withTaxo(r), topic_active: isActiveTopic(r.topic), anonymous: !!r.anonymous, hidden: !!r.hidden, rate: r.invited ? Math.min(100, Math.round(100 * r.n / r.invited)) : null })));
   }
 
   if (path === "/api/my/answered" && method === "GET") {
@@ -727,6 +783,61 @@ async function route(request, env) {
     const [, id, action = ""] = m;
     const s = await mustLoad(db, id);
 
+    if (action === "send-email" && method === "POST") {
+      assertManage(user, s);
+
+      if (s.status !== "published") {
+        throw new HttpError(409, "Chỉ khảo sát đang mở mới gửi lời mời được.");
+      }
+
+      const b = await readJson(request);
+      const raw = Array.isArray(b.emails) ? b.emails : [b.emails ?? ""];
+      const emails = [...new Set(raw.flatMap(x => String(x).split(/[,;\r\n]+/))
+        .map(x => x.trim().toLowerCase()).filter(Boolean))];
+
+      if (!emails.length) throw new HttpError(400, "Vui lòng nhập email người nhận.");
+      if (emails.length > 20) throw new HttpError(400, "Tối đa 20 email mỗi lần.");
+
+      const invalid = emails.filter(e =>
+        e.length > 254 || !/^[^\s@,;]+@[^\s@,;]+\.[^\s@,;]+$/.test(e)
+      );
+      if (invalid.length) throw new HttpError(400, "Email không đúng định dạng.");
+
+      const link = `${new URL(request.url).origin}/s/${id}`;
+      const subject = `Mời tham gia khảo sát: ${s.title}`;
+      const results = [];
+
+      for (const email of emails) {
+        try {
+          await sendMail(env, request, {
+            to: email,
+            subject,
+            text: `Xin chào,
+
+Bạn được mời tham gia khảo sát "${s.title}" trên KhảoSát AI.
+
+Vui lòng truy cập đường dẫn sau để tham gia:
+${link}
+
+Cảm ơn bạn đã dành thời gian phản hồi.
+KhảoSát AI`
+          });
+          results.push({ email, ok: true });
+        } catch (error) {
+          results.push({ email, ok: false, error: error.message });
+        }
+      }
+
+      const sent = results.filter(x => x.ok).length;
+      return json({
+        ok: sent === emails.length,
+        sent,
+        failed: emails.length - sent,
+        results
+      });
+    }
+
+
     if (!action && method === "GET") {
       assertManage(user, s);
       const { results: versions } = await db.prepare(
@@ -739,10 +850,19 @@ async function route(request, env) {
         version: versions.find(v => v.id === id)?.version || 1, is_owner: isOwner(user, s), analysis: a ? JSON.parse(a.data) : null });
     }
 
+    if (action === "rename" && method === "POST") {
+      assertManage(user, s);
+      const b = await readJson(request);
+      const title = String(b.title || "").trim().slice(0, 200);
+      if (!title) throw new HttpError(400, "Tên khảo sát không được để trống.");
+      await db.prepare("UPDATE surveys SET title = ?, updated = ? WHERE id = ?")
+        .bind(title, now(), id).run();
+      return json({ ok: true, title });
+    }
     if (!action && method === "PUT") {
       assertOwner(user, s);
       if (s.status !== "draft") throw new HttpError(409, "Khảo sát đã đăng không thể sửa. Hãy dùng \"Sửa nội dung\" để tạo phiên bản mới.");
-      const meta = validateMeta(await readJson(request));
+      const meta = validateMeta(await readJson(request), s.starts_at);
       if ("topic" in meta && meta.topic !== s.topic && !isActiveTopic(meta.topic)) meta.topic = s.topic; // khong chuyen sang chu de da an
       // Ban nhap doi chu de -> doi tien to ma (chua ai dung ma nay). Ma khong doi khi sua ten; khong doi sau khi dang.
       if ("topic" in meta && meta.topic !== s.topic && !s.parent_id) {
@@ -846,8 +966,18 @@ async function route(request, env) {
 
     if (method === "POST" && action === "delete") {
       assertManage(user, s);
+
+      const body = await readJson(request);
+      const responseCount = await countResponses(db, id);
+
+      if (responseCount > 0 && body.confirm_delete_responses !== true) {
+        throw new HttpError(409, "Khảo sát đã có phản hồi. Cần xác nhận rõ ràng trước khi xóa.");
+      }
+
       await db.batch([
-        ...["responses", "analyses", "reports", "analysis_runs"].map(t => db.prepare(`DELETE FROM ${t} WHERE survey_id = ?`).bind(id)),
+        ...["responses", "analyses", "reports", "analysis_runs"].map(t =>
+          db.prepare(`DELETE FROM ${t} WHERE survey_id = ?`).bind(id)
+        ),
         db.prepare("UPDATE surveys SET successor_id = NULL WHERE successor_id = ?").bind(id),
         db.prepare("UPDATE surveys SET parent_id = NULL WHERE parent_id = ?").bind(id),
         db.prepare("DELETE FROM surveys WHERE id = ?").bind(id),
@@ -1022,6 +1152,16 @@ async function route(request, env) {
         defaults: { gen: defaultQuota(env, "gen"), ana: defaultQuota(env, "ana", true), ana_user: defaultQuota(env, "ana", false) } });
     }
 
+    if (path === "/api/admin/deleted-users" && method === "GET") {
+      const q = String(url.searchParams.get("q") || "").trim().toLowerCase();
+      const { results } = await db.prepare(
+        `SELECT email, name, created, deleted_at
+         FROM deleted_users
+         WHERE ? = '' OR LOWER(email) LIKE ? OR LOWER(name) LIKE ?
+         ORDER BY deleted_at DESC LIMIT 300`
+      ).bind(q, `%${q}%`, `%${q}%`).all();
+      return json(results);
+    }
     if (path === "/api/admin/users" && method === "GET") {
       const terms = likeTerms(url.searchParams.get("q") || "");
       const where = terms.map(() => "(LOWER(u.email) LIKE ? ESCAPE '\\' OR LOWER(u.name) LIKE ? ESCAPE '\\')");

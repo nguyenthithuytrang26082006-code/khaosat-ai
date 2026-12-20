@@ -71,7 +71,11 @@ export const SCHEMA = [
      sort INTEGER NOT NULL DEFAULT 0, active INTEGER NOT NULL DEFAULT 1, builtin INTEGER NOT NULL DEFAULT 0,
      UNIQUE (field_key, code))`,
   `CREATE TABLE IF NOT EXISTS code_counters (prefix TEXT PRIMARY KEY, n INTEGER NOT NULL)`,
-  `CREATE TABLE IF NOT EXISTS hits (key TEXT NOT NULL, ts INTEGER NOT NULL)`,
+  `CREATE TABLE IF NOT EXISTS deleted_users (
+     email TEXT NOT NULL,
+     name TEXT NOT NULL,
+     created INTEGER NOT NULL,
+     deleted_at INTEGER NOT NULL)`,  `CREATE TABLE IF NOT EXISTS hits (key TEXT NOT NULL, ts INTEGER NOT NULL)`,
   `CREATE INDEX IF NOT EXISTS idx_hits ON hits (key, ts)`,
   `CREATE TABLE IF NOT EXISTS kv (key TEXT PRIMARY KEY, value TEXT NOT NULL)`,
   // ---- Hop thu gop y: HR tao hop thu (moi phong ban 1 hop), nhan vien gui thu an danh ----

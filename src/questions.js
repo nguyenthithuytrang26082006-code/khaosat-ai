@@ -138,7 +138,7 @@ export function dayToTs(v, label = "Ngày") {
   return Math.floor(t / 1000);
 }
 
-export function validateMeta(b) {
+export function validateMeta(b, existingStartsAt = null) {
   const out = {};
   if ("title" in b) out.title = str(b.title, LIMITS.title);
   if ("description" in b) out.description = String(b.description ?? "").trim().slice(0, LIMITS.description);
@@ -150,7 +150,14 @@ export function validateMeta(b) {
   if ("decision" in b) out.decision = str(b.decision, 500);
   if ("audience" in b) out.audience = str(b.audience, 200);
   if ("department" in b) out.department = str(b.department, 100);
-  if ("starts_at" in b) out.starts_at = dayToTs(b.starts_at, "Ngày bắt đầu");
+  if ("starts_at" in b) {
+    out.starts_at = dayToTs(b.starts_at, "Ngày bắt đầu");
+    const todayVN = new Date(Date.now() + 7 * 60 * 60 * 1000).toISOString().slice(0, 10);
+    const todayStart = Math.floor(Date.parse(`${todayVN}T00:00:00+07:00`) / 1000);
+    if (out.starts_at !== null && out.starts_at < todayStart && out.starts_at !== existingStartsAt) {
+      throw new HttpError(400, "Ngày bắt đầu không được ở trong quá khứ.");
+    }
+  }
   if ("invited" in b) {
     const n = b.invited === null || b.invited === "" ? null : Number(b.invited);
     if (n !== null && (!Number.isInteger(n) || n < 1 || n > 1000000)) throw new HttpError(400, "Số người được mời phải là số nguyên từ 1 đến 1.000.000.");

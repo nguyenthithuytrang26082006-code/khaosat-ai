@@ -1,4 +1,4 @@
-// Thu vien mau khao sat nhan su (giu chan nhan vien). Mau viet san trong code, khong ton luot AI.
+﻿// Thu vien mau khao sat nhan su (giu chan nhan vien). Mau viet san trong code, khong ton luot AI.
 // Moi mau: mac dinh an danh + co cau phan nhom (phong ban, tham nien, cap bac) de so sanh theo nhom.
 
 const DEPT = ["Kinh doanh / Bán hàng", "Marketing", "Kỹ thuật / Công nghệ", "Sản xuất / Vận hành", "Hành chính / Nhân sự / Kế toán", "Khác"];
@@ -386,7 +386,20 @@ function build(t) {
   });
 }
 
-export const TEMPLATES = Object.fromEntries(LIST.map(t => [t.key, {
-  key: t.key, topic: t.topic, title: t.title, description: t.description,
-  questions: build(t), count: t.questions.length, minutes: minutesOf(t.questions),
-}]));
+const TOPIC_META = {
+  hai_long: ["HR-SAT", "Employee Satisfaction"],
+  moi_truong: ["HR-WEN", "Work Environment & Relationships"],
+  gan_ket: ["HR-COM", "Organizational Commitment"],
+  phat_trien: ["HR-CAR", "Career Development"],
+  luong_thuong: ["HR-COB", "Compensation & Benefits"],
+  can_bang: ["HR-WLB", "Work-Life Balance"],
+  nghi_viec: ["HR-RET", "Turnover Intention & Employee Retention"],
+};
+export const TEMPLATES = Object.fromEntries(LIST.map(t => {
+    const [topic_code, topic_en] = TOPIC_META[t.topic] || ["HR-OTH", "Other"];
+  return [t.key, {
+    key: t.key, topic: t.topic, topic_code, topic_en,
+    title: t.title, description: t.description,
+    questions: build(t), count: t.questions.length, minutes: minutesOf(t.questions),
+  }];
+}));

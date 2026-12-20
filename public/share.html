@@ -1,4 +1,4 @@
-﻿<!doctype html>
+<!doctype html>
 <html lang="vi">
 <head>
 <meta charset="utf-8">
@@ -137,7 +137,7 @@ $("btnSendInvite").onclick = async () => {
   if (!emails.length) { $("inviteErr").textContent = "H├úy nhß║¡p ├¡t nhß║Ñt mß╗Öt ─æß╗ïa chß╗ë email."; return; }
   if (emails.length > 20) { $("inviteErr").textContent = "Mß╗ùi lß║ºn chß╗ë gß╗¡i tß╗æi ─æa 20 ─æß╗ïa chß╗ë email."; return; }
   const invalid = emails.filter(e => !/^[^\s@,;]+@[^\s@,;]+\.[^\s@,;]+$/.test(e));
-  if (invalid.length) { $("inviteErr").textContent = `Email kh├┤ng hß╗úp lß╗ç: ${invalid.slice(0, 3).join(", ")}`; return; }
+  if (invalid.length) { $("inviteErr").textContent = `Email kh\u00f4ng h\u1ee3p l\u1ec7: ${invalid.slice(0, 3).join(", ")}`; return; }
   // Hien thi danh sach nguoi nhan de xac nhan truoc khi gui
   const shown = emails.slice(0, 20).map(e => "ΓÇó " + e).join("\n");
   if (!confirm(`Gß╗¡i lß╗¥i mß╗¥i tham gia khß║úo s├ít tß╗¢i ${emails.length} ─æß╗ïa chß╗ë sau?\n\n${shown}\n\nMß╗ùi ─æß╗ïa chß╗ë chß╗ë nhß║¡n mß╗Öt email.`)) return;

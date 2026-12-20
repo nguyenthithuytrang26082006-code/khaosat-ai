@@ -39,7 +39,7 @@ export async function buildDashboard(db, user, p) {
 
   // Pham vi: chi khao sat cua minh (admin: tat ca). Ban nhap khong co du lieu nen bo qua.
   const where = ["s.status <> 'draft'"], args = [];
-  if (!user.is_admin) { where.push("s.owner_id = ?"); args.push(user.id); }
+  if (!user.is_admin && !user.is_hr) { where.push("s.owner_id = ?"); args.push(user.id); }
   if (topic) { where.push("s.topic = ?"); args.push(topic); }
   else if (field) { const ts = FIELDS[field].topics; where.push(`s.topic IN (${ts.map(() => "?").join(",") || "''"})`); args.push(...ts); }
   if (audience) { where.push("s.audience = ?"); args.push(audience); }
