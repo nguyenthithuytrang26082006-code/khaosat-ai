@@ -197,7 +197,7 @@ assert.match(alice.text(".ab"), /Alice Nguyễn/);
 assert.ok(!alice.text(".ab").includes("Quản trị"), "người thường không thấy menu Quản trị");
 assert.ok(alice.$(".sd .si2.on")?.textContent.includes("Khảo sát của tôi"), "thanh bên");
 await alice.open("/create?mode=tpl");
-await alice.waitFor(() => alice.d.querySelectorAll("#tplList .mcard").length === 20, "20 mẫu nhân sự");
+await alice.waitFor(() => alice.d.querySelectorAll("#tplList .mcard").length === 30, "30 mẫu nhân sự");
 alice.type("#tq", "exit survey");
 await alice.waitFor(() => alice.d.querySelectorAll("#tplList .mcard").length === 1, "tìm mẫu không dấu");
 alice.click('#tplList [data-a="preview"]');
@@ -216,7 +216,7 @@ await alice.open("/create");
 alice.click("#mScratch");
 await alice.waitFor(() => db("SELECT COUNT(*) AS n FROM surveys").n === 3, "tạo từ đầu");
 const sid = db("SELECT id FROM surveys WHERE questions = '[]'").id;
-ok("tạo khảo sát: thư viện 20 mẫu (tìm, xem trước, dùng mẫu), từ ý tưởng bằng AI, từ đầu; thanh bên");
+ok("tạo khảo sát: thư viện 30 mẫu (tìm, xem trước, dùng mẫu), từ ý tưởng bằng AI, từ đầu; thanh bên");
 
 // Trinh soan: AI goi y + sua cau hoi + tu dong luu + dang
 await alice.open(`/edit?id=${sid}`);
@@ -257,19 +257,51 @@ await alice.waitFor(() => db("SELECT closes_at FROM surveys WHERE id = ?", sid).
 await alice.waitFor(() => alice.text("#dlState").includes("còn 3 ngày"), "hiện thời gian còn lại");
 ok("chia sẻ: link, mã QR tải về được, thông báo vừa đăng, đặt hạn chót tự đóng");
 
-// Tim kiem cong khai
-await guest.open("/");
-await guest.waitFor(() => guest.d.querySelectorAll(".scard").length === 1, "thấy khảo sát trên trang chủ");
-guest.type("#q", "cang tin"); guest.submit("#searchForm");
-await guest.waitFor(() => guest.d.querySelectorAll(".scard").length === 1 && guest.text(".scard h4").includes("căng tin"), "tìm không dấu");
-guest.click('.chip[data-t="can_bang"]');
-await guest.waitFor(() => !guest.$("#empty").classList.contains("hidden"), "lọc chủ đề khác → rỗng");
-guest.click('.chip[data-t="gan_ket"]');
-await guest.waitFor(() => guest.d.querySelectorAll(".scard").length === 1, "lọc đúng chủ đề nhân sự");
-ok("trang chủ: hiện khảo sát công khai, tìm không dấu, lọc chủ đề nhân sự");
+// Gui link khao sat qua email (trang chia se)
+assert.ok(!alice.$("#emailInviteCard").classList.contains("hidden"), "khung gửi email hiện với chủ khảo sát đang mở");
+const outBefore = env.MAIL_OUTBOX.length;
+alice.type("#inviteEmails", "sai-dinh-dang");
+alice.click("#btnSendInvite");
+await alice.waitFor(() => alice.text("#inviteErr").includes("không hợp lệ"), "báo email sai định dạng");
+assert.equal(env.MAIL_OUTBOX.length, outBefore, "email sai định dạng: không gửi gì");
+alice.type("#inviteEmails", "Ngoc@Corp.vn; nam.rs@corp.vn\nngoc@corp.vn");
+assert.match(alice.text("#inviteCount"), /^2 /, "đếm email duy nhất (không phân biệt hoa thường)");
+alice.click("#btnSendInvite");
+await alice.waitFor(() => alice.text("#inviteResult").includes("2/2"), "gửi thành công 2/2 email");
+assert.deepEqual(env.MAIL_OUTBOX.slice(outBefore).map(m => m.to).sort(), ["nam.rs@corp.vn", "ngoc@corp.vn"], "mỗi người nhận đúng một email");
+assert.ok(env.MAIL_OUTBOX.slice(outBefore).every(m => m.text.includes(`/s/${sid}`)), "link khảo sát đúng");
+assert.equal(alice.$("#inviteEmails").value, "", "gửi hết thành công thì xóa ô nhập");
+ok("chia sẻ qua email: kiểm tra định dạng, loại trùng, xác nhận danh sách, gửi đúng link, báo kết quả");
 
-// Khao sat moi mac dinh bat buoc dang nhap: khach thay loi moi dang nhap / dang ky
-await guest.open(`/s/${sid}`);
+// Trang chu: thu vien mau (mac dinh moi chu de 1 mau; go tu khoa thi loc, khong can go dau)
+await alice.open("/create?mode=tpl");
+await alice.waitFor(() => alice.d.querySelectorAll("#tplList .mcard").length >= 5, "thư viện mẫu hiển thị");
+
+const allChip = alice.d.querySelector("#tTopics .chip");
+assert.ok(allChip, "có bộ lọc chủ đề");
+assert.equal(+(allChip.textContent.match(/\((\d+)\)/) || [])[1], 30, "tổng số mẫu: 30");
+
+const noAcc = (t) => t.normalize("NFD").replace(/[\u0300-\u036f]/g, "").replace(/đ/g, "d").toLowerCase();
+
+alice.type("#tq", "luong");
+await alice.waitFor(() => {
+  const cards = [...alice.d.querySelectorAll("#tplList .mcard")];
+  return cards.length >= 1 && cards.every(x => noAcc(x.textContent).includes("luong"));
+}, "tìm mẫu không dấu");
+
+alice.type("#tq", "zzzkhongco");
+await alice.waitFor(() => !alice.$("#tplEmpty").classList.contains("hidden"), "không có mẫu phù hợp → báo rỗng");
+
+alice.type("#tq", "");
+const tchip = alice.d.querySelectorAll("#tTopics .chip")[1];
+assert.ok(tchip, "có chủ đề để lọc");
+alice.click(tchip);
+await alice.waitFor(() => {
+  const n = alice.d.querySelectorAll("#tplList .mcard").length;
+  return n > 0 && n < 30;
+}, "lọc thư viện theo chủ đề");
+
+ok("thư viện mẫu: 30 mẫu, tìm không dấu, báo rỗng, lọc chủ đề");await guest.open(`/s/${sid}`);
 await guest.waitFor(() => !guest.$("#message").classList.contains("hidden"), "khách thấy yêu cầu đăng nhập");
 assert.match(guest.text("#message"), /yêu cầu đăng nhập/);
 assert.ok(guest.$('#msgActions a[href^="/login?next="]') && guest.$('#msgActions a[href^="/register?next="]'), "nút đăng nhập / đăng ký");
@@ -386,6 +418,32 @@ assert.equal(alice.d.querySelectorAll("#list .item").length, 2, "lọc nháp");
 alice.$("#fStatus").value = ""; alice.type("#fText", "nghi viec");
 assert.equal(alice.d.querySelectorAll("#list .item").length, 1, "tìm không dấu");
 ok("khảo sát của tôi: lọc theo trạng thái, tìm không dấu");
+
+// Quan ly khao sat: phat hien trung, loc theo tinh trang quan ly, doi ten
+const mkTpl = async () => (await (await alice.request("/api/surveys", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ template: "yeu_to_gan_ket" }) })).json()).id;
+const dupA = await mkTpl(), dupB = await mkTpl();
+await alice.open("/dashboard");
+await alice.waitFor(() => alice.d.querySelectorAll("#list .item").length === 6, "6 khảo sát (gồm 2 khảo sát cùng mẫu)");
+const flagged = () => [...alice.d.querySelectorAll("#list .item")].filter(el => el.textContent.includes("Có thể trùng")).map(el => el.dataset.id).sort();
+const flag1 = flagged();
+assert.ok(flag1.includes(dupA) && flag1.includes(dupB), "đánh dấu 2 khảo sát cùng mẫu là có khả năng trùng");
+const textOf = (id) => alice.$(`#list .item[data-id="${id}"]`).textContent;
+const exitId = db("SELECT id FROM surveys WHERE title LIKE 'Khảo sát nghỉ việc%' AND owner_id = (SELECT id FROM users WHERE email = 'alice@test.vn')").id;
+assert.ok(!flag1.includes(exitId), "khảo sát tên khác không bị đánh dấu");
+// 'Khao sat can tin (AI)': 1 ban nhap rieng cung ten voi khao sat da co (v1 + v2) -> bi danh dau; v1/v2 cung mot khao sat khong tu danh dau nhau
+assert.equal(flag1.length, 5, "5 khảo sát bị đánh dấu: 2 khảo sát cùng mẫu + 3 khảo sát 'căng tin' (1 bản nháp riêng cùng tên + v1, v2)");
+alice.$("#fManage").value = "duplicates"; alice.$("#fManage").dispatchEvent(new alice.w.Event("change"));
+assert.equal(alice.d.querySelectorAll("#list .item").length, 5, "lọc 'Có khả năng trùng'");
+alice.w.prompt = () => "  Gắn kết nhân viên — phòng Kinh doanh  ";
+alice.click(`#list [data-rename="${dupB}"]`);
+await alice.waitFor(() => db("SELECT title FROM surveys WHERE id = ?", dupB).title === "Gắn kết nhân viên — phòng Kinh doanh", "đổi tên khảo sát");
+await alice.waitFor(() => alice.d.querySelectorAll("#list .item").length === 3, "đổi tên xong: chỉ còn 3 khảo sát 'căng tin' bị đánh dấu");
+assert.ok(!flagged().includes(dupA) && !flagged().includes(dupB), "đổi tên giải quyết trùng, không xóa gì");
+alice.$("#fManage").value = "inactive"; alice.$("#fManage").dispatchEvent(new alice.w.Event("change"));
+assert.equal(alice.d.querySelectorAll("#list .item").length, 0, "không có khảo sát thuộc chủ đề đã ẩn");
+alice.$("#fManage").value = "";
+for (const id of [dupA, dupB]) await alice.request(`/api/surveys/${id}/delete`, { method: "POST", headers: { "content-type": "application/json" }, body: "{}" });
+ok("quản lý khảo sát: đánh dấu khảo sát có khả năng trùng (không tự xóa), lọc theo tình trạng quản lý, đổi tên");
 
 // Bao cao + admin
 await bob.open(`/s/${v2}`);
@@ -526,8 +584,8 @@ ok("admin: xem hộp thư của người dùng, thống kê thư góp ý");
 
 // Dang xuat
 await alice.open("/dashboard");
-await alice.waitFor(() => alice.$("#navLogout"), "nút đăng xuất");
-alice.click("#navLogout");
+await alice.waitFor(() => alice.$(".navLogout"), "nút đăng xuất");
+alice.click(".navLogout");
 await alice.waitFor(() => !alice.jar.ks_sess, "đăng xuất");
 ok("đăng xuất");
 

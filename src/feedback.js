@@ -352,9 +352,18 @@ export async function handleFeedback({ request, env, url, path, method, db, cfg,
   // Chi tai khoan HR (hoac admin) moi tao hop thu. Nguoi bi go quyen HR van quan ly duoc hop thu da tao.
   const NOT_HR = "Chỉ tài khoản HR mới tạo được hộp thư góp ý. Hãy liên hệ quản trị viên để được cấp quyền.";
   const hasBoxes = async () => !!await db.prepare("SELECT 1 FROM fb_boxes WHERE owner_id = ?").bind(ownerId).first();
-  if (!user.is_hr && !await hasBoxes()) throw Object.assign(new HttpError(403, NOT_HR), { code: "not_hr" });
+  if (!user.is_admin && !user.is_hr && !await hasBoxes()) throw Object.assign(new HttpError(403, NOT_HR), { code: "not_hr" });
 
   if (path === "/api/fb/boxes" && method === "GET") {
+    if (user.is_admin && !(o > 0)) {
+      const { results } = await db.prepare(
+        `SELECT b.id, b.name, b.description, b.status, b.created,
+                (SELECT COUNT(*) FROM fb_letters l WHERE l.box_id = b.id AND l.hidden = 0) AS n,
+                (SELECT COUNT(*) FROM fb_letters l WHERE l.box_id = b.id AND l.hidden = 0 AND l.status = 'new') AS n_new
+         FROM fb_boxes b ORDER BY b.created`).all();
+      return json({ hub: "", title: "", boxes: results, topics: FB_TOPICS, sat_labels: SAT_LABELS,
+        is_own: false, can_create: false });
+    }
     const hub = await ensureHub(db, ownerId);
     const { results } = await db.prepare(
       `SELECT b.id, b.name, b.description, b.status, b.created,
@@ -366,7 +375,7 @@ export async function handleFeedback({ request, env, url, path, method, db, cfg,
   }
 
   if (path === "/api/fb/boxes" && method === "POST") {
-    if (!user.is_hr) throw new HttpError(403, NOT_HR);
+    if (!user.is_hr || user.is_admin) throw new HttpError(403, NOT_HR);
     const b = await readJson(request);
     const name = clean(b.name, 80).replace(/\s+/g, " "), description = clean(b.description, 300);
     if (name.length < 2) throw new HttpError(400, "Tên hộp thư cần ít nhất 2 ký tự (vd. tên phòng ban).");
@@ -390,6 +399,7 @@ export async function handleFeedback({ request, env, url, path, method, db, cfg,
   m = /^\/api\/fb\/boxes\/([a-f0-9]{10})(\/delete)?$/.exec(path);
   if (m && method === "POST") {
     const box = await ownBox(db, user, m[1]);
+    if (user.is_admin) throw new HttpError(403, "Admin chỉ có quyền xem hộp thư.");
     if (m[2]) {
       await db.batch([
         db.prepare("DELETE FROM fb_letters WHERE box_id = ?").bind(box.id),
@@ -413,7 +423,7 @@ export async function handleFeedback({ request, env, url, path, method, db, cfg,
 
   if (path === "/api/fb/letters" && method === "GET") {
     const p = url.searchParams;
-    const where = ["b.owner_id = ?"], params = [ownerId];
+    const where = user.is_admin && !(o > 0) ? ["1=1"] : ["b.owner_id = ?"], params = user.is_admin && !(o > 0) ? [] : [ownerId];
     where.push(p.get("hidden") === "1" ? "l.hidden = 1" : "l.hidden = 0");
     if (p.get("box")) { await ownBox(db, user, p.get("box")); where.push("l.box_id = ?"); params.push(p.get("box")); }
     if (FB_TOPICS[p.get("topic")]) { where.push(`${TOPIC_SQL} = ?`); params.push(p.get("topic")); }
@@ -433,6 +443,7 @@ export async function handleFeedback({ request, env, url, path, method, db, cfg,
 
   m = /^\/api\/fb\/letters\/(\d+)$/.exec(path);
   if (m && method === "POST") {
+    if (user.is_admin) throw new HttpError(403, "Admin chỉ có quyền xem thư góp ý.");
     const l = await db.prepare("SELECT l.id, l.box_id, b.owner_id FROM fb_letters l JOIN fb_boxes b ON b.id = l.box_id WHERE l.id = ?")
       .bind(+m[1]).first();
     if (!l || (l.owner_id !== user.id && !user.is_admin)) throw new HttpError(404, "Không tìm thấy thư góp ý.");
@@ -460,6 +471,7 @@ export async function handleFeedback({ request, env, url, path, method, db, cfg,
   }
 
   if (path === "/api/fb/analysis" && method === "GET") {
+    if (user.is_admin) throw new HttpError(403, "Admin không có quyền xem bản phân tích AI.");
     const row = await db.prepare("SELECT data FROM fb_analyses WHERE owner_id = ? AND scope = ? AND period = ?")
       .bind(ownerId, url.searchParams.get("scope") || "all", url.searchParams.get("period") || "30").first();
     return json({ analysis: row ? JSON.parse(row.data) : null });
@@ -467,6 +479,7 @@ export async function handleFeedback({ request, env, url, path, method, db, cfg,
 
   m = /^\/api\/fb\/analyze\/(start|score|summary)$/.exec(path);
   if (m && method === "POST") {
+    if (user.is_admin) throw new HttpError(403, "Admin chỉ có quyền xem thư góp ý, không được phân tích AI.");
     const b = await readJson(request);
     const scope = String(b.scope || "all"), period = String(b.period || "30");
     const sc = await resolveScope(db, ownerId, scope, period);

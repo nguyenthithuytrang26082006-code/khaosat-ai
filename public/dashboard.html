@@ -23,6 +23,10 @@
       <option value="published">Trạng thái: Đang mở</option><option value="closed">Trạng thái: Đã đóng</option>
       <option value="archived">Trạng thái: Đã lưu trữ</option><option value="all">Trạng thái: Tất cả, gồm lưu trữ</option>
     </select>
+    <select id="fManage" aria-label="Lọc khảo sát trùng">
+      <option value="">Quản lý: Tất cả</option>
+      <option value="duplicates">Có khả năng trùng</option><option value="inactive">Chủ đề đã ẩn</option>
+    </select>
     <select id="fTopic" aria-label="Chủ đề"><option value="">Chủ đề: Tất cả</option></select>
     <select id="fTime" aria-label="Thời gian tạo">
       <option value="">Thời gian: Tất cả</option><option value="7">7 ngày qua</option><option value="30">30 ngày qua</option>
@@ -49,9 +53,24 @@ let ITEMS = [];
 const norm = (t) => String(t || "").normalize("NFD").replace(/[̀-ͯ]/g, "").replace(/đ/g, "d").toLowerCase();
 
 function render() {
-  const q = norm($("fText").value.trim()), st = $("fStatus").value, tp = $("fTopic").value, days = +$("fTime").value, sort = $("fSort").value;
+  const manage = $("fManage").value;
+  const titleRoots = new Map();
+
+  for (const s of ITEMS) {
+    const title = norm(s.title).replace(/\s+/g, " ").trim();
+    if (!title) continue;
+    if (!titleRoots.has(title)) titleRoots.set(title, new Set());
+    titleRoots.get(title).add(s.root_id || s.id);
+  }
+
+  const duplicateIds = new Set(
+    ITEMS.filter(s => {
+      const title = norm(s.title).replace(/\s+/g, " ").trim();
+      return title && (titleRoots.get(title)?.size || 0) > 1;
+    }).map(s => s.id)
+  );  const q = norm($("fText").value.trim()), st = $("fStatus").value, tp = $("fTopic").value, days = +$("fTime").value, sort = $("fSort").value;
   const since = days ? Date.now() / 1000 - days * 86400 : 0;
-  const list = ITEMS.filter(s => (st === "all" || (st ? s.status === st : s.status !== "archived")) && (!tp || s.topic === tp) && (!since || s.created >= since)
+  const list = ITEMS.filter(s => (manage !== "duplicates" || duplicateIds.has(s.id)) && (manage !== "inactive" || s.topic_active === false) && (st === "all" || (st ? s.status === st : s.status !== "archived")) && (!tp || s.topic === tp) && (!since || s.created >= since)
     && (!q || norm(`${s.title} ${s.code || ""}`).includes(q)))
     .sort((a, b) => sort === "created" ? b.created - a.created : sort === "created_asc" ? a.created - b.created
       : sort === "code" ? String(a.code).localeCompare(String(b.code)) : b.updated - a.updated);
@@ -63,7 +82,7 @@ function render() {
     const main = draft ? `/edit?id=${s.id}` : `/results?id=${s.id}`;
     return `<div class="item" data-id="${s.id}">
       <div style="flex:1;min-width:240px">
-        <div class="row" style="gap:.4rem">${s.code ? `<span class="badge code" title="Mã khảo sát">${esc(s.code)}</span>` : ""}${statusBadge(s.status)}<a class="tt" href="${main}">${esc(s.title || "(Chưa có tiêu đề)")}</a></div>
+        <div class="row" style="gap:.4rem">${s.code ? `<span class="badge code" title="Mã khảo sát">${esc(s.code)}</span>` : ""}${statusBadge(s.status)}${duplicateIds.has(s.id) ? '<span class="badge" title="Tên khảo sát trùng với khảo sát khác">Có thể trùng</span>' : ""}<a class="tt" href="${main}">${esc(s.title || "(Chưa có tiêu đề)")}</a></div>
         ${s.status === "published" ? `<div class="url"><span>${esc(link)}</span><button class="ghost small" data-copy="${esc(link)}">Sao chép URL</button></div>` : ""}
         <div class="muted">${s.field_label ? esc(s.field_label) + " › " : ""}${esc(s.topic_label)}${s.audience ? ` · Đối tượng: ${esc(s.audience)}` : ""}${s.department ? ` · ${esc(s.department)}` : ""} · ${s.visibility === "public" ? "Công khai" : "Chỉ ai có link"}${s.anonymous ? " · Ẩn danh" : ""}${s.version > 1 ? ` · Phiên bản ${s.version}` : ""}
           ${s.status === "published" && s.closes_at ? ` · <span title="Tự đóng lúc ${fmtDate(s.closes_at)}">⏰ ${fmtLeft(s.closes_at)}</span>` : ""}
@@ -76,7 +95,7 @@ function render() {
         <details class="mn2"><summary aria-label="Thêm">⋯</summary><div>
           ${draft ? `<a href="/edit?id=${s.id}">Sửa</a><a href="/s/${s.id}" target="_blank" rel="noopener">Xem trước</a>`
             : `<a href="/share?id=${s.id}">Chia sẻ, mã QR</a><a href="/s/${s.id}" target="_blank" rel="noopener">Mở trang trả lời</a><a href="/api/surveys/${s.id}/export">Xuất CSV</a>${s.status === "archived" ? `<button data-arch="un" data-id="${s.id}">Bỏ lưu trữ</button>` : `<button data-arch="on" data-id="${s.id}">Lưu trữ</button>`}`}
-          <button class="x" data-del="${s.id}">Xóa</button></div></details>
+          <button data-rename="${s.id}">Đổi tên</button><button class="x" data-del="${s.id}">Xóa</button></div></details>
       </div></div>`;
   }).join("");
 }
@@ -100,7 +119,7 @@ function render() {
       } catch (err) { $("err").textContent = err.message; }
     });
   };
-  $("fStatus").onchange = $("fTopic").onchange = $("fTime").onchange = $("fSort").onchange = render;
+  $("fStatus").onchange = $("fManage").onchange = $("fTopic").onchange = $("fTime").onchange = $("fSort").onchange = render;
   $("list").onclick = async (e) => {
     const c = e.target.closest("[data-copy]");
     if (c) return copyText(c, c.dataset.copy);
@@ -110,6 +129,22 @@ function render() {
       if (!un && !confirm(`Lưu trữ "${s.title}"? Khảo sát sẽ ngừng nhận trả lời và ẩn khỏi trang chủ, nhưng toàn bộ phản hồi được giữ lại. Có thể bỏ lưu trữ bất cứ lúc nào.`)) return;
       try { await api(`/api/surveys/${s.id}/${un ? "unarchive" : "archive"}`, {}); s.status = un ? "closed" : "archived"; render(); }
       catch (err) { $("err").textContent = err.message; }
+      return;
+    }
+    const rn = e.target.closest("[data-rename]");
+    if (rn) {
+      const item = ITEMS.find(x => x.id === rn.dataset.rename);
+      if (!item) return;
+      const title = prompt("Nhập tên khảo sát mới:", item.title || "");
+      if (title === null) return;
+      if (!title.trim()) { $("err").textContent = "Tên khảo sát không được để trống."; return; }
+      try {
+        const result = await api(`/api/surveys/${item.id}/rename`, { title: title.trim() });
+        item.title = result.title || title.trim();
+        item.updated = Date.now() / 1000;
+        $("err").textContent = "";
+        render();
+      } catch (err) { $("err").textContent = err.message; }
       return;
     }
     const b = e.target.closest("[data-del]"); if (!b) return;

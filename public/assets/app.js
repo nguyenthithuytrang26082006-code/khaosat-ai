@@ -128,7 +128,7 @@ async function initPage({ active = "", requireLogin = false, requireAdmin = fals
         <div class="dd" id="userMenu"><span class="avt" tabindex="0" title="${esc(ME.name)}">${avatar(ME)}</span>
           <div class="dm2"><div class="who"><b>${esc(ME.name)}</b><span>${esc(ME.email)}</span></div>
             <a href="/dashboard">Khảo sát của tôi</a><a href="/overview">Dashboard tổng quan</a><a href="/analyze">Phân tích kết quả</a><a href="/answered">Khảo sát đã trả lời</a>${ME.can_feedback ? '<a href="/feedback">Hộp thư góp ý</a>' : ""}<a href="/my-feedback">Thư góp ý tôi đã gửi</a><a href="/account">Tài khoản, đổi mật khẩu</a>${ME.is_admin ? '<a href="/admin">Quản trị hệ thống</a>' : ""}
-            <button id="navLogout">Đăng xuất</button></div></div>`
+           <button id="navLogout" class="navLogout">Đăng xuất</button></div></div>`
         : `<a class="lk" href="/login?next=${here}">Đăng nhập</a><a class="btn small" href="/register?next=${here}">Đăng ký miễn phí</a>`}
       ${ME || active === "search" ? `<button class="navtog" id="navTog" aria-label="Mở menu">☰</button>` : ""}
     </div>`;

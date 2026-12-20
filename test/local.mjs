@@ -1,4 +1,4 @@
-// Kiem thu tren may, khong can Cloudflare: gia lap D1 bang node:sqlite va goi thang router.
+﻿// Kiem thu tren may, khong can Cloudflare: gia lap D1 bang node:sqlite va goi thang router.
 //   node test/local.mjs          -> Groq gia lap: phan quyen, vong doi khao sat, tra loi, AI, admin
 //   node test/local.mjs --real   -> Groq that (doc GROQ_API_KEY tu ../.env): 10 cau x 30 nguoi
 import { DatabaseSync } from "node:sqlite";
@@ -423,9 +423,20 @@ async function mainTests() {
 
   // ---------- Mau nhan su ----------
   const tpls = (await anon.get("/api/templates")).data;
-  assert.equal(tpls.length, 20, "20 mẫu nhân sự");
+  assert.equal(tpls.length, 30, "30 mẫu nhân sự");
+  // 7 chu de chinh theo bang ma chu de (SAT, WEN, COM, CAR, COB, WLB, RET): moi chu de co mau, ma va ten tieng Anh dung
+  const MAIN7 = { hai_long: ["HR-SAT", "Employee Satisfaction"], moi_truong: ["HR-WEN", "Work Environment & Relationships"],
+    gan_ket: ["HR-COM", "Organizational Commitment"], phat_trien: ["HR-CAR", "Career Development"],
+    luong_thuong: ["HR-COB", "Compensation & Benefits"], can_bang: ["HR-WLB", "Work-Life Balance"],
+    nghi_viec: ["HR-RET", "Turnover Intention & Employee Retention"] };
+  for (const [k, [code, en]] of Object.entries(MAIN7)) {
+    const ts = tpls.filter(t => t.topic === k);
+    assert.ok(ts.length >= 1, `${k}: có ít nhất 1 mẫu`);
+    assert.ok(ts.every(t => t.topic_code === code && t.topic_en === en), `${k}: mã ${code}, ${en}`);
+  }
+  assert.ok(tpls.every(t => /^HR-[A-Z]{3}$/.test(t.topic_code)), "mọi mẫu có mã chủ đề dạng HR-XXX");
   for (const t of tpls) {
-    assert.ok(t.count >= 6 && t.count <= 10 && t.questions.length === t.count, `${t.key}: 6-10 câu`);
+    assert.ok(t.count >= 6 && t.count <= 15 && t.questions.length === t.count, `${t.key}: 6-15 câu`);
     assert.ok(t.topic !== "khac" && t.topic_label, `${t.key}: chủ đề nhân sự`);
     assert.ok(t.questions.some(q => q.type === "open_text"), `${t.key}: có câu mở`);
     assert.ok(t.questions.some(q => /phòng ban|bộ phận/.test(q.question)), `${t.key}: có câu phân nhóm`);
@@ -437,6 +448,9 @@ async function mainTests() {
   const ft = (await carol.get(`/api/surveys/${fromTpl}`)).data;
   assert.equal(ft.status, "draft"); assert.equal(ft.anonymous, true, "mẫu mặc định ẩn danh"); assert.equal(ft.topic, "nghi_viec");
   assert.equal(ft.questions.length, tpls.find(t => t.key === "exit").count);
+  assert.match(ft.code, /^HR-RET-\d{3}$/, "khảo sát tạo từ mẫu nhận mã HR-RET-nnn");
+  const { data: { id: satId } } = await carol.post("/api/surveys", { template: "hai_long" });
+  assert.match((await carol.get(`/api/surveys/${satId}`)).data.code, /^HR-SAT-\d{3}$/, "mẫu hài lòng → HR-SAT-nnn");
   await expect(carol.post(`/api/surveys/${fromTpl}/publish`), 200, "đăng ngay bản tạo từ mẫu");
   const tp2 = (await anon.get("/api/templates")).data;
   assert.equal(tp2.find(t => t.key === "stay").used, 3); assert.equal(tp2.find(t => t.key === "stay").popular, true, "dùng ≥3 lần → phổ biến");
@@ -445,7 +459,7 @@ async function mainTests() {
     questions: sug.data.questions });
   const fa = (await carol.get(`/api/surveys/${fromAi}`)).data;
   assert.equal(fa.title, "Từ AI"); assert.equal(fa.purpose, "Hiểu nhân viên"); assert.equal(fa.questions.length, sug.data.questions.length);
-  ok("mẫu nhân sự: 20 mẫu đủ điều kiện, tạo nháp ẩn danh từ mẫu, đếm lượt dùng → 'Phổ biến'; tạo bản nháp từ kết quả AI");
+  ok("mẫu nhân sự: 30 mẫu đủ điều kiện, tạo nháp ẩn danh từ mẫu, đếm lượt dùng → 'Phổ biến'; tạo bản nháp từ kết quả AI");
 
   // ---------- Phien ban ----------
   const rv = (await alice.post(`/api/surveys/${sid}/revise`)).data;
@@ -490,7 +504,8 @@ async function mainTests() {
   await admin.post("/api/admin/users/2", { locked: false });
   ok("khóa tài khoản: đăng xuất ngay, không đăng nhập được, khảo sát bị ẩn; mở khóa lại được");
 
-  await expect(admin.post(`/api/surveys/${linkOnly}/delete`), 200, "admin xóa khảo sát");
+  await expect(admin.post(`/api/surveys/${linkOnly}/delete`), 409, "khảo sát có phản hồi: admin cũng phải xác nhận rõ ràng");
+  await expect(admin.post(`/api/surveys/${linkOnly}/delete`, { confirm_delete_responses: true }), 200, "admin xóa khảo sát");
   await expect(anon.get(`/api/public/surveys/${linkOnly}`), 404, "đã xóa");
   await alice.post("/api/logout");
   await expect(alice.get("/api/my/surveys"), 401, "đăng xuất");
@@ -641,6 +656,40 @@ async function feedbackTests() {
   r = await expect(admin.get(`/api/fb/boxes?owner=${hrId}`), 200, "admin xem hộp thư của HR");
   assert.equal(r.data.boxes.length, 2); assert.equal(r.data.is_own, false);
   await expect(nv1.get(`/api/fb/boxes?owner=${hrId}`), 403, "người thường không dùng được ?owner=");
+  // admin chi xem: khong tao/sua hop thu, khong tra loi/an/cham thu, khong phan tich AI
+  r = await expect(admin.get("/api/fb/boxes"), 200, "admin xem hộp thư của mọi HR");
+  assert.equal(r.data.boxes.length, 2); assert.equal(r.data.can_create, false);
+  r = await expect(admin.get("/api/fb/letters"), 200, "admin đọc thư của mọi phòng");
+  assert.ok(r.data.items.length > 0);
+  await expect(admin.post("/api/fb/boxes", { name: "Admin tạo" }), 403, "admin không tạo hộp thư");
+  await expect(admin.post(`/api/fb/boxes/${kd}`, { status: "open" }), 403, "admin không sửa hộp thư");
+  await expect(admin.post(`/api/fb/boxes/${kd}/delete`), 403, "admin không xóa hộp thư");
+  await expect(admin.post(`/api/fb/letters/${r.data.items[0].id}`, { reply: "Admin trả lời" }), 403, "admin không trả lời thư");
+  await expect(admin.post(`/api/fb/letters/${r.data.items[0].id}`, { hidden: true }), 403, "admin không ẩn thư");
+  await expect(admin.post(`/api/fb/letters/${r.data.items[0].id}`, { sat: 1 }), 403, "admin không chấm mức hài lòng");
+  await expect(admin.post("/api/fb/analyze/start", { scope: "all", period: "30" }), 403, "admin không chạy phân tích AI");
+  await expect(admin.get("/api/fb/analysis?scope=all&period=30"), 403, "admin không xem bản phân tích AI");
+  await expect(admin.get("/api/fb/stats?scope=all&period=30"), 200, "admin vẫn xem tổng quan");
+
+  // tu xoa tai khoan: chi nguoi dung thuong; admin giu vet ngay tao / ngay xoa
+  const bye = await register("Người Xóa", "nguoixoa@test.vn", "10.0.7.91");
+  const byeSv = await expect(bye.post("/api/surveys", {}), 200, "người dùng tạo khảo sát");
+  r = await expect(bye.get("/api/me/delete-info"), 200, "thông tin trước khi xóa");
+  assert.equal(r.data.can_delete, true); assert.equal(r.data.surveys, 1);
+  await expect(admin.post("/api/me/delete", { password: "Admin-mat-khau-1", confirm: "XOA" }), 403, "admin không tự xóa");
+  await expect(hr.post("/api/me/delete", { password: "matkhau123", confirm: "XOA" }), 403, "HR không tự xóa");
+  assert.equal((await hr.get("/api/me/delete-info")).data.can_delete, false);
+  await expect(bye.post("/api/me/delete", { password: "matkhau123", confirm: "SAI" }), 400, "phải gõ XOA");
+  await expect(bye.post("/api/me/delete", { password: "sai-mat-khau", confirm: "XOA" }), 400, "sai mật khẩu");
+  await expect(bye.post("/api/me/delete", { password: "matkhau123", confirm: "XOA" }), 200, "xóa tài khoản");
+  await expect(bye.get("/api/me/delete-info"), 401, "phiên đăng nhập đã hết");
+  assert.equal(env.DB.db.prepare("SELECT COUNT(*) AS n FROM users WHERE email = 'nguoixoa@test.vn'").get().n, 0, "tài khoản đã bị xóa");
+  assert.equal(env.DB.db.prepare("SELECT COUNT(*) AS n FROM surveys WHERE id = ?").get(byeSv.data.id).n, 0, "khảo sát của người đó đã bị xóa");
+  r = await expect(admin.get("/api/admin/deleted-users?q=nguoixoa"), 200, "admin xem vết tài khoản đã xóa");
+  assert.equal(r.data.length, 1); assert.ok(r.data[0].created && r.data[0].deleted_at, "có ngày tạo và ngày xóa");
+  assert.ok(!("user_id" in r.data[0]) && !("id_old" in r.data[0]));
+  await expect(nv1.get("/api/admin/deleted-users"), 403, "người thường không xem được vết tài khoản đã xóa");
+  await register("Người Xóa", "nguoixoa@test.vn", "10.0.7.92"); // dang ky lai bang email cu duoc
   assert.equal((await admin.get("/api/admin/users?q=hr@test.vn")).data[0].boxes, 2);
   await expect(hr.post(`/api/fb/boxes/${kd}/delete`), 200, "xóa hộp");
   assert.equal((await hr.get("/api/fb/letters?hidden=1")).data.total, 0, "xóa hộp xóa luôn thư");
@@ -952,10 +1001,36 @@ async function taxonomyTests() {
 
   // ---- thong tin mo rong, luu tru
   const e = await mk(own, { audience: "Nhân viên toàn công ty", department: "Kinh doanh", invited: 20 });
+  const originalCode = (await own.get(`/api/surveys/${e.id}`)).data.code;
+  await expect(own.post(`/api/surveys/${e.id}/rename`, { title: "  Khảo sát đổi tên kiểm thử  " }), 200, "đổi tên khảo sát");
+  assert.equal((await own.get(`/api/surveys/${e.id}`)).data.title, "Khảo sát đổi tên kiểm thử");
+  assert.equal((await own.get(`/api/surveys/${e.id}`)).data.code, originalCode, "đổi tên không đổi mã khảo sát");
+  await expect(other.post(`/api/surveys/${e.id}/rename`, { title: "Không có quyền" }), 403, "người khác không được đổi tên");
+  await expect(own.post(`/api/surveys/${e.id}/rename`, { title: "   " }), 400, "không cho tên rỗng");
   const ed = (await own.get(`/api/surveys/${e.id}`)).data;
   assert.equal(ed.audience, "Nhân viên toàn công ty"); assert.equal(ed.invited, 20);
   await expect(own.put(`/api/surveys/${e.id}`, { invited: -3 }), 400, "số người mời sai");
   await expect(own.put(`/api/surveys/${e.id}`, { starts_at: "ngày mai" }), 400, "ngày sai");
+  const todayVN = new Intl.DateTimeFormat("en-CA", { timeZone: "Asia/Ho_Chi_Minh", year: "numeric", month: "2-digit", day: "2-digit" }).format(new Date());
+  const yesterday = new Date(Date.parse(`${todayVN}T00:00:00+07:00`) - 86400e3).toISOString().slice(0, 10);
+  await expect(own.put(`/api/surveys/${e.id}`, { starts_at: yesterday }), 400, "ngày bắt đầu trong quá khứ");
+  await expect(own.put(`/api/surveys/${e.id}`, { starts_at: todayVN }), 200, "ngày hiện tại được chấp nhận");
+  await expect(own.post("/api/surveys", { title: "KS ngày quá khứ", topic: "gan_ket", questions: Q, starts_at: yesterday }), 400, "tạo khảo sát với ngày bắt đầu trong quá khứ");
+  // Ban nhap cu co ngay bat dau da troi qua: giu nguyen thi van luu duoc; doi sang mot ngay qua khu khac thi bi chan
+  const twoDaysAgo = new Date(Date.parse(`${todayVN}T00:00:00+07:00`) - 2 * 86400e3).toISOString().slice(0, 10);
+  env.DB.db.prepare("UPDATE surveys SET starts_at = ? WHERE id = ?").run(Math.floor(Date.parse(`${yesterday}T00:00:00+07:00`) / 1000), e.id);
+  await expect(own.put(`/api/surveys/${e.id}`, { starts_at: yesterday, invited: 20 }), 200, "giữ nguyên ngày bắt đầu đã lưu thì không bị chặn");
+  await expect(own.put(`/api/surveys/${e.id}`, { starts_at: twoDaysAgo }), 400, "đổi sang ngày quá khứ khác bị chặn");
+  await own.put(`/api/surveys/${e.id}`, { starts_at: null });
+  // Xoa khao sat da co phan hoi: bat buoc xac nhan ro rang; ban nhap chua co phan hoi xoa binh thuong
+  const gDel = await mk(own);
+  env.DB.db.prepare("INSERT INTO responses (survey_id, user_id, answers, created, duration) VALUES (?, ?, ?, ?, 0)").run(gDel.id, 9999, "{}", Math.floor(Date.now() / 1000));
+  await expect(own.post(`/api/surveys/${gDel.id}/delete`), 409, "đã có phản hồi: không xóa khi chưa xác nhận");
+  await expect(own.post(`/api/surveys/${gDel.id}/delete`, { confirm_delete_responses: false }), 409, "xác nhận phải là true");
+  await expect(other.post(`/api/surveys/${gDel.id}/delete`, { confirm_delete_responses: true }), 403, "người khác không xóa được");
+  await expect(own.post(`/api/surveys/${gDel.id}/delete`, { confirm_delete_responses: true }), 200, "xác nhận rõ ràng thì xóa");
+  const gEmpty = await mk(own);
+  await expect(own.post(`/api/surveys/${gEmpty.id}/delete`), 200, "khảo sát chưa có phản hồi xóa bình thường");
   await expect(own.post(`/api/surveys/${e.id}/archive`), 409, "bản nháp không lưu trữ");
   const future = new Date(Date.now() + 3 * 86400e3 + 7 * 3600e3).toISOString().slice(0, 10);
   await own.put(`/api/surveys/${e.id}`, { starts_at: future, require_login: false });   // khach tra loi (kiem tra ngay bat dau)
@@ -976,6 +1051,27 @@ async function taxonomyTests() {
   assert.equal((await own.get(`/api/surveys/${e.id}`)).data.status, "closed");
   assert.equal((await own.get(`/api/surveys/${e.id}/results`)).data.n, 1, "vẫn xem được kết quả");
   ok("thông tin mở rộng (đối tượng, phòng ban, số người được mời), ngày bắt đầu, lưu trữ/bỏ lưu trữ giữ nguyên phản hồi");
+
+  // ---- Gui link khao sat qua email (loi moi)
+  const em = await mk(own);
+  await expect(own.post(`/api/surveys/${em.id}/send-email`, { emails: "a@corp.vn" }), 409, "bản nháp: chưa gửi lời mời được");
+  await expect(own.post(`/api/surveys/${em.id}/publish`), 200, "đăng để gửi lời mời");
+  const mailBefore = env.MAIL_OUTBOX.length;
+  await expect(other.post(`/api/surveys/${em.id}/send-email`, { emails: "a@corp.vn" }), 403, "người khác không được gửi lời mời");
+  await expect(own.post(`/api/surveys/${em.id}/send-email`, { emails: "  " }), 400, "chưa nhập email");
+  await expect(own.post(`/api/surveys/${em.id}/send-email`, { emails: "khong-hop-le, abc@" }), 400, "email sai định dạng");
+  await expect(own.post(`/api/surveys/${em.id}/send-email`, { emails: Array.from({ length: 21 }, (_, i) => `u${i}@corp.vn`) }), 400, "tối đa 20 email mỗi lần");
+  assert.equal(env.MAIL_OUTBOX.length, mailBefore, "email sai/quá giới hạn thì không gửi gì cả");
+  // Co chu n, r, s trong email (loi regex tung lam tach sai / tu choi email hop le) + loai trung khong phan biet hoa thuong
+  const sr = (await expect(own.post(`/api/surveys/${em.id}/send-email`, { emails: "Ngoc@Corp.vn; nam.rs@corp.vn\nngoc@corp.vn, ls@example.com" }), 200, "gửi lời mời")).data;
+  assert.deepEqual([sr.ok, sr.sent, sr.failed, sr.results.length], [true, 3, 0, 3], "3 email duy nhất, không gửi trùng");
+  const sent = env.MAIL_OUTBOX.slice(mailBefore);
+  assert.deepEqual(sent.map(m => m.to).sort(), ["ls@example.com", "nam.rs@corp.vn", "ngoc@corp.vn"]);
+  assert.ok(sent.every(m => m.text.includes(`/s/${em.id}`) && m.subject.includes("Mời tham gia khảo sát")), "link khảo sát đúng trong từng email");
+  assert.ok(sent.every(m => !m.text.includes("\\n") && !m.text.includes("\\\\")), "nội dung email không lẫn ký tự \\n thô");
+  await expect(own.post(`/api/surveys/${em.id}/close`), 200, "đóng khảo sát");
+  await expect(own.post(`/api/surveys/${em.id}/send-email`, { emails: "a@corp.vn" }), 409, "khảo sát đã đóng: không gửi lời mời");
+  ok("gửi link khảo sát qua email: chỉ chủ sở hữu, chỉ khi đang mở, kiểm tra định dạng, loại trùng, tối đa 20, link và nội dung đúng");
 
   // ---- Dashboard
   const dsv = await mk(own, { topic: "gan_ket", invited: 20, department: "Kinh doanh", audience: "Toàn công ty" });
@@ -1006,10 +1102,14 @@ async function taxonomyTests() {
   assert.equal((await own.get(`/api/dashboard?code=${dsv.code}&field=khac`)).data.level1.surveys, 0, "lọc theo lĩnh vực");
   const tomorrow = new Date(Date.now() + 86400e3 + 7 * 3600e3).toISOString().slice(0, 10);
   assert.equal((await own.get(`/api/dashboard?code=${dsv.code}&from=${tomorrow}`)).data.level1.responses, 0, "lọc theo thời gian");
+  assert.equal((await expect(own.get(`/api/dashboard?code=${dsv.code}&from=2020-01-01`), 200, "lọc từ ngày trong quá khứ vẫn hợp lệ")).data.level1.responses, 10, "bộ lọc thời gian chọn được ngày quá khứ");
   await expect(own.get(`/api/dashboard?from=2026-12-05&to=2026-12-01`), 400, "khoảng thời gian ngược");
-  // phan quyen: nguoi khac khong thay, admin thay tat ca, khach 401
+  // phan quyen: nguoi dung thuong khong thay du lieu nguoi khac; admin va HR thay toan bo (giong nhau); khach 401
   assert.equal((await other.get(`/api/dashboard?code=${dsv.code}`)).data.level1.surveys, 0, "không xem dữ liệu của người khác");
   assert.ok((await admin.get(`/api/dashboard?code=${dsv.code}`)).data.level1.responses === 10, "admin xem được");
+  await seedAccount("Hr_dash", "HR tổng quan", "matkhau-hr-1", "hr");
+  const hrDash = await loginAs("Hr_dash", "matkhau-hr-1", "10.0.9.60");
+  assert.ok((await hrDash.get(`/api/dashboard?code=${dsv.code}`)).data.level1.responses === 10, "HR xem tổng quan toàn bộ, giống admin");
   await expect(anon.get("/api/dashboard"), 401, "khách không vào dashboard");
   // AI insights tu ket qua da luu
   const aiData = { n: 10, summary: { issues: [{ text: "Lương chậm", severity: "cao", evidence: ["q2"] }], positives: [{ text: "Đồng nghiệp tốt", evidence: ["q3"] }],
