@@ -274,34 +274,29 @@ assert.equal(alice.$("#inviteEmails").value, "", "gửi hết thành công thì 
 ok("chia sẻ qua email: kiểm tra định dạng, loại trùng, xác nhận danh sách, gửi đúng link, báo kết quả");
 
 // Trang chu: thu vien mau (mac dinh moi chu de 1 mau; go tu khoa thi loc, khong can go dau)
-await alice.open("/create?mode=tpl");
-await alice.waitFor(() => alice.d.querySelectorAll("#tplList .mcard").length >= 5, "thư viện mẫu hiển thị");
-
-const allChip = alice.d.querySelector("#tTopics .chip");
-assert.ok(allChip, "có bộ lọc chủ đề");
-assert.equal(+(allChip.textContent.match(/\((\d+)\)/) || [])[1], 30, "tổng số mẫu: 30");
-
+await guest.open("/");
+await guest.waitFor(() => guest.d.querySelectorAll("#tplList .mcard").length >= 5, "trang chủ hiện mẫu khảo sát");
 const noAcc = (t) => t.normalize("NFD").replace(/[\u0300-\u036f]/g, "").replace(/đ/g, "d").toLowerCase();
+guest.type("#q", "luong"); guest.submit("#searchForm");
+await guest.waitFor(() => { const c = [...guest.d.querySelectorAll("#tplList .mcard")]; return c.length >= 1 && c.every(x => noAcc(x.textContent).includes("luong")); }, "tìm mẫu không dấu");
+guest.type("#q", "zzzkhongco"); guest.submit("#searchForm");
+await guest.waitFor(() => !guest.$("#tplEmpty").classList.contains("hidden"), "không có mẫu phù hợp → báo rỗng");
+// Thu vien 30 mau: tim theo ma / ten tieng Anh, loc theo chu de co dem so mau
+guest.type("#q", "HR-SAT-001"); guest.submit("#searchForm");
+await guest.waitFor(() => { const c = [...guest.d.querySelectorAll("#tplList .mcard")]; return c.length >= 1 && c.every(x => x.textContent.includes("HR-SAT")); }, "gõ mã HR-SAT-001 → các mẫu thuộc HR-SAT");
+guest.type("#q", "turnover intention"); guest.submit("#searchForm");
+await guest.waitFor(() => { const c = [...guest.d.querySelectorAll("#tplList .mcard")]; return c.length >= 1 && c.every(x => x.textContent.includes("HR-RET")); }, "tìm theo tên tiếng Anh");
+guest.type("#q", ""); guest.submit("#searchForm");
+await guest.waitFor(() => guest.d.querySelectorAll("#tplList .mcard").length === guest.d.querySelectorAll("#tplTopics .chip").length - 1, "mặc định mỗi chủ đề 1 mẫu");
+assert.equal(+guest.text("#tplCount"), 30, "tổng số mẫu hiện có: 30");
+const tchip = guest.d.querySelectorAll("#tplTopics .chip")[1];
+const tchipN = +tchip.textContent.match(/\((\d+)\)/)[1];
+guest.click(tchip);
+await guest.waitFor(() => guest.d.querySelectorAll("#tplList .mcard").length === tchipN, "lọc theo chủ đề khớp số mẫu trên nhãn");
+ok("trang chủ: hiện mẫu khảo sát, tìm không dấu, báo rỗng khi không khớp");
 
-alice.type("#tq", "luong");
-await alice.waitFor(() => {
-  const cards = [...alice.d.querySelectorAll("#tplList .mcard")];
-  return cards.length >= 1 && cards.every(x => noAcc(x.textContent).includes("luong"));
-}, "tìm mẫu không dấu");
-
-alice.type("#tq", "zzzkhongco");
-await alice.waitFor(() => !alice.$("#tplEmpty").classList.contains("hidden"), "không có mẫu phù hợp → báo rỗng");
-
-alice.type("#tq", "");
-const tchip = alice.d.querySelectorAll("#tTopics .chip")[1];
-assert.ok(tchip, "có chủ đề để lọc");
-alice.click(tchip);
-await alice.waitFor(() => {
-  const n = alice.d.querySelectorAll("#tplList .mcard").length;
-  return n > 0 && n < 30;
-}, "lọc thư viện theo chủ đề");
-
-ok("thư viện mẫu: 30 mẫu, tìm không dấu, báo rỗng, lọc chủ đề");await guest.open(`/s/${sid}`);
+// Khao sat moi mac dinh bat buoc dang nhap: khach thay loi moi dang nhap / dang ky
+await guest.open(`/s/${sid}`);
 await guest.waitFor(() => !guest.$("#message").classList.contains("hidden"), "khách thấy yêu cầu đăng nhập");
 assert.match(guest.text("#message"), /yêu cầu đăng nhập/);
 assert.ok(guest.$('#msgActions a[href^="/login?next="]') && guest.$('#msgActions a[href^="/register?next="]'), "nút đăng nhập / đăng ký");
@@ -584,8 +579,8 @@ ok("admin: xem hộp thư của người dùng, thống kê thư góp ý");
 
 // Dang xuat
 await alice.open("/dashboard");
-await alice.waitFor(() => alice.$(".navLogout"), "nút đăng xuất");
-alice.click(".navLogout");
+await alice.waitFor(() => alice.$("#navLogout"), "nút đăng xuất");
+alice.click("#navLogout");
 await alice.waitFor(() => !alice.jar.ks_sess, "đăng xuất");
 ok("đăng xuất");
 

@@ -335,8 +335,17 @@ $("btnDelete").onclick = async () => {
     if (![...$("topic").options].some(o => o.value === S.topic)) $("topic").insertAdjacentHTML("afterbegin", `<option value="${esc(S.topic)}">${esc(S.topic_label)} (đã ẩn)</option>`);
     $("codeShow").textContent = S.code || "—";
     S.startDay = S.starts_at ? new Date((S.starts_at + 7 * 3600) * 1000).toISOString().slice(0, 10) : "";
+    const vnToday = new Intl.DateTimeFormat("en-CA", { timeZone: "Asia/Ho_Chi_Minh", year: "numeric", month: "2-digit", day: "2-digit" }).format(new Date());
+    $("startDay").min = vnToday;
     $("startDay").value = S.startDay; $("invited").value = S.invited ?? "";
-    $("startDay").addEventListener("input", () => { S.startDay = $("startDay").value; markDirty(); });
+    $("startDay").addEventListener("input", () => {
+      S.startDay = $("startDay").value;
+      if (S.startDay && S.startDay < $("startDay").min) {
+        $("saveState").textContent = "Ngày bắt đầu không được nằm trong quá khứ.";
+        dirty = false; clearTimeout(saveTimer); return;
+      }
+      markDirty();
+    });
     $("invited").addEventListener("input", () => { S.invited = $("invited").value; markDirty(); });
     $("newType").innerHTML = Object.entries(TYPE_LABEL).map(([k, v]) => `<option value="${k}">${v}</option>`).join("");
     surveyBar(S, 0);

@@ -29,6 +29,7 @@ $("back").href = withOwner("/feedback") + "#ana";
 
 (async () => {
   await initPage({ active: "feedback", requireLogin: true });
+  if (ME.is_admin) { location.replace("/feedback#ana"); return; } // admin khong xuat bao cao PDF
   try {
     const q = `scope=${encodeURIComponent(scope)}&period=${period}`;
     const [B, s, { analysis: a }] = await Promise.all([api(withOwner("/api/fb/boxes")), api(withOwner(`/api/fb/stats?${q}`)), api(withOwner(`/api/fb/analysis?${q}`))]);

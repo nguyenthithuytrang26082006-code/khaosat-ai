@@ -518,6 +518,7 @@
       else {
         const r = s.retention_risk;
         if (r) h += `<div class="risk ${esc(r.level)}"><b>Mức nguy cơ nghỉ việc:</b><span class="lvl">${RISK[r.level] || "Chưa rõ"}</span><p>${esc(r.reason || "")} ${evLinks(r.evidence)}${unv(r.unverified)}</p></div>`;
+        else if (hrLike) h += `<div class="risk khong_ro"><b>Mức nguy cơ nghỉ việc:</b><span class="lvl">Chưa đủ dữ liệu</span><p>Bản phân tích chưa có kết luận nguy cơ nghỉ việc. Hãy kiểm tra dữ liệu đầu vào trước khi đưa ra nhận định.</p></div>`;
         const list = (arr) => `<ul class="ix-rec">${arr.map(it => `<li>${esc(it.text)} ${evLinks(it.evidence)}${unv(it.unverified)}</li>`).join("")}</ul>`;
         if (s.quick_actions?.length) h += `<h4>Việc nên làm ngay <small class="muted">(30 ngày tới)</small></h4>${list(s.quick_actions)}`;
         if (s.recommendations?.length) h += `<h4>${s.quick_actions?.length ? "Đề xuất dài hạn" : "Đề xuất"}</h4>${list(s.recommendations)}`;

@@ -84,6 +84,8 @@
 
   <section id="tab-l3" class="hidden">
     <div class="notice" id="aiNote"></div>
+    <div class="stat-grid" id="aiRiskStats" style="margin-top:1rem"></div>
+    <div class="card" style="margin-top:1rem"><h2>Khảo sát có nguy cơ nghỉ việc cao</h2><div id="aiHighRisk"></div></div>
     <div class="ov-two" style="margin-top:1rem">
       <div class="card"><h2>Top vấn đề nổi bật</h2><div id="aiIssues"></div></div>
       <div class="card"><h2>Yếu tố khiến nhân viên muốn nghỉ việc</h2><div id="aiLeave"></div></div>
@@ -131,7 +133,7 @@ function render() {
     stat("Có ý định nghỉ việc", L1.turnover ? L1.turnover.rate + "%" : null, L1.turnover ? "" : "chưa có câu hỏi về ý định nghỉ việc", D.defs.turnover),
     stat("Tỷ lệ phản hồi", L1.response_rate ? L1.response_rate.rate + "%" : null, L1.response_rate ? `${L1.response_rate.surveys}/${L1.response_rate.of} khảo sát có nhập số người được mời` : "nhập “số người được mời” khi soạn khảo sát", D.defs.response_rate),
   ].join("");
-  $("rows").innerHTML = D.surveys.map(s => `<tr><td>${s.code ? `<span class="badge code">${esc(s.code)}</span> ` : ""}<a href="/results?id=${s.id}">${esc(s.title || "(Chưa có tiêu đề)")}</a> ${statusBadge(s.status)}</td>
+  $("rows").innerHTML = D.surveys.map(s => `<tr><td>${s.code ? `<span class="badge code">${esc(s.code)}</span> ` : ""}${s.can_open ? `<a href="/results?id=${s.id}">${esc(s.title || "(Chưa có tiêu đề)")}</a>` : `<span>${esc(s.title || "(Chưa có tiêu đề)")}</span>`} ${statusBadge(s.status)}${!s.mine && s.owner_name ? ` <small class="muted">· ${esc(s.owner_name)}</small>` : ""}</td>
     <td>${esc(s.topic_label)}</td><td class="n">${fmtInt(s.n)}</td><td class="n">${s.rate === null ? "–" : s.rate + "%"}</td>
     <td class="n">${fx(s.index, 2) ?? "–"}</td><td class="n">${fx(s.sat, 2) ?? "–"}</td><td class="n">${fx(s.eng, 2) ?? "–"}</td><td class="n">${s.turnover === null ? "–" : s.turnover + "%"}</td></tr>`).join("");
 
@@ -159,8 +161,22 @@ function render() {
   };
   const risk = L3.risk;
   $("aiNote").innerHTML = L3.surveys_with_analysis
-    ? `Tổng hợp từ <b>${L3.surveys_with_analysis}/${L3.surveys_total}</b> khảo sát đã được AI phân tích, chia theo chủ đề khảo sát. Nguy cơ nghỉ việc theo AI: cao ${risk.cao} · trung bình ${risk.trung_binh} · thấp ${risk.thap} khảo sát. Đây là nhận định của AI, không phải số liệu thống kê.`
+    ? `Tổng hợp từ <b>${fmtInt(L3.surveys_with_analysis)}/${fmtInt(L3.surveys_total)}</b> khảo sát đã được AI phân tích. Nguy cơ nghỉ việc: cao ${risk.cao} · trung bình ${risk.trung_binh} · thấp ${risk.thap} · không rõ ${risk.khong_ro}. Đây là nhận định AI ở cấp khảo sát, không phải số liệu thống kê nhân viên.`
     : `Chưa có khảo sát nào trong phạm vi này được AI phân tích. Mở một khảo sát → “Phân tích bằng AI” để tạo kết quả; Dashboard chỉ hiển thị kết quả đã lưu, không tự bịa.`;
+  if (L3.scope_note) $("aiNote").innerHTML += `<p class="ov-sub" style="margin:.45rem 0 0">${esc(L3.scope_note)}</p>`;
+  $("aiRiskStats").innerHTML = [
+    stat("Nguy cơ cao", fmtInt(risk.cao), "khảo sát"),
+    stat("Nguy cơ trung bình", fmtInt(risk.trung_binh), "khảo sát"),
+    stat("Nguy cơ thấp", fmtInt(risk.thap), "khảo sát"),
+    stat("Không rõ", fmtInt(risk.khong_ro), "đã phân tích nhưng chưa đủ căn cứ"),
+    stat("Chưa có đánh giá nguy cơ", fmtInt(L3.surveys_without_risk), "đã phân tích nhưng không có trường đánh giá"),
+    stat("Chưa được AI phân tích", fmtInt(L3.surveys_without_analysis), "khảo sát"),
+  ].join("");
+  $("aiHighRisk").innerHTML = risk.high_risk_surveys.length
+    ? `<ul class="ov-ins">${risk.high_risk_surveys.map(it => `<li><b>${it.code ? `<span class="badge code">${esc(it.code)}</span> ` : ""}<a href="/results?id=${encodeURIComponent(it.id)}">${esc(it.survey || "Khảo sát không tên")}</a></b>
+        <div>${esc(it.reason || "AI đánh giá nguy cơ nghỉ việc cao.")}</div>
+        ${it.evidence?.length ? `<div class="src">Bằng chứng: ${it.evidence.map(esc).join(", ")}</div>` : ""}</li>`).join("")}</ul>`
+    : `<p class="ov-na">Không có khảo sát nào được AI xếp mức nguy cơ cao trong phạm vi hiện tại.</p>`;
   groups("aiIssues", L3.issues, "Chưa có dữ liệu.");
   groups("aiLeave", L3.leave, "Chưa có nhận định nguy cơ nghỉ việc. Mở khảo sát nhân sự → “Phân tích bằng AI” để có (kết quả lưu từ lúc phân tích file chưa có phần này).");
   groups("aiPos", L3.positives, "Chưa có điểm tích cực nào.");
