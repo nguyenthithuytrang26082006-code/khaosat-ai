@@ -66,19 +66,3 @@ export const googleOnlyMail = (name, link) => ({
   ...layout("Tài khoản của bạn dùng Google", `Chào ${name},\nBạn vừa yêu cầu đặt lại mật khẩu, nhưng tài khoản KhảoSát AI của bạn đăng nhập bằng Google nên không có mật khẩu riêng.`,
     link, "Đăng nhập bằng Google", "Nếu bạn không yêu cầu, hãy bỏ qua email này."),
 });
-
-
-// Thu moi tham gia khao sat. Link duoc tao boi backend, khong nhan link tuy y tu frontend.
-export const surveyInvitationMail = (title, description, link, closesAt = null) => {
-  const intro = description
-    ? `Bạn được mời tham gia khảo sát “${title}”.\n\n${description}`
-    : `Bạn được mời tham gia khảo sát “${title}”.`;
-  const deadline = closesAt
-    ? `Khảo sát dự kiến đóng lúc ${new Date(closesAt * 1000).toLocaleString("vi-VN", { timeZone: "Asia/Ho_Chi_Minh" })}.`
-    : "Khảo sát hiện chưa đặt hạn chót.";
-  return {
-    subject: `Mời tham gia khảo sát: ${title}`,
-    ...layout(`Mời tham gia khảo sát: ${title}`, intro, link, "Tham gia khảo sát",
-      `${deadline}\nNếu bạn không muốn tham gia, bạn có thể bỏ qua email này.`),
-  };
-};

@@ -33,24 +33,6 @@
       <div class="notice ok hidden" id="done">Đã đổi mật khẩu. Các thiết bị khác đang đăng nhập tài khoản này đã bị đăng xuất.</div>
     </form>
   </div>
-
-  <div class="card" id="delCard">
-    <h2>Xóa tài khoản</h2>
-    <p class="muted hidden" id="delBlocked"></p>
-    <div id="delBox" class="hidden">
-      <p>Xóa tài khoản là <b>không thể hoàn tác</b>. Hệ thống sẽ:</p>
-      <ul id="delList" style="margin:.3rem 0 .8rem 1.1rem"></ul>
-      <p class="muted">Quản trị viên chỉ còn lưu tên, email, ngày tạo và ngày xóa của tài khoản. Bạn có thể đăng ký lại bằng email này như một tài khoản mới.</p>
-      <form id="delForm" autocomplete="off">
-        <div id="delPwRow"><label for="delPw">Mật khẩu hiện tại</label>
-        <input type="password" id="delPw" autocomplete="current-password"></div>
-        <label for="delConfirm">Gõ <b>XOA</b> để xác nhận</label>
-        <input type="text" id="delConfirm" autocomplete="off" autocapitalize="characters" spellcheck="false" placeholder="XOA">
-        <div class="actions"><button class="danger" id="delBtn">Xóa tài khoản của tôi</button></div>
-        <div class="err" id="delErr"></div>
-      </form>
-    </div>
-  </div>
 </main>
 <script src="/assets/app.js"></script>
 <script>
@@ -72,32 +54,6 @@
     });
   } else if (MAIL && ME.email && !ME.email.startsWith("@")) $("verifyLine").innerHTML = `<p class="muted" style="margin:.5rem 0 0">✓ Email đã xác minh</p>`;
   if (MAIL && ME.email && !ME.email.startsWith("@")) $("toForgot").href = `/forgot?email=${encodeURIComponent(ME.email)}`; else $("toForgot").remove();
-  // ---- Xoa tai khoan (chi nguoi dung thuong) ----
-  if (ME.is_hr || ME.username) {
-    $("delBlocked").classList.remove("hidden");
-    $("delBlocked").textContent = "Tài khoản HR và quản trị viên do admin cấp nên không tự xóa được. Hãy liên hệ quản trị viên nếu cần.";
-  } else {
-    try {
-      const d = await api("/api/me/delete-info");
-      $("delBox").classList.remove("hidden");
-      $("delList").innerHTML = [
-        d.surveys ? `Xóa <b>${d.surveys}</b> khảo sát bạn đã tạo, cùng <b>${d.responses_received}</b> lượt trả lời nhận được` : "Không có khảo sát nào do bạn tạo",
-        d.boxes ? `Xóa <b>${d.boxes}</b> hộp thư góp ý bạn đã tạo và mọi thư trong đó` : "",
-        (d.answered || d.letters) ? `Giữ lại <b>${d.answered}</b> câu trả lời khảo sát và <b>${d.letters}</b> thư góp ý bạn đã gửi ở dạng ẩn danh (không còn liên kết với bạn)` : "",
-        "Đăng xuất bạn khỏi mọi thiết bị",
-      ].filter(Boolean).map(x => `<li>${x}</li>`).join("");
-      if (!d.needs_password) $("delPwRow").classList.add("hidden");
-      $("delForm").onsubmit = (e) => {
-        e.preventDefault(); $("delErr").textContent = "";
-        if (!confirm("Bạn chắc chắn muốn xóa tài khoản? Việc này không thể hoàn tác.")) return;
-        busy($("delBtn"), "Đang xóa…", async () => {
-          try { await api("/api/me/delete", { password: $("delPw").value, confirm: $("delConfirm").value }); location.href = "/?deleted=1"; }
-          catch (err) { $("delErr").textContent = err.message; }
-        });
-      };
-    } catch (e) { $("delBlocked").classList.remove("hidden"); $("delBlocked").textContent = e.message; }
-  }
-
   if (!ME.has_password) { $("form").classList.add("hidden"); $("googleOnly").classList.remove("hidden"); return; }
   $("form").onsubmit = (e) => {
     e.preventDefault();

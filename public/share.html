@@ -38,19 +38,6 @@
       </div>
     </div>
 
-    <div class="card" style="margin-top:1rem" id="emailInviteCard">
-      <h2>Gửi khảo sát qua email</h2>
-      <p class="muted" style="margin-top:0">Nhập một hoặc nhiều địa chỉ email. Có thể phân cách bằng dấu phẩy, dấu chấm phẩy hoặc xuống dòng.</p>
-      <label for="inviteEmails">Địa chỉ email người nhận</label>
-      <textarea id="inviteEmails" rows="4" maxlength="5000" placeholder="vidu@email.com, nhanvien@email.com"></textarea>
-      <div class="actions" style="margin-top:.7rem">
-        <button id="btnSendInvite">Gửi link khảo sát</button>
-        <span class="muted" id="inviteCount"></span>
-      </div>
-      <div class="notice hidden" id="inviteResult" role="status" aria-live="polite" style="margin-top:.8rem"></div>
-      <div class="err" id="inviteErr" role="alert"></div>
-    </div>
-
     <div class="card" style="margin-top:1rem" id="deadlineCard">
       <h2>Hạn chót</h2>
       <div id="dlOpen" class="hidden">
@@ -112,7 +99,6 @@ function render() {
   $("btnResults").href = `/results?id=${S.id}`;
   $("btnCSV").href = `/api/surveys/${S.id}/export`;
   $("btnClose").classList.toggle("hidden", S.status !== "published");
-  $("emailInviteCard").classList.toggle("hidden", S.status !== "published" || !S.is_owner);
   document.querySelectorAll(".owner").forEach(el => el.classList.toggle("hidden", !S.is_owner));
   $("adminNote").classList.toggle("hidden", S.is_owner);
   $("versions").innerHTML = S.versions.length > 1 ? "Các phiên bản: " + S.versions.map(v =>
@@ -122,47 +108,6 @@ function render() {
   if (typeof qrcode === "undefined") { $("qrErr").classList.remove("hidden"); $("qrDownload").classList.add("hidden"); }
   else { drawQR($("qrCanvas"), link); $("qrDownload").href = $("qrCanvas").toDataURL("image/png"); }
 }
-
-function parseInviteEmails() {
-  return [...new Set($("inviteEmails").value.split(/[;,\n\r]+/).map(x => x.trim().toLowerCase()).filter(Boolean))];
-}
-$("inviteEmails").addEventListener("input", () => {
-  $("inviteCount").textContent = `${parseInviteEmails().length} địa chỉ email`;
-  $("inviteErr").textContent = "";
-});
-$("btnSendInvite").onclick = async () => {
-  const emails = parseInviteEmails();
-  $("inviteErr").textContent = "";
-  $("inviteResult").classList.add("hidden");
-  if (!emails.length) { $("inviteErr").textContent = "Hãy nhập ít nhất một địa chỉ email."; return; }
-  if (emails.length > 20) { $("inviteErr").textContent = "Mỗi lần chỉ gửi tối đa 20 địa chỉ email."; return; }
-  const invalid = emails.filter(e => !/^[^\s@,;]+@[^\s@,;]+\.[^\s@,;]+$/.test(e));
-  if (invalid.length) { $("inviteErr").textContent = `Email không hợp lệ: ${invalid.slice(0, 3).join(", ")}`; return; }
-  // Hien thi danh sach nguoi nhan de xac nhan truoc khi gui
-  const shown = emails.slice(0, 20).map(e => "• " + e).join("\n");
-  if (!confirm(`Gửi lời mời tham gia khảo sát tới ${emails.length} địa chỉ sau?\n\n${shown}\n\nMỗi địa chỉ chỉ nhận một email.`)) return;
-  const btn = $("btnSendInvite");
-  btn.disabled = true;
-  const old = btn.textContent;
-  btn.textContent = "Đang gửi…";
-  try {
-    const result = await api(`/api/surveys/${id}/send-email`, { emails });
-    const success = result.results.filter(x => x.ok);
-    const failed = result.results.filter(x => !x.ok);
-    $("inviteResult").classList.remove("hidden");
-    $("inviteResult").classList.toggle("ok", failed.length === 0);
-    $("inviteResult").textContent = `Gửi thành công ${success.length}/${emails.length} email.` +
-      (failed.length ? ` Không gửi được: ${failed.map(x => `${x.email} (${x.error})`).join("; ")}` : "");
-    // Chi giu lai cac dia chi gui loi de thu lai: khong gui trung cho nguoi da nhan thanh cong
-    $("inviteEmails").value = failed.map(x => x.email).join(", ");
-    $("inviteCount").textContent = "";
-  } catch (e) {
-    $("inviteErr").textContent = e.message;
-  } finally {
-    btn.disabled = false;
-    btn.textContent = old;
-  }
-};
 
 function renderDeadline() {
   const successorLive = !!S.successor_id && S.versions.find(v => v.id === S.successor_id)?.status !== "draft";
@@ -210,7 +155,7 @@ $("btnRevise").onclick = () => busy($("btnRevise"), "Đang tạo…", async () =
 
 $("btnDelete").onclick = async () => {
   if (!confirm(`Xóa khảo sát "${S.title}" cùng toàn bộ ${S.responses} câu trả lời? Không thể hoàn tác.`)) return;
-  try { await api(`/api/surveys/${id}/delete`, { confirm_delete_responses: true }); location.href = S.is_owner ? "/dashboard" : "/admin"; } catch (e) { $("err").textContent = e.message; }
+  try { await api(`/api/surveys/${id}/delete`, {}); location.href = S.is_owner ? "/dashboard" : "/admin"; } catch (e) { $("err").textContent = e.message; }
 };
 
 (async () => {

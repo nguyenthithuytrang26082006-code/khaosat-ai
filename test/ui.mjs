@@ -579,8 +579,8 @@ ok("admin: xem hộp thư của người dùng, thống kê thư góp ý");
 
 // Dang xuat
 await alice.open("/dashboard");
-await alice.waitFor(() => alice.$("#navLogout"), "nút đăng xuất");
-alice.click("#navLogout");
+await alice.waitFor(() => alice.$(".navLogout"), "nút đăng xuất");
+alice.click(".navLogout");
 await alice.waitFor(() => !alice.jar.ks_sess, "đăng xuất");
 ok("đăng xuất");
 

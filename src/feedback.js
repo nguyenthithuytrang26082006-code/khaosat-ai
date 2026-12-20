@@ -243,12 +243,7 @@ async function ownBox(db, user, id) {
   return b;
 }
 
-// ownerId = null: admin xem hop thu cua moi tai khoan (moi phong ban)
 async function boxesOf(db, ownerId) {
-  if (ownerId == null) {
-    return (await db.prepare(
-      "SELECT b.id, b.name, u.name AS owner_name FROM fb_boxes b JOIN users u ON u.id = b.owner_id ORDER BY b.created").all()).results;
-  }
   return (await db.prepare("SELECT id, name FROM fb_boxes WHERE owner_id = ? ORDER BY created").bind(ownerId).all()).results;
 }
 
@@ -263,8 +258,7 @@ async function resolveScope(db, ownerId, scope, period) {
 }
 
 async function scopeLetters(db, ownerId, scope, period, limit) {
-  const where = ["l.hidden = 0"], params = [];
-  if (ownerId != null) { where.push("b.owner_id = ?"); params.push(ownerId); }
+  const where = ["b.owner_id = ?", "l.hidden = 0"], params = [ownerId];
   if (scope !== "all") { where.push("l.box_id = ?"); params.push(scope); }
   if (PERIOD_DAYS[period]) { where.push("l.created >= ?"); params.push(now() - PERIOD_DAYS[period] * 86400); }
   return (await db.prepare(
@@ -273,7 +267,7 @@ async function scopeLetters(db, ownerId, scope, period, limit) {
     .bind(...params, limit).all()).results;
 }
 
-const runKey = (ownerId, scope, period) => `fb:${ownerId ?? "admin"}:${scope}:${period}`;
+const runKey = (ownerId, scope, period) => `fb:${ownerId}:${scope}:${period}`;
 
 async function checkRun(db, b, user, key) {
   const run = await db.prepare("SELECT * FROM analysis_runs WHERE id = ?").bind(String(b.run || "")).first();
@@ -352,37 +346,23 @@ export async function handleFeedback({ request, env, url, path, method, db, cfg,
       status: l.status, reply: l.reply || "", replied_at: l.replied_at, box_name: l.box_name, title: l.fb_title || "" })));
   }
 
-  // ---------------- Admin: CHI XEM thu gop y ----------------
-  // Admin khong tao/sua/xoa hop thu, khong tra loi, an thu, cham diem, khong chay phan tich AI va khong xuat bao cao AI.
-  const ADMIN_READONLY = "Quản trị viên chỉ được xem thư góp ý, không có quyền thao tác trên hộp thư.";
-  if (user.is_admin && method !== "GET") throw new HttpError(403, ADMIN_READONLY);
-  if (user.is_admin && path === "/api/fb/analysis") throw new HttpError(403, "Quản trị viên không xem được bản phân tích AI.");
-
   // ---------------- HR (admin xem duoc cua nguoi khac qua ?owner=) ----------------
   const o = parseInt(url.searchParams.get("owner"), 10);
   const ownerId = user.is_admin && o > 0 ? o : user.id;
-  // Admin khong chon ?owner= thi xem hop thu cua TAT CA tai khoan HR (readOwner = null)
-  const isAll = user.is_admin && !(o > 0);
-  const readOwner = isAll ? null : ownerId;
   // Chi tai khoan HR (hoac admin) moi tao hop thu. Nguoi bi go quyen HR van quan ly duoc hop thu da tao.
   const NOT_HR = "Chỉ tài khoản HR mới tạo được hộp thư góp ý. Hãy liên hệ quản trị viên để được cấp quyền.";
   const hasBoxes = async () => !!await db.prepare("SELECT 1 FROM fb_boxes WHERE owner_id = ?").bind(ownerId).first();
   if (!user.is_hr && !await hasBoxes()) throw Object.assign(new HttpError(403, NOT_HR), { code: "not_hr" });
 
   if (path === "/api/fb/boxes" && method === "GET") {
-    const hub = isAll ? { fb_hub: null, fb_title: "" } : await ensureHub(db, ownerId); // admin khong co link gop y
+    const hub = await ensureHub(db, ownerId);
     const { results } = await db.prepare(
       `SELECT b.id, b.name, b.description, b.status, b.created,
               (SELECT COUNT(*) FROM fb_letters l WHERE l.box_id = b.id AND l.hidden = 0) AS n,
               (SELECT COUNT(*) FROM fb_letters l WHERE l.box_id = b.id AND l.hidden = 0 AND l.status = 'new') AS n_new
-       FROM fb_boxes b ${isAll ? "" : "WHERE b.owner_id = ?"} ORDER BY b.created`).bind(...(isAll ? [] : [ownerId])).all();
-    if (isAll) {
-      const names = new Map((await db.prepare("SELECT id, name FROM users").all()).results.map(x => [x.id, x.name]));
-      const owners = new Map((await db.prepare("SELECT id, owner_id FROM fb_boxes").all()).results.map(x => [x.id, x.owner_id]));
-      for (const r of results) r.owner_name = names.get(owners.get(r.id)) || "";
-    }
+       FROM fb_boxes b WHERE b.owner_id = ? ORDER BY b.created`).bind(ownerId).all();
     return json({ hub: hub.fb_hub, title: hub.fb_title || "", boxes: results, topics: FB_TOPICS, sat_labels: SAT_LABELS,
-      is_own: ownerId === user.id, is_all: isAll, can_create: user.is_hr && !user.is_admin });
+      is_own: ownerId === user.id, can_create: user.is_hr });
   }
 
   if (path === "/api/fb/boxes" && method === "POST") {
@@ -433,8 +413,7 @@ export async function handleFeedback({ request, env, url, path, method, db, cfg,
 
   if (path === "/api/fb/letters" && method === "GET") {
     const p = url.searchParams;
-    const where = [], params = [];
-    if (!isAll) { where.push("b.owner_id = ?"); params.push(ownerId); }
+    const where = ["b.owner_id = ?"], params = [ownerId];
     where.push(p.get("hidden") === "1" ? "l.hidden = 1" : "l.hidden = 0");
     if (p.get("box")) { await ownBox(db, user, p.get("box")); where.push("l.box_id = ?"); params.push(p.get("box")); }
     if (FB_TOPICS[p.get("topic")]) { where.push(`${TOPIC_SQL} = ?`); params.push(p.get("topic")); }
@@ -475,14 +454,14 @@ export async function handleFeedback({ request, env, url, path, method, db, cfg,
 
   if (path === "/api/fb/stats" && method === "GET") {
     const scope = url.searchParams.get("scope") || "all", period = url.searchParams.get("period") || "30";
-    const { boxes } = await resolveScope(db, readOwner, scope, period);
-    const letters = await scopeLetters(db, readOwner, scope, period, 5000);
+    const { boxes } = await resolveScope(db, ownerId, scope, period);
+    const letters = await scopeLetters(db, ownerId, scope, period, 5000);
     return json(fbStats(letters, boxes, period));
   }
 
   if (path === "/api/fb/analysis" && method === "GET") {
     const row = await db.prepare("SELECT data FROM fb_analyses WHERE owner_id = ? AND scope = ? AND period = ?")
-      .bind(readOwner ?? 0, url.searchParams.get("scope") || "all", url.searchParams.get("period") || "30").first();
+      .bind(ownerId, url.searchParams.get("scope") || "all", url.searchParams.get("period") || "30").first();
     return json({ analysis: row ? JSON.parse(row.data) : null });
   }
 
@@ -490,11 +469,11 @@ export async function handleFeedback({ request, env, url, path, method, db, cfg,
   if (m && method === "POST") {
     const b = await readJson(request);
     const scope = String(b.scope || "all"), period = String(b.period || "30");
-    const sc = await resolveScope(db, readOwner, scope, period);
-    const key = runKey(readOwner, scope, period);
+    const sc = await resolveScope(db, ownerId, scope, period);
+    const key = runKey(ownerId, scope, period);
 
     if (m[1] === "start") {
-      const letters = await scopeLetters(db, readOwner, scope, period, MAX_LETTERS);
+      const letters = await scopeLetters(db, ownerId, scope, period, MAX_LETTERS);
       if (!letters.length) throw new HttpError(400, "Chưa có thư góp ý nào trong phạm vi và khoảng thời gian này để phân tích.");
       await quota.assert(user, "ana");
       const run = randomHex(8);
@@ -507,7 +486,7 @@ export async function handleFeedback({ request, env, url, path, method, db, cfg,
     }
 
     const run = await checkRun(db, b, user, key);
-    const letters = await scopeLetters(db, readOwner, scope, period, MAX_LETTERS);
+    const letters = await scopeLetters(db, ownerId, scope, period, MAX_LETTERS);
 
     if (m[1] === "score") {
       const todo = letters.filter(l => !l.sat).slice(0, SCORE_BATCH);
@@ -534,7 +513,7 @@ export async function handleFeedback({ request, env, url, path, method, db, cfg,
       usage: { tokens: usage.tokens + (parseInt(prev.tokens, 10) || 0), calls: usage.calls + (parseInt(prev.calls, 10) || 0) } };
     await db.prepare(`INSERT INTO fb_analyses (owner_id, scope, period, data, created) VALUES (?, ?, ?, ?, ?)
                       ON CONFLICT (owner_id, scope, period) DO UPDATE SET data = excluded.data, created = excluded.created`)
-      .bind(readOwner ?? 0, scope, period, JSON.stringify(analysis), now()).run();
+      .bind(ownerId, scope, period, JSON.stringify(analysis), now()).run();
     return json(analysis);
   }
 

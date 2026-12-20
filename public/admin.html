@@ -46,14 +46,6 @@
         <tbody id="users"></tbody>
       </table></div>
     </div>
-    <div class="card">
-      <h2>Tài khoản đã xóa <span class="muted" id="delCount"></span></h2>
-      <p class="muted">Người dùng tự xóa tài khoản. Hệ thống chỉ lưu tên, email, ngày tạo và ngày xóa. Danh sách theo ô tìm kiếm ở trên.</p>
-      <div class="tbl-wrap"><table>
-        <thead><tr><th>Người dùng</th><th>Đăng nhập bằng</th><th>Ngày tạo</th><th>Ngày xóa</th></tr></thead>
-        <tbody id="deletedUsers"></tbody>
-      </table></div>
-    </div>
   </section>
 
   <section id="tab-surveys" class="hidden">
@@ -125,11 +117,6 @@ async function loadUsers() {
       <input type="number" min="0" max="1000" data-k="quota_ana" value="${u.quota_ana ?? ""}" placeholder="mặc định" aria-label="Hạn mức phân tích">`}</td>
     <td class="n">${u.is_admin ? "" : `${u.username ? '<button class="small ghost" data-reset>Đặt lại mật khẩu</button> ' : ""}<button class="small ${u.locked ? "ghost" : "danger"}" data-lock="${u.locked ? 0 : 1}">${u.locked ? "Mở khóa" : "Khóa"}</button>`}</td>
   </tr>`).join("") || `<tr><td colspan="8" class="empty">Không có người dùng.</td></tr>`;
-  const gone = await api(`/api/admin/deleted-users?q=${encodeURIComponent($("uq").value)}`);
-  $("delCount").textContent = `(${gone.length})`;
-  $("deletedUsers").innerHTML = gone.map(d => `<tr class="dim"><td><b>${esc(d.name)}</b><div class="muted">${esc(d.email)}</div></td>
-    <td>${d.via === "google" ? "Google" : "Email / mật khẩu"}</td><td>${fmtDate(d.created)}</td><td>${fmtDate(d.deleted_at)}</td></tr>`).join("")
-    || `<tr><td colspan="4" class="empty">Chưa có tài khoản nào bị xóa.</td></tr>`;
 }
 
 $("users").addEventListener("change", async (e) => {
@@ -189,7 +176,7 @@ async function loadSurveys() {
 async function hideSurvey(sid, hidden) { await api(`/api/admin/surveys/${sid}`, { hidden }); }
 async function deleteSurvey(sid, title, n) {
   if (!confirm(`Xóa khảo sát "${title}"${+n ? ` cùng ${n} câu trả lời` : ""}? Không thể hoàn tác.`)) return false;
-  await api(`/api/surveys/${sid}/delete`, { confirm_delete_responses: true }); return true;
+  await api(`/api/surveys/${sid}/delete`, {}); return true;
 }
 
 $("surveys").addEventListener("click", async (e) => {

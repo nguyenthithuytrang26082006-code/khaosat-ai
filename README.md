@@ -8,7 +8,7 @@ Nền tảng tạo khảo sát trực tuyến có trợ lý AI, tập trung vào
 
 - **3 cách tạo khảo sát**
   - Từ ý tưởng: mô tả mục đích, AI gợi ý bộ câu hỏi (kèm câu hỏi phân nhóm phòng ban / thâm niên / cấp bậc).
-  - Từ mẫu có sẵn: 30 mẫu nhân sự (eNPS, onboarding 30/90 ngày, stay interview, exit survey, kiệt sức, lương thưởng…).
+  - Từ mẫu có sẵn: 20 mẫu nhân sự (eNPS, onboarding 30/90 ngày, stay interview, exit survey, kiệt sức, lương thưởng…).
   - Từ đầu: tự soạn câu hỏi.
 - **Nhiều loại câu hỏi**: một lựa chọn, nhiều lựa chọn, thang đo đồng ý, đánh giá sao, NPS, câu hỏi mở.
 - **Ẩn danh**: khảo sát nhân sự mặc định ẩn danh; người trả lời luôn được báo trước.
@@ -45,7 +45,7 @@ src/
   survey.js      Gợi ý câu hỏi và phân tích bằng AI
   feedback.js    Hộp thư góp ý: API, AI chấm mức hài lòng, thống kê
   llm.js         Gọi Groq / Gemini
-  templates.js   30 mẫu khảo sát nhân sự
+  templates.js   20 mẫu khảo sát nhân sự
   questions.js   Kiểm tra dữ liệu câu hỏi, chủ đề
 test/            Kiểm thử API (local.mjs) và giao diện (ui.mjs)
 scripts/         create-account.mjs: tạo tài khoản admin/HR · seed-demo.mjs: nạp / xóa dữ liệu demo
@@ -97,12 +97,3 @@ Với đăng nhập Google, tạo OAuth client loại *Web application* trên Go
 
 - Kết quả do AI gợi ý và phân tích chỉ mang tính tham khảo.
 - Không có khóa bí mật nào trong mã nguồn; tất cả được lưu dưới dạng secret của Cloudflare.
-
-### Thư viện mẫu trên trang chủ
-
-Trang chủ hiển thị riêng các mẫu có sẵn từ `/api/templates`, hỗ trợ tìm kiếm có dấu/không dấu, lọc chủ đề, xem trước và chuyển đến trang tạo khảo sát (cần đăng nhập). Chạy `node test/templates.mjs` để kiểm tra dữ liệu mẫu.
-
-### Quản lý khảo sát, gửi lời mời qua email (bản hợp nhất)
-
-Xem `docs/TICH_HOP.md` (nguồn gốc từng chức năng, lỗi đã sửa, kết quả kiểm thử) và `docs/HUONG_DAN.md` (chạy trên máy, sao lưu D1, triển khai).
-Điểm cần nhớ: gửi lời mời qua email cần `BREVO_API_KEY` và `MAIL_FROM`; ngày bắt đầu khảo sát không được ở quá khứ; xóa khảo sát đã có phản hồi bắt buộc phải xác nhận (`confirm_delete_responses: true`).

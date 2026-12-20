@@ -113,12 +113,6 @@ export const SCHEMA = [
      owner_id INTEGER NOT NULL, scope TEXT NOT NULL, period TEXT NOT NULL,
      data TEXT NOT NULL, created INTEGER NOT NULL,
      PRIMARY KEY (owner_id, scope, period))`,
-  // Vet tai khoan da tu xoa (chi admin xem). Chi giu ten, email, ngay tao, ngay xoa; KHONG giu ma tai khoan cu
-  // de khong the noi nguoc ra cac cau tra loi / thu gop y an danh cua nguoi do.
-  `CREATE TABLE IF NOT EXISTS deleted_accounts (
-     id INTEGER PRIMARY KEY AUTOINCREMENT,
-     email TEXT NOT NULL, name TEXT NOT NULL, via TEXT NOT NULL,   -- via: password | google
-     created INTEGER NOT NULL, deleted_at INTEGER NOT NULL)`,
 ];
 
 // Cot them sau khi da co du lieu that (ALTER TABLE neu thieu)

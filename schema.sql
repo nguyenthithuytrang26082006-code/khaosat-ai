@@ -99,12 +99,6 @@ CREATE TABLE IF NOT EXISTS fb_analyses (
      data TEXT NOT NULL, created INTEGER NOT NULL,
      PRIMARY KEY (owner_id, scope, period));
 
--- Vet tai khoan da tu xoa (chi admin xem). Khong giu ma tai khoan cu.
-CREATE TABLE IF NOT EXISTS deleted_accounts (
-     id INTEGER PRIMARY KEY AUTOINCREMENT,
-     email TEXT NOT NULL, name TEXT NOT NULL, via TEXT NOT NULL,
-     created INTEGER NOT NULL, deleted_at INTEGER NOT NULL);
-
 CREATE INDEX IF NOT EXISTS idx_sessions_user ON sessions (user_id);
 
 CREATE INDEX IF NOT EXISTS idx_surveys_owner ON surveys (owner_id);
