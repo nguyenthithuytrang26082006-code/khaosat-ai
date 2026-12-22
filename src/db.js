@@ -97,8 +97,9 @@ export const SCHEMA = [
      reply TEXT,
      replied_at INTEGER,
      hidden INTEGER NOT NULL DEFAULT 0,
-     sat INTEGER,                               -- muc hai long 1..5 (AI cham, HR sua duoc)
-     sat_by TEXT)`,                             // ai | hr
+     sat INTEGER,                               -- muc hai long 1..5 do AI phan loai
+     sat_by TEXT,                               -- truong cu de tuong thich du lieu da co
+     ai_analysis TEXT)`,                        // JSON phan tich tung thu do AI tao
   `CREATE INDEX IF NOT EXISTS idx_fb_letters_box ON fb_letters (box_id, id)`,
   `CREATE INDEX IF NOT EXISTS idx_fb_letters_user ON fb_letters (user_id, day)`,
   // Ma trong link email (xac minh email / dat lai mat khau): chi luu hash, dung 1 lan, co han
@@ -136,6 +137,7 @@ const COLUMNS = {
     ["invited", "INTEGER"],               // so nguoi duoc moi -> ty le phan hoi
     ["require_login", "INTEGER"]],        // 1 = phai dang nhap (Google / email da xac minh) moi tra loi duoc; NULL/0 = khach tra loi duoc
   sessions: [["via", "TEXT"]],           // cach dang nhap: password | google
+  fb_letters: [["ai_analysis", "TEXT"]], // ket qua phan tich chi tiet tung thu
 };
 
 let ready = false;
@@ -153,6 +155,8 @@ export async function ensureSchema(db) {
   alters.push(db.prepare("CREATE UNIQUE INDEX IF NOT EXISTS idx_users_fbhub ON users (fb_hub) WHERE fb_hub IS NOT NULL"));
   alters.push(db.prepare("CREATE INDEX IF NOT EXISTS idx_surveys_code ON surveys (code)"));
   await db.batch(alters);
+  // Diem do HR tu sua trong phien ban cu khong duoc coi la ket luan AI.
+  await db.prepare("UPDATE fb_letters SET sat = NULL, sat_by = NULL WHERE sat_by = 'hr'").run();
   await seedTaxonomy(db);
   // Chu de khong con trong danh muc -> "Khac" (khong xoa khao sat)
   await db.prepare("UPDATE surveys SET topic = 'khac' WHERE topic NOT IN (SELECT key FROM topics)").run();

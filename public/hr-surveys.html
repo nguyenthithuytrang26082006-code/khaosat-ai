@@ -1,0 +1,73 @@
+<!doctype html>
+<html lang="vi">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Quản lý khảo sát – FPT Survey</title>
+<link rel="preconnect" href="https://fonts.googleapis.com"><link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Be+Vietnam+Pro:wght@400;500;600;700;800&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="/assets/app.css">
+</head>
+<body>
+<main class="wrap">
+  <div class="row" style="justify-content:space-between;align-items:end;margin-bottom:1rem">
+    <div><span class="eyebrow">HR WORKSPACE</span><h1 style="margin:0">Quản lý khảo sát</h1>
+      <p class="muted" style="margin:.25rem 0 0">Theo dõi khảo sát trên hệ thống. HR có thể quản lý khảo sát trên hệ thống, bao gồm ẩn/hiện và xóa khảo sát.</p></div>
+    <a class="btn" href="/create">+ Tạo khảo sát</a>
+  </div>
+  <div class="err" id="err"></div>
+  <div class="card">
+    <form class="row" id="searchForm">
+      <input id="q" type="search" placeholder="Tìm theo tên hoặc mã khảo sát" aria-label="Tìm khảo sát" style="flex:1;min-width:200px">
+      <select id="status" aria-label="Trạng thái" style="width:auto">
+        <option value="">Mọi trạng thái</option><option value="draft">Nháp</option><option value="published">Đang nhận</option><option value="closed">Đã đóng</option><option value="archived">Đã lưu trữ</option>
+      </select>
+      <button>Tìm</button>
+    </form>
+    <p class="muted" id="count" style="margin:.6rem 0 0"></p>
+    <div class="tbl-wrap"><table>
+      <thead><tr><th>Khảo sát</th><th>Người tạo</th><th>Trạng thái</th><th class="n">Trả lời</th><th class="n">Báo cáo</th><th></th></tr></thead>
+      <tbody id="surveys"></tbody>
+    </table></div>
+  </div>
+</main>
+<script src="/assets/app.js"></script>
+<script>
+const fail = e => { $("err").textContent = e.message; };
+async function loadSurveys() {
+  const list = await api(`/api/hr/surveys?q=${encodeURIComponent($("q").value)}&status=${encodeURIComponent($("status").value)}`);
+  $("count").textContent = `${fmtInt(list.length)} khảo sát`;
+  $("surveys").innerHTML = list.map(s => `<tr data-s="${s.id}" data-title="${esc(s.title)}" data-n="${s.n}">
+    <td>${s.code ? `<span class="badge code">${esc(s.code)}</span> ` : ""}${s.status === "draft" ? `<a href="/edit?id=${s.id}">${esc(s.title || "(Chưa có tiêu đề)")}</a>` : `<a href="/share?id=${s.id}">${esc(s.title)}</a>`}
+      <div class="muted">${esc(s.topic_label || "")} · ${s.visibility === "public" ? "Công khai" : "Chỉ ai có link"}${s.hidden ? ' · <span style="color:var(--bad)">Đã ẩn khỏi tìm kiếm</span>' : ""}</div></td>
+    <td>${esc(s.owner_name)}<div class="muted">${esc(s.owner_email)}</div></td>
+    <td>${statusBadge(s.status)}</td><td class="n">${fmtInt(s.n)}</td><td class="n">${s.reports ? `<span class="badge closed">${s.reports}</span>` : 0}</td>
+    <td class="n"><div class="row" style="justify-content:flex-end;flex-wrap:nowrap">
+      ${s.status !== "draft" ? `<a class="btn ol small" href="/results?id=${s.id}">Kết quả</a>` : ""}
+      <button class="small ghost" data-hide="${s.hidden ? 0 : 1}">${s.hidden ? "Bỏ ẩn" : "Ẩn"}</button>
+      <button class="small danger" data-del>Xóa</button>
+    </div></td>
+  </tr>`).join("") || `<tr><td colspan="6" class="empty">Không có khảo sát phù hợp.</td></tr>`;
+}
+$("searchForm").onsubmit = e => { e.preventDefault(); loadSurveys().catch(fail); };
+$("surveys").addEventListener("click", async e => {
+  const tr = e.target.closest("tr[data-s]"); if (!tr) return;
+  try {
+    const hide = e.target.closest("[data-hide]");
+    if (hide) { await api(`/api/hr/surveys/${tr.dataset.s}`, { hidden: hide.dataset.hide === "1" }); await loadSurveys(); return; }
+    const del = e.target.closest("[data-del]");
+    if (del) {
+      if (!confirm(`Xóa khảo sát “${tr.dataset.title}”${+tr.dataset.n ? ` cùng ${tr.dataset.n} câu trả lời` : ""}? Không thể hoàn tác.`)) return;
+      await api(`/api/hr/surveys/${tr.dataset.s}/delete`, { confirm_delete_responses: true });
+      await loadSurveys();
+    }
+  } catch (err) { fail(err); }
+});
+(async () => {
+  await initPage({ active: "hrSurveys", requireLogin: true, sidebar: "hrSurveys" });
+  if (!ME?.is_hr) { $("surveys").innerHTML = `<tr><td colspan="6" class="empty">Chỉ tài khoản HR mới truy cập được mục này.</td></tr>`; return; }
+  loadSurveys().catch(fail);
+})();
+</script>
+</body>
+</html>

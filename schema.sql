@@ -91,8 +91,9 @@ CREATE TABLE IF NOT EXISTS fb_letters (
      reply TEXT,
      replied_at INTEGER,
      hidden INTEGER NOT NULL DEFAULT 0,
-     sat INTEGER,                               -- muc hai long 1..5 (AI cham, HR sua duoc)
-     sat_by TEXT);
+     sat INTEGER,                               -- muc hai long 1..5 do AI phan loai
+     sat_by TEXT,                               -- truong cu de tuong thich du lieu da co
+     ai_analysis TEXT);                          -- JSON phan tich tung thu do AI tao
 
 CREATE TABLE IF NOT EXISTS fb_analyses (
      owner_id INTEGER NOT NULL, scope TEXT NOT NULL, period TEXT NOT NULL,

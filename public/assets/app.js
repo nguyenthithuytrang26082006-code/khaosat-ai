@@ -58,6 +58,7 @@ const ICON = {
   grid: '<rect x="3" y="3" width="8" height="8" rx="1.5"/><rect x="13" y="3" width="8" height="5" rx="1.5"/><rect x="13" y="11" width="8" height="10" rx="1.5"/><rect x="3" y="14" width="8" height="7" rx="1.5"/>',
   chart: '<path d="M4 20V10M10 20V4M16 20v-7M22 20H2"/>',
   mail: '<rect x="3" y="5" width="18" height="14" rx="2"/><path d="M3 7l9 6 9-6"/>',
+  book: '<path d="M4 5.5A2.5 2.5 0 016.5 3H20v16H6.5A2.5 2.5 0 014 16.5z"/><path d="M4 16.5A2.5 2.5 0 016.5 14H20M8 7h8M8 10h6"/>',
 };
 const svgI = (k, size = 20) => `<svg width="${size}" height="${size}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${ICON[k]}</svg>`;
 const initials = (name) => String(name || "?").trim().split(/[\s@.]+/).filter(Boolean).slice(-2).map(w => w[0]).join("").toUpperCase();
@@ -117,21 +118,24 @@ async function initPage({ active = "", requireLogin = false, requireAdmin = fals
   ME = me.user; GOOGLE = !!me.google; MAIL = me.mail !== false;
   const here = encodeURIComponent(location.pathname + location.search);
   const tab = (href, text, key) => `<a class="tn ${active === key ? "on" : ""}" href="${href}">${text}</a>`;
+  const roleTabs = !ME ? "" : ME.is_admin
+    ? tab("/admin?view=users", "Quản lý người dùng", "adminUsers") + tab("/admin?view=surveys", "Quản lý khảo sát", "adminSurveys") + tab("/admin", "Quản trị hệ thống", "admin")
+    : ME.is_hr
+      ? tab("/hr-surveys", "Quản lý khảo sát", "hrSurveys") + tab("/analyze", "Phân tích", "analyze") + tab("/feedback", "Hộp thư góp ý", "feedback")
+      : tab("/dashboard", "Khảo sát của tôi", "dashboard") + tab("/answered", "Khảo sát đã trả lời", "answered");
   const bar = document.createElement("header");
   bar.className = "ab";
-  bar.innerHTML = `<a class="logo" href="/"><img src="/assets/fpt-telecom.png" alt="FPT Telecom" class="logoimg"><span>KhảoSát AI</span></a>
+  bar.innerHTML = `<a class="logo" href="/"><img src="/assets/fpt-telecom.png" alt="FPT Telecom" class="logoimg"><span class="brand-wordmark">FPT Survey</span></a>
     ${tab("/", "Trang chủ", "search")}
-    ${ME ? tab("/dashboard", "Khảo sát của tôi", "dashboard") + tab("/overview", "Tổng quan", "overview") + tab("/analyze", "Phân tích kết quả", "analyze") + tab("/create?mode=tpl", "Thư viện mẫu", "templates") + tab("/answered", "Đã trả lời", "answered") + (ME.can_feedback ? tab("/feedback", "Hộp thư góp ý", "feedback") : "") : ""}
-    ${ME?.is_admin ? "" : tab("/guide", "Hướng dẫn", "guide")}
-    ${ME?.is_admin ? tab("/admin", "Quản trị", "admin") : ""}
+    ${roleTabs}
     ${ME ? `<div class="mnav"><div class="who"><b>${esc(ME.name)}</b><span>${esc(ME.email)}</span></div>
       <a href="/create">+ Tạo khảo sát</a><a href="/my-feedback">Thư góp ý tôi đã gửi</a><a href="/account">Tài khoản, đổi mật khẩu</a>
-      <button class="navLogout" id="navLogout">Đăng xuất</button></div>` : ""}
+      <button class="navLogout">Đăng xuất</button></div>` : ""}
     <div class="ar">
       ${ME ? `<a class="btn ol small" href="/create">+ Tạo khảo sát</a>
         <div class="dd" id="userMenu"><span class="avt" tabindex="0" title="${esc(ME.name)}">${avatar(ME)}</span>
           <div class="dm2"><div class="who"><b>${esc(ME.name)}</b><span>${esc(ME.email)}</span></div>
-            <a href="/dashboard">Khảo sát của tôi</a><a href="/overview">Dashboard tổng quan</a><a href="/analyze">Phân tích kết quả</a><a href="/answered">Khảo sát đã trả lời</a>${ME.can_feedback ? '<a href="/feedback">Hộp thư góp ý</a>' : ""}<a href="/my-feedback">Thư góp ý tôi đã gửi</a><a href="/account">Tài khoản, đổi mật khẩu</a>${ME.is_admin ? '<a href="/admin">Quản trị hệ thống</a>' : ""}
+            <a href="/dashboard">Khảo sát của tôi</a><a href="/overview">Dashboard tổng quan</a><a href="/compare">So sánh khảo sát</a><a href="/create">Tạo khảo sát</a><a href="/create?mode=tpl">Thư viện mẫu</a><a href="/analyze">Phân tích kết quả</a><a href="/answered">Khảo sát đã trả lời</a>${ME.can_feedback ? '<a href="/feedback">Hộp thư góp ý</a>' : ""}<a href="/my-feedback">Thư góp ý tôi đã gửi</a><a href="/account">Tài khoản, đổi mật khẩu</a>${ME.is_admin ? '<a href="/admin?view=users">Quản lý người dùng</a><a href="/admin?view=surveys">Quản lý khảo sát</a><a href="/admin">Quản trị hệ thống</a>' : ME.is_hr ? '<a href="/hr-surveys">Quản lý khảo sát</a>' : ""}
             <button class="navLogout">Đăng xuất</button></div></div>`
         : `<a class="lk" href="/login?next=${here}">Đăng nhập</a><a class="btn small" href="/register?next=${here}">Đăng ký miễn phí</a>`}
       ${ME || active === "search" ? `<button class="navtog" id="navTog" aria-label="Mở menu">☰</button>` : ""}
@@ -148,6 +152,7 @@ async function initPage({ active = "", requireLogin = false, requireAdmin = fals
     app.className = "app";
     app.innerHTML = `<aside class="sd">${item("/dashboard", "list", "Khảo sát của tôi", "dashboard")}${item("/overview", "grid", "Dashboard tổng quan", "overview")}${item("/compare", "chart", "So sánh khảo sát", "compare")}${item("/create", "plus", "Tạo khảo sát", "create")}${item("/analyze", "chart", "Phân tích kết quả", "analyze")}
       ${item("/create?mode=tpl", "tpl", "Thư viện mẫu", "templates")}${item("/answered", "check", "Đã trả lời", "answered")}${ME.can_feedback ? item("/feedback", "mail", "Hộp thư góp ý", "feedback") : ""}
+      ${!ME.is_admin ? item("/guide", "book", "Hướng dẫn", "guide") : ""}
       <div class="quota" id="sideQuota"></div></aside>`;
     main.before(app); main.classList.add("mc"); app.append(main);
     api("/api/my/quota").then(q => {

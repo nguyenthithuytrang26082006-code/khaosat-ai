@@ -39,7 +39,10 @@ globalThis.fetch = async (url, init = {}) => {
   if (String(url).endsWith("/models")) return Response.json({ data: [{ id: "openai/gpt-oss-120b" }] });
   const body = JSON.parse(init.body), p = body.response_format.json_schema.schema.properties, prompt = body.messages[1].content;
   const codes = [...prompt.matchAll(/\[(T\d+)\]/g)].map(m => m[1]);
-  const out = p.items ? { items: [...prompt.matchAll(/^\[(\d+)\] \([^)]*\) (.*)$/gm)].map(([, id, t]) => ({ id: +id, sat: /tệ/.test(t) ? 1 : 4, topic: "quan_ly" })) }
+  const out = p.items ? { items: [...prompt.matchAll(/^\[(\d+)\] \([^)]*\) (.*)$/gm)].map(([, id, t]) => ({ id: +id, sat: /tệ/.test(t) ? 1 : 4, topic: "quan_ly",
+      sufficient: true, issue: "Vấn đề theo nội dung thư", cause: "Chưa đủ thông tin từ nội dung góp ý để xác định.",
+      impact: "Chưa đủ thông tin từ nội dung góp ý để xác định.", impact_level: "khong_ro",
+      recommendation: "Xác minh trực tiếp phản ánh với bộ phận liên quan.", evidence: t.slice(0, 70) })) }
     : p.overview ? { overview: "Tình hình góp ý kiểm thử.", issues: [{ text: "Quản lý chưa lắng nghe", severity: "cao", evidence: [codes[0]] }], positives: [],
         retention_risk: { level: "trung_binh", reason: "Có thư bức xúc", evidence: [codes[0]] }, quick_actions: [{ text: "Họp với trưởng phòng", evidence: [] }],
         departments: [{ name: "Phòng Kỹ thuật", main_issue: "Quản lý" }], focus: { name: "Phòng Kỹ thuật", reason: "Chỉ số thấp nhất" }, limitations: "Ít thư." }
@@ -197,6 +200,7 @@ assert.match(alice.text(".ab"), /Alice Nguyễn/);
 assert.ok(!alice.text(".ab").includes("Quản trị"), "người thường không thấy menu Quản trị");
 assert.ok(alice.$(".sd .si2.on")?.textContent.includes("Khảo sát của tôi"), "thanh bên");
 await alice.open("/create?mode=tpl");
+assert.ok(alice.d.body.classList.contains("create-page"), "trang thư viện mẫu có vùng style riêng");
 await alice.waitFor(() => alice.d.querySelectorAll("#tplList .mcard").length === 30, "30 mẫu nhân sự");
 alice.type("#tq", "exit survey");
 await alice.waitFor(() => alice.d.querySelectorAll("#tplList .mcard").length === 1, "tìm mẫu không dấu");
@@ -287,13 +291,23 @@ await guest.waitFor(() => { const c = [...guest.d.querySelectorAll("#tplList .mc
 guest.type("#q", "turnover intention"); guest.submit("#searchForm");
 await guest.waitFor(() => { const c = [...guest.d.querySelectorAll("#tplList .mcard")]; return c.length >= 1 && c.every(x => x.textContent.includes("HR-RET")); }, "tìm theo tên tiếng Anh");
 guest.type("#q", ""); guest.submit("#searchForm");
-await guest.waitFor(() => guest.d.querySelectorAll("#tplList .mcard").length === guest.d.querySelectorAll("#tplTopics .chip").length - 1, "mặc định mỗi chủ đề 1 mẫu");
+await guest.waitFor(() => { const n = guest.d.querySelectorAll("#tplList .mcard").length; return n >= 5 && n < 30; }, "mặc định hiện một số mẫu đại diện");
 assert.equal(+guest.text("#tplCount"), 30, "tổng số mẫu hiện có: 30");
-const tchip = guest.d.querySelectorAll("#tplTopics .chip")[1];
-const tchipN = +tchip.textContent.match(/\((\d+)\)/)[1];
-guest.click(tchip);
-await guest.waitFor(() => guest.d.querySelectorAll("#tplList .mcard").length === tchipN, "lọc theo chủ đề khớp số mẫu trên nhãn");
-ok("trang chủ: hiện mẫu khảo sát, tìm không dấu, báo rỗng khi không khớp");
+assert.equal(guest.$("#tplTopics"), null, "trang chủ không hiển thị công cụ lọc thư viện mẫu");
+assert.equal(guest.$(".hero2 #searchForm"), null, "thanh tìm kiếm không còn ở hero");
+assert.ok(guest.$(".home-library .secH").compareDocumentPosition(guest.$("#searchForm")) & 4, "thanh tìm kiếm nằm ngay dưới tiêu đề thư viện mẫu");
+assert.equal(guest.d.querySelectorAll(".solution-grid .solution-card").length, 4, "trang chủ có đủ bốn giải pháp nhân sự");
+assert.ok(!/Khám phá thêm/.test(guest.$(".home-solutions").textContent), "bốn thẻ giải pháp không còn liên kết Khám phá thêm");
+assert.equal(guest.d.querySelectorAll(".ai-feature-grid .ai-feature-card").length, 3, "trang chủ có đủ ba thẻ tính năng AI");
+assert.ok(guest.$(".home-trust").textContent.includes("Cam kết dùng AI có trách nhiệm"), "giữ cam kết AI có trách nhiệm");
+assert.ok(guest.$(".home-footer").textContent.includes("Sản phẩm") && guest.$(".home-footer").textContent.includes("Tài khoản") && guest.$(".home-footer").textContent.includes("Pháp lý"), "giữ các nhóm liên kết cuối trang chủ");
+const homepageCss = readFileSync(new URL("../public/assets/app.css", import.meta.url), "utf8");
+assert.match(homepageCss, /\.home-page \.brand-wordmark \{ color: #075ca4; \}/, "wordmark cùng màu xanh với tab đang chọn");
+assert.match(homepageCss, /\.create-page #pTpl \.mcard \.row > button\[data-a="use"\][^{]*\{\s*background: #0872b9/s, "nút dùng mẫu ở thư viện trong có màu xanh");
+assert.match(homepageCss, /\.home-page \.home-template-card p \{ font-size: .84rem;/, "chữ mô tả mẫu trang chủ tăng kích thước");
+assert.match(homepageCss, /\.home-footer \.fc \{[\s\S]*?background: #e5f3fc;/, "dải footer xanh da trời nhạt phủ toàn chiều ngang");
+assert.match(homepageCss, /\.home-footer \.fc b \{ color: #075ca4;/, "tiêu đề nhóm footer xanh da trời đậm");
+ok("trang chủ: mẫu đại diện không có bộ lọc, tìm kiếm đặt tại thư viện mẫu; màu sắc, kiểu chữ và footer theo tinh chỉnh mới");
 
 // Khao sat moi mac dinh bat buoc dang nhap: khach thay loi moi dang nhap / dang ky
 await guest.open(`/s/${sid}`);
@@ -449,13 +463,30 @@ await alice.open("/admin");
 await alice.waitFor(() => alice.text("main").includes("Chỉ quản trị viên"), "người thường bị chặn khỏi trang admin");
 await admin.open("/admin");
 await admin.waitFor(() => admin.text("#kpis").includes("Người dùng"), "admin tổng quan");
-assert.match(admin.text(".ab"), /Quản trị/);
+await admin.open("/");
+assert.ok(admin.$("#homeStepsSection").classList.contains("hidden"), "Admin không hiển thị khối hướng dẫn trên trang chủ");
+assert.ok(!admin.text(".ab").includes("Hướng dẫn"), "Admin không có hướng dẫn trên thanh ngang");
+await admin.open("/admin");
+await admin.waitFor(() => admin.text("#kpis").includes("Người dùng"), "quay lại quản trị hệ thống");
+assert.match(admin.text(".ab"), /Quản lý người dùng/);
+assert.match(admin.text(".ab"), /Quản lý khảo sát/);
+assert.match(admin.text(".ab"), /Quản trị hệ thống/);
+assert.equal(admin.$('.stab button[data-tab="users"]')?.classList.contains("hidden"), true, "quản lý người dùng không còn lồng trong quản trị hệ thống");
+assert.equal(admin.$('.stab button[data-tab="surveys"]')?.classList.contains("hidden"), true, "quản lý khảo sát không còn lồng trong quản trị hệ thống");
 admin.click('.stab button[data-tab="reports"]');
 await admin.waitFor(() => admin.text("#reports").includes("Nội dung thử nghiệm báo cáo"), "danh sách báo cáo");
 admin.click('#reports [data-act="hide"]');
 await admin.waitFor(() => db("SELECT hidden FROM surveys WHERE id = ?", v2).hidden === 1, "ẩn khảo sát");
-admin.click('.stab button[data-tab="users"]');
-await admin.waitFor(() => admin.text("#users").includes("bob@test.vn"), "danh sách người dùng");
+await admin.open("/admin?view=users");
+await admin.waitFor(() => admin.text("#users").includes("bob@test.vn"), "danh sách người dùng tách riêng");
+assert.equal(admin.$("main h1").textContent, "Quản lý người dùng");
+assert.equal(admin.$("#tab-surveys").classList.contains("hidden"), true);
+await admin.open("/admin?view=surveys");
+await admin.waitFor(() => admin.d.querySelectorAll("#surveys tr[data-s]").length > 0, "trang quản lý khảo sát tách riêng");
+assert.equal(admin.$("main h1").textContent, "Quản lý khảo sát");
+assert.equal(admin.$("#tab-users").classList.contains("hidden"), true);
+await admin.open("/admin?view=users");
+await admin.waitFor(() => admin.text("#users").includes("bob@test.vn"), "quay lại quản lý người dùng");
 await admin.waitFor(() => /10 gợi ý; phân tích: HR 10, người dùng 5/.test(admin.text("#defQuota")), "mặc định hạn mức theo vai trò");
 const bobRow = [...admin.d.querySelectorAll("#users tr")].find(tr => tr.textContent.includes("bob@test.vn"));
 bobRow.querySelector('[data-k="quota_gen"]').value = "3";
@@ -466,16 +497,27 @@ await admin.waitFor(() => db("SELECT locked FROM users WHERE email = 'bob@test.v
 ok("báo cáo vi phạm → admin ẩn khảo sát, chỉnh hạn mức, khóa tài khoản; người thường không vào được trang admin");
 
 // Chi HR moi tao hop thu: Alice chua co quyen -> admin cap quyen HR o trang Quan tri
+await alice.open("/dashboard");
+assert.deepEqual([...alice.d.querySelectorAll(".ab .tn")].map(x => x.textContent.trim()), ["Trang chủ", "Khảo sát của tôi", "Khảo sát đã trả lời"]);
+assert.ok(alice.$('.sd a[href="/guide"]'), "Hướng dẫn nằm trong thanh bên của người dùng");
 await alice.open("/feedback");
 await alice.waitFor(() => !alice.$("#notHr").classList.contains("hidden"), "chưa phải HR: thông báo");
 assert.ok(!alice.text(".ab").includes("Hộp thư góp ý"), "không có tab Hộp thư góp ý");
-await admin.open("/admin");
-admin.click('.stab button[data-tab="users"]');
-await admin.waitFor(() => admin.text("#users").includes("alice@test.vn"), "danh sách người dùng");
+await admin.open("/admin?view=users");
+await admin.waitFor(() => admin.text("#users").includes("alice@test.vn"), "danh sách người dùng riêng");
 const aliceRow = [...admin.d.querySelectorAll("#users tr")].find(tr => tr.textContent.includes("alice@test.vn"));
 aliceRow.querySelector("[data-hr]").checked = true;
 aliceRow.querySelector("[data-hr]").dispatchEvent(new admin.w.Event("change", { bubbles: true }));
 await admin.waitFor(() => db("SELECT role FROM users WHERE email = 'alice@test.vn'").role === "hr", "cấp quyền HR");
+await alice.open("/dashboard");
+const hrNav = [...alice.d.querySelectorAll(".ab .tn")].map(x => x.textContent.trim());
+assert.deepEqual(hrNav, ["Trang chủ", "Quản lý khảo sát", "Phân tích", "Hộp thư góp ý"]);
+assert.ok(alice.$('.sd a[href="/guide"]'), "Hướng dẫn chuyển vào thanh bên cho HR");
+await alice.open("/hr-surveys");
+await alice.waitFor(() => alice.d.querySelectorAll("#surveys tr[data-s]").length > 0, "trang quản lý khảo sát HR riêng và tải được danh sách");
+assert.ok(alice.text(".ab").includes("Quản lý khảo sát"));
+assert.ok(alice.d.querySelectorAll('#surveys tr[data-s] [data-hide]').length > 0, "HR có thể ẩn/hiện khảo sát từ trang riêng");
+assert.ok(alice.d.querySelectorAll('#surveys tr[data-s] [data-del]').length > 0, "HR có thể xóa khảo sát từ trang riêng");
 // Admin tao tai khoan HR moi; HR dang nhap, doi mat khau
 admin.type("#hrUser", "Hr_account"); admin.type("#hrName", "Phòng Nhân sự"); admin.type("#hrPass", "Hr-mat-khau-1"); admin.submit("#newHr");
 await admin.waitFor(() => !admin.$("#hrOk").classList.contains("hidden"), "tạo tài khoản HR");
@@ -563,12 +605,16 @@ assert.match(alice.text("#charts"), /Xu hướng/);
 alice.click('#charts .hr.click[data-sat="1"]');
 await alice.waitFor(() => !alice.$("#tab-letters").classList.contains("hidden") && alice.$("#fSat").value === "1"
   && alice.d.querySelectorAll("#letters .fbl").length === 1, "bấm cột biểu đồ → danh sách thư mức 1");
-const satSel = alice.$('#letters select[data-act="sat"]'); satSel.value = "2"; satSel.dispatchEvent(new alice.w.Event("change", { bubbles: true }));
-await alice.waitFor(() => db("SELECT sat_by FROM fb_letters WHERE content LIKE 'Trưởng phòng%'").sat_by === "hr", "HR sửa mức hài lòng");
+const analyzedLetter = [...alice.d.querySelectorAll("#letters .fbl")].find(x => x.textContent.includes("Trưởng phòng"));
+assert.ok(analyzedLetter?.querySelector(".fb-ai-analysis"), "mỗi thư có khung phân tích AI");
+assert.match(analyzedLetter.textContent, /Vấn đề theo nội dung thư/);
+assert.equal(analyzedLetter.querySelector('select[data-act="sat"]'), null, "HR không có công cụ tự chỉnh mức hài lòng");
+assert.equal(db("SELECT sat_by FROM fb_letters WHERE content LIKE 'Trưởng phòng%'").sat_by, "ai");
+assert.ok(!alice.text("#anaAiNote").includes("bạn sửa được mức hài lòng"), "giao diện không cho HR sửa kết luận AI");
 await alice.open("/feedback-report?scope=all&period=30");
 await alice.waitFor(() => alice.text("#doc").includes("Tình hình góp ý kiểm thử."), "báo cáo PDF hộp thư");
 assert.match(alice.text("#doc"), /So sánh giữa các phòng ban/); assert.match(alice.text(".pmeta"), /Công ty ABC/);
-ok("đánh giá tình hình: AI chấm từng thư → biểu đồ (phân bố, phòng ban, chủ đề, xu hướng) + báo cáo; bấm biểu đồ → thư; HR sửa điểm");
+ok("đánh giá tình hình: AI phân loại và phân tích từng thư, HR chỉ xem kết luận; biểu đồ và báo cáo vẫn hoạt động");
 
 const aliceId = db("SELECT id FROM users WHERE email = 'alice@test.vn'").id;
 await admin.open(`/feedback?owner=${aliceId}`);
@@ -579,8 +625,8 @@ ok("admin: xem hộp thư của người dùng, thống kê thư góp ý");
 
 // Dang xuat
 await alice.open("/dashboard");
-await alice.waitFor(() => alice.$("#navLogout"), "nút đăng xuất");
-alice.click("#navLogout");
+await alice.waitFor(() => alice.$(".navLogout"), "nút đăng xuất");
+alice.click(".navLogout");
 await alice.waitFor(() => !alice.jar.ks_sess, "đăng xuất");
 ok("đăng xuất");
 

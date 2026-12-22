@@ -115,6 +115,8 @@ async function loadOverview() {
 }
 
 async function loadUsers() {
+  const ai = await api("/api/admin/ai");
+  $("defQuota").textContent = `${ai.defaults.gen} gợi ý; phân tích: HR ${ai.defaults.ana}, người dùng ${ai.defaults.ana_user}`;
   const list = await api(`/api/admin/users?q=${encodeURIComponent($("uq").value)}`);
   $("users").innerHTML = list.map(u => `<tr class="${u.locked ? "dim" : ""}" data-u="${u.id}">
     <td><b>${esc(u.name)}</b> ${u.is_admin ? '<span class="badge">Admin</span>' : u.is_hr ? '<span class="badge published">HR</span>' : ""}${u.locked ? '<span class="badge closed">Bị khóa</span>' : ""}
@@ -279,9 +281,17 @@ $("userSearch").onsubmit = (e) => { e.preventDefault(); loadUsers().catch(fail);
 $("surveySearch").onsubmit = (e) => { e.preventDefault(); loadSurveys().catch(fail); };
 $("showResolved").onchange = () => loadReports().catch(fail);
 
+const VIEW = ["users", "surveys"].includes(qs("view")) ? qs("view") : "system";
+const VIEW_TABS = { users: ["users"], surveys: ["surveys"], system: ["overview", "taxo", "reports"] };
+const FIRST_TAB = VIEW === "users" ? "users" : VIEW === "surveys" ? "surveys" : "overview";
+
 (async () => {
-  await initPage({ active: "admin", requireAdmin: true });
-  loadOverview().catch(fail);
+  await initPage({ active: VIEW === "users" ? "adminUsers" : VIEW === "surveys" ? "adminSurveys" : "admin", requireAdmin: true });
+  document.querySelector("main h1").textContent = VIEW === "users" ? "Quản lý người dùng" : VIEW === "surveys" ? "Quản lý khảo sát" : "Quản trị hệ thống";
+  document.querySelectorAll(".stab button[data-tab]").forEach(b => b.classList.toggle("hidden", !VIEW_TABS[VIEW].includes(b.dataset.tab)));
+  for (const t of Object.keys(loaders)) $(`tab-${t}`).classList.toggle("hidden", t !== FIRST_TAB);
+  document.querySelectorAll(".stab button[data-tab]").forEach(b => b.classList.toggle("active", b.dataset.tab === FIRST_TAB));
+  loaders[FIRST_TAB]().catch(fail);
 })();
 </script>
 </body>

@@ -20,7 +20,7 @@
   <nav class="stab" role="tablist">
     <button class="active" data-tab="boxes" id="tabBoxesBtn">Hộp thư</button>
     <button data-tab="letters">Thư góp ý <span class="rbadge hidden" id="newCount"></span></button>
-    <button data-tab="ana">✨ Đánh giá tình hình</button>
+    <button data-tab="ana">✨ AI phân tích</button>
   </nav>
   <div class="err" id="err"></div>
 
@@ -66,7 +66,7 @@
         <select id="fTopic" aria-label="Chủ đề" style="width:auto"><option value="">Mọi chủ đề</option></select>
         <select id="fStatus" aria-label="Trạng thái" style="width:auto"><option value="">Mọi trạng thái</option>
           <option value="new">Mới</option><option value="doing">Đang xử lý</option><option value="done">Đã xử lý</option></select>
-        <select id="fSat" aria-label="Mức hài lòng" style="width:auto"><option value="">Mọi mức hài lòng</option></select>
+        <select id="fSat" aria-label="Lọc phân loại AI" style="width:auto"><option value="">Mọi phân loại AI</option></select>
         <label class="check" style="margin:0"><input type="checkbox" id="fHidden"> Thư đã ẩn</label>
         <button class="small ghost hidden" id="fClear">Bỏ lọc</button>
       </div>
@@ -89,8 +89,7 @@
         <a class="btn ghost" id="btnFbPdf" target="_blank" rel="noopener">⤓ Báo cáo PDF</a><span class="muted" id="anaQuota"></span></div>
       <div class="progress hidden" id="anaProg"></div>
       <div class="err" id="anaErr"></div>
-      <p class="muted" style="margin-bottom:0" id="anaAiNote">AI chấm mức hài lòng của <b>từng thư</b> (mỗi thư chỉ chấm một lần và được lưu lại, lần sau không chấm lại) rồi viết đánh giá.
-        AI chỉ nhận nội dung thư, <b>không</b> nhận thông tin người gửi. Mọi con số và biểu đồ do hệ thống tự đếm; bạn sửa được mức hài lòng nếu thấy AI chấm sai.</p>
+      <p class="muted" style="margin-bottom:0" id="anaAiNote">AI tự động phân loại mức độ hài lòng và phân tích từng thư: vấn đề, nguyên nhân, ảnh hưởng, mức độ ảnh hưởng và hướng xử lý. Kết quả được lưu để HR xem lại; <b>HR không thể chỉnh sửa kết luận hoặc mức phân loại của AI</b>, mà quyết định hành động xử lý dựa trên thông tin được cung cấp. Khi nội dung không đủ căn cứ, AI phải ghi rõ chưa đủ thông tin thay vì suy diễn. AI chỉ nhận nội dung thư, <b>không</b> nhận thông tin người gửi.</p>
     </div>
     <div class="notice warn">Đây là mức hài lòng <b>thể hiện trong thư góp ý</b>, không đại diện cho toàn bộ nhân viên: người viết góp ý thường là người đang có điều chưa vui.
       Để đo mức hài lòng của cả công ty, hãy dùng <a href="/create?mode=tpl">khảo sát</a> (vd. mẫu eNPS).</div>
@@ -236,18 +235,30 @@ async function loadLetters(more = false) {
   } catch (e) { $("err").textContent = e.message; }
 }
 
+function aiAnalysisHtml(a) {
+  if (!a) return `<div class="fb-ai-analysis pending"><b>✨ AI chưa phân tích thư này</b><span>Hãy chạy phân tích bằng AI để nhận phân loại và đánh giá có căn cứ.</span></div>`;
+  const field = (label, value) => `<div><b>${label}</b><p>${esc(value || "Chưa đủ thông tin từ nội dung góp ý để xác định.")}</p></div>`;
+  return `<section class="fb-ai-analysis">
+    <div class="fb-ai-title"><b>✨ Phân tích của AI</b>${a.sufficient ? '<span class="badge published">Đủ căn cứ phân tích</span>' : '<span class="badge warn">Chưa đủ thông tin</span>'}</div>
+    ${field("Vấn đề", a.issue)}
+    ${field("Nguyên nhân", a.cause)}
+    <div class="fb-ai-impact"><div><b>Ảnh hưởng</b><p>${esc(a.impact || "Chưa đủ thông tin từ nội dung góp ý để xác định.")}</p></div><span class="badge ${a.impact_level === "cao" ? "hot" : a.impact_level === "trung_binh" ? "warn" : ""}">Mức độ: ${{cao:"Cao",trung_binh:"Trung bình",thap:"Thấp",khong_ro:"Chưa rõ"}[a.impact_level] || "Chưa rõ"}</span></div>
+    ${field("Hướng xử lý đề xuất", a.recommendation)}
+    ${a.evidence ? `<small class="fb-ai-evidence">Căn cứ trong thư: “${esc(a.evidence)}”</small>` : ""}
+  </section>`;
+}
+
 function letterHtml(l) {
   return `<div class="fbl ${l.hidden ? "hid" : ""}" data-id="${l.id}">
     <div class="row fbh"><b>${esc(l.box_name)}</b><span>· ${esc(l.topic_label)}${l.topic_by_ai ? ' <small title="Nhân viên chọn “Khác”, AI xếp vào chủ đề này">(AI xếp)</small>' : ""}</span>
-      <span>· ${fmtDay(l.day)}</span>${satBadge(l.sat)}${l.sat_by === "hr" ? `<small title="${ME.is_admin ? "HR đã sửa mức hài lòng" : "Bạn đã sửa mức hài lòng"}">(đã sửa)</small>` : ""}
+      <span>· ${fmtDay(l.day)}</span>${satBadge(l.sat)}
       <span class="badge ${l.status === "new" ? "hot" : l.status === "doing" ? "warn" : "published"}">${FB_STATUS[l.status]}</span>
       ${l.hidden ? '<span class="badge closed">Đã ẩn</span>' : ""}</div>
     <div class="fbc">${esc(l.content)}</div>
+    ${aiAnalysisHtml(l.ai_analysis)}
     ${l.reply ? `<div class="fbr"><b>${ME.is_admin ? "Phản hồi của HR" : "Phản hồi của bạn (nhân viên xem được)"}</b>${esc(l.reply)}</div>` : ""}
     ${ME.is_admin ? "" : `<div class="row fba">
       <select data-act="status" aria-label="Trạng thái">${Object.entries(FB_STATUS).map(([k, v]) => `<option value="${k}" ${k === l.status ? "selected" : ""}>${v}</option>`).join("")}</select>
-      <select data-act="sat" aria-label="Mức hài lòng">${l.sat ? "" : `<option value="">Mức hài lòng: chưa chấm</option>`}
-        ${[1, 2, 3, 4, 5].map(k => `<option value="${k}" ${k === l.sat ? "selected" : ""}>${SAT_EMO[k]} ${SAT[k]}</option>`).join("")}</select>
       <button class="ghost small" data-act="reply">${l.reply ? "Sửa phản hồi" : "Trả lời"}</button>
       <button class="ghost small" data-act="hide">${l.hidden ? "Bỏ ẩn" : "Ẩn thư"}</button>
     </div>`}
@@ -280,7 +291,7 @@ $("letters").addEventListener("change", (e) => {
   const sel = e.target.closest("select[data-act]"); if (!sel) return;
   const id = +sel.closest(".fbl").dataset.id;
   if (sel.dataset.act === "status") updateLetter(id, { status: sel.value });
-  if (sel.dataset.act === "sat" && sel.value) updateLetter(id, { sat: +sel.value });
+
 });
 $("letters").addEventListener("click", (e) => {
   const b = e.target.closest("button[data-act]"); if (!b) return;
@@ -350,7 +361,7 @@ $("btnAnalyze").onclick = () => busy($("btnAnalyze"), "Đang phân tích…", as
     const usage = { tokens: 0, calls: 0 };
     let done = st.total - st.unscored, remaining = st.unscored;
     while (remaining > 0) {
-      prog(`AI đang chấm mức hài lòng từng thư… (${done}/${st.total})`);
+      prog(`AI đang phân loại và phân tích từng thư… (${done}/${st.total})`);
       const { r } = await aiStep(withOwner("/api/fb/analyze/score"), { ...body, run: st.run }, prog);
       usage.tokens += r.usage.tokens; usage.calls += r.usage.calls;
       if (!r.scored) break; // AI khong cham duoc them thu nao -> dung, tranh lap vo han

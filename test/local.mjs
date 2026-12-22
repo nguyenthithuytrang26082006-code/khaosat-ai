@@ -42,7 +42,15 @@ function fakeResult(props, prompt = "") {
     for (const m of prompt.matchAll(/^\[(\d+)\] \(nhân viên chọn chủ đề: [^)]*\) (.*)$/gm)) {
       const [, id, text] = m;
       if (text.includes("BỎ QUA")) continue; // AI "quen" mot thu
-      items.push({ id: +id, sat: /tệ|bức xúc/.test(text) ? 1 : /cảm ơn/i.test(text) ? 5 : /SAI ĐIỂM/.test(text) ? 9 : 3, topic: /lương/.test(text) ? "luong_thuong" : "khac" });
+      const insufficient = text.includes("THIẾU CĂN CỨ");
+      items.push({ id: +id, sat: /tệ|bức xúc/.test(text) ? 1 : /cảm ơn/i.test(text) ? 5 : /SAI ĐIỂM/.test(text) ? 9 : 3,
+        topic: /lương/.test(text) ? "luong_thuong" : "khac", sufficient: !insufficient,
+        issue: insufficient ? "AI tự đoán vấn đề" : "Vấn đề được nêu trong thư",
+        cause: insufficient ? "AI tự đoán nguyên nhân" : "Nguyên nhân theo nội dung thư",
+        impact: insufficient ? "AI tự đoán ảnh hưởng" : "Ảnh hưởng theo nội dung thư",
+        impact_level: insufficient ? "cao" : "trung_binh",
+        recommendation: insufficient ? "AI tự đoán hướng xử lý" : "Trao đổi và xác minh phản ánh",
+        evidence: insufficient ? "" : text.slice(0, 80) });
     }
     return { items };
   }
@@ -533,6 +541,16 @@ async function feedbackTests() {
   assert.equal((await hr.get("/api/me")).data.user.can_feedback, true);
   ok("chỉ tài khoản HR (do admin cấp quyền) mới tạo được hộp thư");
 
+  // ---- Quan ly khao sat HR: danh sach / an hien / xoa giong module Admin ----
+  const managedSurvey = (await expect(nv1.post("/api/surveys", { title: "Khảo sát do nhân viên tạo" }), 200, "nhân viên tạo khảo sát để HR quản lý")).data.id;
+  const hrSurveyList = await expect(hr.get("/api/hr/surveys"), 200, "HR xem danh sách khảo sát toàn hệ thống");
+  assert.ok(hrSurveyList.data.some(s => s.id === managedSurvey && !s.is_owner), "HR thấy khảo sát do tài khoản khác tạo");
+  await expect(nv1.get("/api/hr/surveys"), 403, "người dùng thường không vào được quản lý khảo sát HR");
+  await expect(hr.post(`/api/hr/surveys/${managedSurvey}`, { hidden: true }), 200, "HR ẩn khảo sát của tài khoản khác");
+  await expect(hr.post(`/api/hr/surveys/${managedSurvey}/delete`, { confirm_delete_responses: true }), 200, "HR xóa khảo sát toàn hệ thống");
+  await expect(hr.get(`/api/surveys/${managedSurvey}`), 404, "khảo sát HR xóa không còn tồn tại");
+  ok("HR quản lý khảo sát toàn hệ thống: xem danh sách, ẩn/hiện và xóa như module Admin");
+
   // ---- HR tao hop thu ----
   r = await expect(hr.get("/api/fb/boxes"), 200, "danh sách hộp thư");
   const hub = r.data.hub;
@@ -632,13 +650,12 @@ async function feedbackTests() {
   assert.equal(s.trend.length, 1); assert.equal(s.unit, "week");
   r = await expect(hr.get(`/api/fb/letters?sat=1`), 200, "bấm cột biểu đồ → danh sách thư");
   assert.equal(r.data.total, 2);
-  // HR sua diem -> bieu do cap nhat
+  // HR khong duoc tu sua ket luan / muc phan loai AI
   const neutral = (await hr.get(`/api/fb/letters?box=${kd}&sat=3`)).data.items[0];
-  await expect(hr.post(`/api/fb/letters/${neutral.id}`, { sat: 7 }), 400, "điểm ngoài thang");
-  r = await expect(hr.post(`/api/fb/letters/${neutral.id}`, { sat: 2 }), 200, "HR sửa điểm");
-  assert.equal(r.data.sat_by, "hr");
+  await expect(hr.post(`/api/fb/letters/${neutral.id}`, { sat: 7 }), 400, "chặn sửa mức AI ngoài thang");
+  await expect(hr.post(`/api/fb/letters/${neutral.id}`, { sat: 2 }), 400, "HR không thể sửa kết luận AI");
   s = (await hr.get("/api/fb/stats?scope=all&period=30")).data;
-  assert.deepEqual(s.dist, { 1: 2, 2: 1, 3: 2, 4: 0, 5: 1 });
+  assert.deepEqual(s.dist, { 1: 2, 2: 0, 3: 3, 4: 0, 5: 1 });
   // An thu -> khong tinh
   await expect(hr.post(`/api/fb/letters/${neutral.id}`, { hidden: true }), 200, "ẩn thư");
   assert.equal((await hr.get("/api/fb/stats?scope=all&period=30")).data.n, 7);
@@ -648,7 +665,18 @@ async function feedbackTests() {
   assert.equal(st2.unscored, 0, "thư đã chấm không chấm lại (tiết kiệm token)");
   const a2 = (await hr.ai("/api/fb/analyze/summary", { run: st2.run, scope: kt, period: "all" })).data;
   assert.equal(a2.scope_name, "Phòng Kỹ thuật"); assert.deepEqual(a2.summary.departments, []); assert.equal(a2.summary.focus, null);
-  ok("biểu đồ tính bằng code: phân bố, chỉ số, theo chủ đề/phòng ban/thời gian; HR sửa điểm, ẩn thư → cập nhật; phân tích từng phòng");
+  ok("biểu đồ tính bằng code: phân bố, chỉ số, theo chủ đề/phòng ban/thời gian; HR không sửa được kết luận AI, ẩn thư → cập nhật; phân tích từng phòng");
+
+  // ---- AI khong du can cu: backend luu trang thai khong suy dien ----
+  await send(nv2, kd, "THIẾU CĂN CỨ: nội dung này chưa đủ thông tin để kết luận");
+  const st3 = (await hr.post("/api/fb/analyze/start", { scope: kd, period: "all" })).data;
+  assert.ok(st3.unscored >= 1);
+  await hr.ai("/api/fb/analyze/score", { run: st3.run, scope: kd, period: "all" });
+  const unsure = (await hr.get(`/api/fb/letters?box=${kd}`)).data.items.find(x => x.content.includes("THIẾU CĂN CỨ"));
+  assert.equal(unsure.ai_analysis.sufficient, false);
+  for (const k of ["issue", "cause", "impact", "recommendation"]) assert.match(unsure.ai_analysis[k], /Chưa đủ thông tin/);
+  assert.equal(unsure.ai_analysis.impact_level, "khong_ro");
+  ok("AI đánh dấu chưa đủ thông tin và backend loại bỏ nội dung suy diễn");
 
   // ---- Dong hop, admin, xoa ----
   await expect(hr.post(`/api/fb/boxes/${kd}`, { status: "closed" }), 200, "đóng hộp");
