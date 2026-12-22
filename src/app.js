@@ -519,6 +519,48 @@ async function route(request, env) {
   if (!path.startsWith("/api/")) throw new HttpError(404, "Không tìm thấy.");
   const user = await requireUser(request, env);
 
+  // HR co trang quan ly khao sat rieng: cung bo loc / bang danh sach voi Admin,
+  // nhung chi co quyen xoa cac khao sat do chinh HR tao.
+  if (path === "/api/hr/surveys" && method === "GET") {
+    if (!user.is_hr) throw new HttpError(403, "Chỉ tài khoản HR mới truy cập được mục quản lý khảo sát.");
+    const terms = likeTerms(url.searchParams.get("q") || "");
+    const status = ["draft", "published", "closed", "archived"].includes(url.searchParams.get("status")) ? url.searchParams.get("status") : "";
+    const where = [...terms.map(() => "s.search_text LIKE ? ESCAPE '\\'"), ...(status ? ["s.status = ?"] : [])];
+    const { results } = await db.prepare(
+      `SELECT s.id, s.code, s.topic, s.title, s.status, s.visibility, s.hidden, s.created, s.published_at, s.owner_id,
+              u.name AS owner_name, u.email AS owner_email,
+              (SELECT COUNT(*) FROM responses r WHERE r.survey_id = s.id) AS n,
+              (SELECT COUNT(*) FROM reports p WHERE p.survey_id = s.id AND p.resolved = 0) AS reports
+       FROM surveys s JOIN users u ON u.id = s.owner_id ${where.length ? "WHERE " + where.join(" AND ") : ""}
+       ORDER BY s.updated DESC LIMIT 300`).bind(...terms, ...(status ? [status] : [])).all();
+    return json(results.map(r => ({ ...r, hidden: !!r.hidden, is_owner: r.owner_id === user.id, topic_label: topicLabel(r.topic) })));
+  }
+  m = /^\/api\/hr\/surveys\/([a-f0-9]{10})\/delete$/.exec(path);
+  if (m && method === "POST") {
+    if (!user.is_hr) throw new HttpError(403, "Chỉ tài khoản HR mới được quản lý khảo sát.");
+    const survey = await mustLoad(db, m[1]);
+    const nResp = (await db.prepare("SELECT COUNT(*) AS n FROM responses WHERE survey_id = ?").bind(survey.id).first())?.n || 0;
+    const del = await readJson(request).catch(() => ({}));
+    if (nResp > 0 && del.confirm_delete_responses !== true)
+      throw new HttpError(409, `Khảo sát này đã có ${nResp} câu trả lời. Hãy xác nhận xóa cùng toàn bộ câu trả lời.`);
+    await db.batch([
+      ...["responses", "analyses", "reports", "analysis_runs"].map(t => db.prepare(`DELETE FROM ${t} WHERE survey_id = ?`).bind(survey.id)),
+      db.prepare("UPDATE surveys SET successor_id = NULL WHERE successor_id = ?").bind(survey.id),
+      db.prepare("UPDATE surveys SET parent_id = NULL WHERE parent_id = ?").bind(survey.id),
+      db.prepare("DELETE FROM surveys WHERE id = ?").bind(survey.id),
+    ]);
+    return json({ ok: true });
+  }
+  m = /^\/api\/hr\/surveys\/([a-f0-9]{10})$/.exec(path);
+  if (m && method === "POST") {
+    if (!user.is_hr) throw new HttpError(403, "Chỉ tài khoản HR mới được quản lý khảo sát.");
+    const survey = await mustLoad(db, m[1]);
+    const body = await readJson(request);
+    if (typeof body.hidden !== "boolean") throw new HttpError(400, "Yêu cầu ẩn/hiện khảo sát không hợp lệ.");
+    await db.prepare("UPDATE surveys SET hidden = ?, updated = ? WHERE id = ?").bind(body.hidden ? 1 : 0, now(), survey.id).run();
+    return json({ ok: true });
+  }
+
   if (path === "/api/my/quota" && method === "GET") return json(await quotaInfo(db, env, user));
 
   if (path === "/api/me/password" && method === "POST") {

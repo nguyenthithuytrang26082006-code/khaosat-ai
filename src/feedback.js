@@ -1,7 +1,7 @@
 // Hop thu gop y.
 // - HR tao hop thu (moi phong ban mot hop) + mot link chung liet ke cac hop.
 // - Nhan vien PHAI dang nhap de gui (chong spam, gioi han/ngay, xem lai thu cua minh) nhung HR KHONG BAO GIO biet nguoi gui.
-// - AI cham muc hai long (1-5) TUNG THU, ket qua duoc luu lai; bieu do do code tu dem -> khop voi du lieu, kiem chung duoc.
+// - AI tu phan loai muc hai long va phan tich tung thu; HR chi xem ket qua, khong sua ket luan AI.
 // - AI viet danh gia tong quan cho "tat ca phong ban" hoac tung phong ban.
 import { HttpError, json, readJson, now, randomHex, vnDay } from "./http.js";
 import { currentUser, requireUser } from "./auth.js";
@@ -30,12 +30,19 @@ const topicOf = (l) => (l.topic === "khac" && l.ai_topic ? l.ai_topic : l.topic)
 const TOPIC_SQL = "(CASE WHEN l.topic = 'khac' AND l.ai_topic IS NOT NULL THEN l.ai_topic ELSE l.topic END)";
 const validBoxId = (id) => /^[a-f0-9]{10}$/.test(id || "");
 const clean = (s, max) => String(s ?? "").replace(/\r\n/g, "\n").trim().slice(0, max);
+const parseAiAnalysis = (value) => {
+  try {
+    const parsed = value ? (typeof value === "string" ? JSON.parse(value) : value) : null;
+    return parsed && typeof parsed === "object" && typeof parsed.sufficient === "boolean" ? parsed : null;
+  } catch { return null; }
+};
+const hasAiAnalysis = (letter) => !!parseAiAnalysis(letter.ai_analysis);
 
 // Thu gui cho HR: KHONG co user_id / ten / email / gio gui
 const hrLetter = (l) => ({
   id: l.id, box_id: l.box_id, box_name: l.box_name, topic: topicOf(l), topic_label: FB_TOPICS[topicOf(l)] || FB_TOPICS.khac,
   topic_by_ai: l.topic === "khac" && !!l.ai_topic, content: l.content, day: l.day, status: l.status, reply: l.reply || "",
-  hidden: !!l.hidden, sat: l.sat ?? null, sat_by: l.sat_by || null,
+  hidden: !!l.hidden, sat: l.sat ?? null, ai_analysis: parseAiAnalysis(l.ai_analysis),
 });
 
 // ------------------------------------------------------------ thong ke ----
@@ -84,31 +91,55 @@ export function fbStats(letters, boxes, period) {
 }
 
 // ------------------------------------------------------------ AI ----
+const NOT_ENOUGH = "Chưa đủ thông tin từ nội dung góp ý để xác định.";
 const SCORE_SCHEMA = {
   type: "object",
   properties: { items: { type: "array", items: { type: "object",
-    properties: { id: { type: "integer" }, sat: { type: "integer" }, topic: { type: "string", enum: Object.keys(FB_TOPICS) } },
-    required: ["id", "sat", "topic"] } } },
+    properties: {
+      id: { type: "integer" },
+      sat: { type: "integer" },
+      topic: { type: "string", enum: Object.keys(FB_TOPICS) },
+      sufficient: { type: "boolean" },
+      issue: { type: "string" },
+      cause: { type: "string" },
+      impact: { type: "string" },
+      impact_level: { type: "string", enum: RISK_LEVELS },
+      recommendation: { type: "string" },
+      evidence: { type: "string" },
+    },
+    required: ["id", "sat", "topic", "sufficient", "issue", "cause", "impact", "impact_level", "recommendation", "evidence"] } } },
   required: ["items"],
 };
 
 export async function scoreLetters(ctx, llm, letters) {
   const topics = Object.entries(FB_TOPICS).map(([k, v]) => `${k} (${v})`).join(", ");
-  const system = "Bạn là chuyên viên nhân sự. Bạn đọc thư góp ý ẩn danh của nhân viên và chấm mức độ hài lòng THỂ HIỆN TRONG TỪNG THƯ. " +
-    "Chỉ dựa vào nội dung thư, không suy diễn thêm.";
-  const user = `Thang điểm "sat":
+  const system = "Bạn là chuyên viên phân tích nhân sự. Bạn đọc thư góp ý ẩn danh và phân tích đúng những gì nội dung thể hiện. " +
+    "Không suy diễn, không tự tạo bối cảnh, động cơ, nguyên nhân hay hậu quả không được nêu hoặc không có căn cứ trong thư. " +
+    "Nếu không đủ căn cứ, phải ghi rõ chưa đủ thông tin; tuyệt đối không lấp chỗ trống bằng phỏng đoán.";
+  const user = `PHÂN LOẠI MỨC HÀI LÒNG (sat):
 1 = Rất không hài lòng (bức xúc mạnh, bị đối xử tệ, muốn nghỉ việc, vấn đề nghiêm trọng)
 2 = Không hài lòng (than phiền, chỉ ra vấn đề)
 3 = Trung lập (đề xuất hoặc hỏi thông tin, không rõ thái độ)
 4 = Hài lòng (nhìn chung tích cực, góp ý nhẹ)
 5 = Rất hài lòng (khen ngợi, cảm ơn rõ ràng)
+Nếu nội dung quá ngắn hoặc không thể hiện thái độ, chọn 3 thay vì đoán.
+
 "topic": chủ đề chính dựa vào NỘI DUNG thư (không phụ thuộc chủ đề nhân viên đã chọn), một trong: ${topics}.
-Chỉ chọn "khac" khi nội dung thật sự không thuộc chủ đề nào ở trên (vd. làm thêm giờ, phòng họp, thiết bị → moi_truong; OT không trả lương → luong_thuong).
+
+PHÂN TÍCH TỪNG THƯ:
+- sufficient: true chỉ khi nội dung đủ căn cứ để nhận diện một vấn đề hoặc nội dung cụ thể; nếu thư quá ngắn, mơ hồ hoặc không có thông tin thực chất thì false.
+- issue: vấn đề được nêu trực tiếp. Nếu không xác định được, ghi chính xác: "${NOT_ENOUGH}"
+- cause: nguyên nhân chỉ được nêu khi thư nói rõ hoặc có căn cứ trực tiếp; không suy đoán động cơ. Nếu không rõ, ghi chính xác: "${NOT_ENOUGH}"
+- impact: ảnh hưởng chỉ ghi khi nội dung có căn cứ; không khẳng định hậu quả chưa xảy ra. Nếu không rõ, ghi chính xác: "${NOT_ENOUGH}"
+- impact_level: cao, trung_binh, thap hoặc khong_ro. Chỉ chọn mức khi có căn cứ; nếu không, chọn khong_ro.
+- recommendation: đề xuất hành động cụ thể, gắn trực tiếp với vấn đề có căn cứ. Nếu thư chưa đủ thông tin để đề xuất có trách nhiệm, ghi chính xác: "${NOT_ENOUGH}"
+- evidence: trích ngắn một cụm từ/câu có thật trong thư làm căn cứ. Không tạo trích dẫn. Nếu không có thì để chuỗi rỗng.
+- Nếu sufficient=false, mọi trường issue/cause/impact/recommendation phải ghi chính xác "${NOT_ENOUGH}" và impact_level=khong_ro.
 
 Các thư (số trong ngoặc vuông là mã thư):
 ${letters.map(l => `[${l.id}] (nhân viên chọn chủ đề: ${FB_TOPICS[l.topic] || "Khác"}) ${l.content.slice(0, SCORE_CHARS).replace(/\s+/g, " ")}`).join("\n")}
 
-Trả về đúng một mục cho MỖI thư, "id" là mã thư.`;
+Trả về đúng một mục cho MỖI thư, "id" là mã thư. Nội dung phân tích súc tích, tiếng Việt có dấu.`;
   const out = await llmJson(ctx, llm, system, user, SCORE_SCHEMA, { temperature: 0.1, effort: "low" });
   const valid = new Set(letters.map(l => l.id)), seen = new Set(), res = [];
   for (const it of out.items || []) {
@@ -116,7 +147,25 @@ Trả về đúng một mục cho MỖI thư, "id" là mã thư.`;
     const sat = Math.round(Number(it.sat));
     if (!SATS.includes(sat)) continue;
     seen.add(it.id);
-    res.push({ id: it.id, sat, topic: FB_TOPICS[it.topic] ? it.topic : "khac" });
+    const source = letters.find(l => l.id === it.id);
+    const evidence = clean(it.evidence, 300);
+    const normalizeEvidence = (value) => String(value ?? "").normalize("NFC").toLocaleLowerCase("vi").replace(/\s+/g, " ").trim();
+    // Chi chap nhan ket luan du can cu khi trich dan la mot doan thuc su co trong thu goc.
+    const evidenceIsGrounded = !!evidence && normalizeEvidence(source?.content).includes(normalizeEvidence(evidence));
+    const sufficient = it.sufficient === true && evidenceIsGrounded;
+    const analysis = sufficient ? {
+      sufficient: true,
+      issue: clean(it.issue, 500) || NOT_ENOUGH,
+      cause: clean(it.cause, 500) || NOT_ENOUGH,
+      impact: clean(it.impact, 500) || NOT_ENOUGH,
+      impact_level: RISK_LEVELS.includes(it.impact_level) ? it.impact_level : "khong_ro",
+      recommendation: clean(it.recommendation, 700) || NOT_ENOUGH,
+      evidence,
+    } : {
+      sufficient: false, issue: NOT_ENOUGH, cause: NOT_ENOUGH, impact: NOT_ENOUGH,
+      impact_level: "khong_ro", recommendation: NOT_ENOUGH, evidence: "",
+    };
+    res.push({ id: it.id, sat, topic: FB_TOPICS[it.topic] ? it.topic : "khac", ai_analysis: analysis });
   }
   return res;
 }
@@ -268,7 +317,7 @@ async function scopeLetters(db, ownerId, scope, period, limit) {
   if (scope !== "all") { where.push("l.box_id = ?"); params.push(scope); }
   if (PERIOD_DAYS[period]) { where.push("l.created >= ?"); params.push(now() - PERIOD_DAYS[period] * 86400); }
   return (await db.prepare(
-    `SELECT l.id, l.box_id, b.name AS box_name, l.topic, l.ai_topic, l.content, l.day, l.sat
+    `SELECT l.id, l.box_id, b.name AS box_name, l.topic, l.ai_topic, l.content, l.day, l.sat, l.ai_analysis
      FROM fb_letters l JOIN fb_boxes b ON b.id = l.box_id WHERE ${where.join(" AND ")} ORDER BY l.id DESC LIMIT ?`)
     .bind(...params, limit).all()).results;
 }
@@ -464,10 +513,7 @@ export async function handleFeedback({ request, env, url, path, method, db, cfg,
       stmts.push(db.prepare("UPDATE fb_letters SET reply = ?, replied_at = ? WHERE id = ?").bind(reply || null, reply ? now() : null, l.id));
     }
     if ("hidden" in b) stmts.push(db.prepare("UPDATE fb_letters SET hidden = ? WHERE id = ?").bind(b.hidden ? 1 : 0, l.id));
-    if ("sat" in b) {
-      if (!SATS.includes(b.sat)) throw new HttpError(400, "Mức hài lòng phải từ 1 đến 5.");
-      stmts.push(db.prepare("UPDATE fb_letters SET sat = ?, sat_by = 'hr' WHERE id = ?").bind(b.sat, l.id));
-    }
+    if ("sat" in b) throw new HttpError(400, "Mức phân loại do AI tự động thực hiện; HR không thể chỉnh sửa kết luận.");
     if (stmts.length) await db.batch(stmts);
     const row = await db.prepare("SELECT l.*, b.name AS box_name FROM fb_letters l JOIN fb_boxes b ON b.id = l.box_id WHERE l.id = ?").bind(l.id).first();
     return json(hrLetter(row));
@@ -503,23 +549,23 @@ export async function handleFeedback({ request, env, url, path, method, db, cfg,
         db.prepare("DELETE FROM analysis_runs WHERE created < ?").bind(now() - 86400),
       ]);
       await quota.add(user.id, "ana", 1, 0);
-      return json({ run, total: letters.length, unscored: letters.filter(l => !l.sat).length, quota: await quota.info(user) });
+      return json({ run, total: letters.length, unscored: letters.filter(l => !hasAiAnalysis(l)).length, quota: await quota.info(user) });
     }
 
     const run = await checkRun(db, b, user, key);
     const letters = await scopeLetters(db, readOwner, scope, period, MAX_LETTERS);
 
     if (m[1] === "score") {
-      const todo = letters.filter(l => !l.sat).slice(0, SCORE_BATCH);
+      const todo = letters.filter(l => !hasAiAnalysis(l)).slice(0, SCORE_BATCH);
       if (!todo.length) return json({ scored: 0, remaining: 0, usage: { tokens: 0, calls: 0 } });
       const { result, usage } = await runStep(db, run, user, quota, (usage) => scoreLetters({ db, cfg, usage }, llm, todo));
       const byId = new Map(todo.map(l => [l.id, l]));
       if (result.length) {
         await db.batch(result.map(r => db.prepare(
-          "UPDATE fb_letters SET sat = ?, sat_by = 'ai', ai_topic = COALESCE(ai_topic, ?) WHERE id = ? AND sat IS NULL")
-          .bind(r.sat, byId.get(r.id).topic === "khac" && r.topic !== "khac" ? r.topic : null, r.id)));
+          "UPDATE fb_letters SET sat = ?, sat_by = 'ai', ai_topic = ?, ai_analysis = ? WHERE id = ?")
+          .bind(r.sat, byId.get(r.id).topic === "khac" && r.topic !== "khac" ? r.topic : null, JSON.stringify(r.ai_analysis), r.id)));
       }
-      const remaining = letters.filter(l => !l.sat).length - result.length;
+      const remaining = letters.filter(l => !hasAiAnalysis(l)).length - result.length;
       return json({ scored: result.length, remaining, usage });
     }
 

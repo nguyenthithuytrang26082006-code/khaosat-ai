@@ -3,44 +3,207 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>KhảoSát AI – Khảo sát nhân sự, giữ chân nhân viên</title>
-<meta name="description" content="Tạo khảo sát nhân viên từ 30 mẫu nhân sự hoặc để AI gợi ý câu hỏi. AI nhóm ý kiến, tóm tắt vấn đề và chỉ ra nguy cơ nghỉ việc.">
+<title>FPT Survey – Lắng nghe nhân viên, giữ chân người tài</title>
+<meta name="description" content="Nền tảng khảo sát nhân sự ứng dụng AI của FPT Telecom, giúp doanh nghiệp lắng nghe nhân viên, phân tích trải nghiệm và cải thiện gắn kết.">
 <link rel="preconnect" href="https://fonts.googleapis.com"><link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link href="https://fonts.googleapis.com/css2?family=Be+Vietnam+Pro:wght@400;500;600;700;800&display=swap" rel="stylesheet">
 <link rel="stylesheet" href="/assets/app.css">
 </head>
-<body>
-<section class="hero2">
-  <h1>Lắng nghe nhân viên. Giữ chân người giỏi.</h1>
-  <p class="lead">Tạo khảo sát nhân sự từ thư viện mẫu hoặc để AI gợi ý câu hỏi. Khi có câu trả lời, AI nhóm ý kiến, tóm tắt vấn đề và chỉ ra nguy cơ nghỉ việc.</p>
-  <div class="actions" style="justify-content:center" id="cta"></div>
-  <form class="search-box" id="searchForm" role="search">
-    <input type="search" id="q" placeholder="Tìm mẫu theo tên, chủ đề hoặc mã (vd. HR-RET-001)… không cần gõ dấu" aria-label="Từ khóa">
-    <button>Tìm</button>
-  </form>
+<body class="home-page">
+
+<!-- HERO: nội dung hai cột theo ảnh tham chiếu -->
+<section class="home-hero">
+  <div class="home-wrap home-hero-inner">
+    <div class="home-hero-copy">
+      <span class="home-kicker">Nền tảng khảo sát nhân sự của FPT Telecom</span>
+      <h1>Lắng nghe nhân viên.<br>Thấu hiểu đội ngũ.<br><span>Giữ chân người tài.</span></h1>
+      <p class="home-lead">Nền tảng khảo sát nhân sự ứng dụng AI, giúp doanh nghiệp thu thập phản hồi, phân tích trải nghiệm nhân viên và đưa ra quyết định nhân sự hiệu quả.</p>
+      <div class="actions home-hero-actions" id="cta"></div>
+    </div>
+
+    <div class="home-hero-visual" aria-label="Minh họa bảng phân tích gắn kết nhân viên">
+      <div class="hero-window">
+        <div class="hero-window-head">
+          <div class="window-dots" aria-hidden="true"><i></i><i></i><i></i></div>
+          <span>Minh họa giao diện</span>
+        </div>
+        <div class="hero-chart-card">
+          <div class="hero-chart-title">
+            <b>Mức độ gắn kết nhân viên</b>
+            <div><span class="legend-blue">● Gắn kết</span><span class="legend-green">● Giữ chân</span></div>
+          </div>
+          <svg class="hero-line-chart" viewBox="0 0 520 190" role="img" aria-label="Biểu đồ xu hướng gắn kết và giữ chân nhân viên tăng dần">
+            <defs>
+              <linearGradient id="heroChartFill" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#1675b9" stop-opacity=".14"/><stop offset="1" stop-color="#1675b9" stop-opacity="0"/></linearGradient>
+            </defs>
+            <path d="M18 150 H502 M18 105 H502 M18 60 H502" fill="none" stroke="#e8eef5" stroke-width="1.5" stroke-dasharray="4 6"/>
+            <path d="M18 145 L88 124 L150 131 L212 96 L278 100 L344 74 L408 54 L502 42 L502 175 L18 175 Z" fill="url(#heroChartFill)"/>
+            <path d="M18 145 L88 124 L150 131 L212 96 L278 100 L344 74 L408 54 L502 42" fill="none" stroke="#0872b9" stroke-width="5" stroke-linecap="round" stroke-linejoin="round"/>
+            <path d="M18 158 L88 151 L150 142 L212 135 L278 126 L344 113 L408 101 L502 83" fill="none" stroke="#1bad68" stroke-width="5" stroke-linecap="round" stroke-linejoin="round"/>
+            <circle cx="502" cy="42" r="6" fill="#f36f21"/><circle cx="502" cy="83" r="6" fill="#1bad68"/>
+          </svg>
+        </div>
+        <div class="hero-mini-grid">
+          <div class="hero-mini-card">
+            <span class="mini-label">CÂU HỎI KHẢO SÁT</span>
+            <b>Bạn hài lòng với môi trường làm việc hiện tại?</b>
+            <div class="survey-dots" aria-hidden="true"><i></i><i></i><i></i><i class="selected"></i><i></i></div>
+          </div>
+          <div class="hero-mini-card hero-ai-card">
+            <span class="mini-label"><i>✦</i> GỢI Ý TỪ AI</span>
+            <b>Nhóm ý kiến về thông tin cần được xem xét trong kỳ này.</b>
+            <span class="ai-spark" aria-hidden="true">✦</span>
+          </div>
+        </div>
+      </div>
+    </div>
+  </div>
 </section>
 
-<main class="wrap">
-  <section class="gsum hidden" id="gsum" aria-label="Hướng dẫn nhanh">
-    <div class="gsh">
-      <div><span class="eb">Mới dùng lần đầu?</span><h2>Bắt đầu trong 4 bước</h2></div>
-      <a class="btn ol" href="/guide">Xem hướng dẫn đầy đủ →</a>
+<!-- BẮT ĐẦU TRONG 4 BƯỚC: chỉ ẩn với Admin theo yêu cầu -->
+<section class="home-steps-band" id="homeStepsSection">
+  <div class="home-wrap">
+    <div class="gsum hidden" id="gsum" aria-label="Hướng dẫn nhanh">
+      <div class="gsh">
+        <div><span class="home-section-kicker">Mới dùng lần đầu?</span><h2>Bắt đầu trong 4 bước</h2></div>
+        <a class="btn ol home-outline-btn" href="/guide">Xem hướng dẫn đầy đủ <span aria-hidden="true">→</span></a>
+      </div>
+      <ol class="gsteps">
+        <li>
+          <span class="step-icon step-blue" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M7 3.8h7l4 4V20H7z"/><path d="M14 4v4h4M12 11v5M9.5 13.5h5"/></svg></span>
+          <b>1. Tạo khảo sát</b><span>Chọn mẫu hoặc để AI gợi ý câu hỏi.</span>
+        </li>
+        <li>
+          <span class="step-icon step-orange" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="m20 4-7.5 16-2.2-6.3L4 11.5z"/><path d="m10.3 13.7 4-4"/></svg></span>
+          <b>2. Gửi khảo sát</b><span>Chia sẻ liên kết để đồng nghiệp tham gia.</span>
+        </li>
+        <li>
+          <span class="step-icon step-green" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M4 19V5M4 19h17M8 16v-5M13 16V7M18 16V3"/></svg></span>
+          <b>3. Phân tích kết quả</b><span>AI nhóm ý kiến và tóm tắt vấn đề.</span>
+        </li>
+        <li>
+          <span class="step-icon step-heart" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M20.5 8.8c0 5-8.5 10-8.5 10s-8.5-5-8.5-10a4.4 4.4 0 0 1 8.5-1.4 4.4 4.4 0 0 1 8.5 1.4Z"/></svg></span>
+          <b>4. Cải thiện trải nghiệm nhân viên</b><span>Hành động theo đề xuất để giữ chân nhân tài.</span>
+        </li>
+      </ol>
+      <p class="gshr hidden" id="gsHr"><b>Tài khoản HR:</b> bạn có thêm <b>Hộp thư góp ý</b> để nhận góp ý ẩn danh theo phòng ban. <a href="/guide#hr">Xem hướng dẫn dành cho HR →</a></p>
     </div>
-    <ol class="gsteps">
-      <li><span class="num">1</span><b>Tạo khảo sát</b><span>Chọn mẫu có sẵn, nhờ AI gợi ý hoặc tự soạn, rồi bấm <i>Đăng khảo sát</i>.</span></li>
-      <li><span class="num">2</span><b>Gửi cho nhân viên</b><span>Chia sẻ link hoặc mã QR. Mỗi người trả lời một lần, ẩn danh.</span></li>
-      <li><span class="num">3</span><b>Xem kết quả</b><span>Biểu đồ từng câu, so sánh theo phòng ban; tải file kết quả lên để phân tích.</span></li>
-      <li><span class="num">4</span><b>Hành động</b><span>AI tóm tắt vấn đề, đánh giá nguy cơ nghỉ việc và gợi ý việc nên làm.</span></li>
-    </ol>
-    <p class="gshr hidden" id="gsHr"><b>Tài khoản HR:</b> bạn có thêm <b>Hộp thư góp ý</b> để nhận góp ý ẩn danh theo phòng ban. <a href="/guide#hr">Xem hướng dẫn dành cho HR →</a></p>
-  </section>
-  <div class="secH"><h2>Thư viện mẫu hiện có <span id="tplCount">0</span> mẫu</h2>
-    <a href="/create?mode=tpl">Xem toàn bộ mẫu tại thư viện mẫu →</a></div>
-  <div class="chips" id="tplTopics" style="margin-bottom:.8rem"></div>
-  <div class="tplgrid" id="tplList"></div>
-  <div class="card empty hidden" id="tplEmpty"><div class="ico">?</div><p>Không có mẫu nào phù hợp.</p></div>
-  <div class="err" id="err"></div>
+  </div>
+</section>
+
+<!-- GIẢI PHÁP: 4 thẻ không có liên kết/CTA Khám phá thêm -->
+<section class="home-solutions">
+  <div class="home-wrap">
+    <div class="home-section-heading">
+      <h2>Giải pháp thông minh cho quản trị<br class="desktop-break"> nhân sự hiện đại</h2>
+    </div>
+    <div class="solution-grid">
+      <article class="solution-card">
+        <div class="solution-art art-people" aria-hidden="true"><svg viewBox="0 0 120 64"><circle cx="34" cy="23" r="13"/><circle cx="60" cy="18" r="15"/><circle cx="87" cy="23" r="13"/><path d="M12 53c1-12 10-19 22-19s21 7 22 19M39 55c1-15 9-23 21-23s20 8 21 23M64 53c1-12 10-19 22-19s21 7 22 19"/></svg></div>
+        <h3>Gắn kết nhân viên</h3><p>Đo mức độ hài lòng và cam kết, từ đó giúp nhân viên làm việc tốt hơn.</p>
+      </article>
+      <article class="solution-card">
+        <div class="solution-art art-growth" aria-hidden="true"><svg viewBox="0 0 120 64"><path d="M12 52h98M20 47V33M40 47V24M60 47V16M80 47V9M100 47V4"/><path d="m16 25 23-8 18 4 20-11 25-5"/></svg></div>
+        <h3>Đào tạo và phát triển</h3><p>Tìm khoảng trống kỹ năng và đo hiệu quả các chương trình đào tạo.</p>
+      </article>
+      <article class="solution-card">
+        <div class="solution-art art-experience" aria-hidden="true"><svg viewBox="0 0 120 64"><path d="M12 46 34 29l18 8 23-23 18 10 15-9"/><circle cx="95" cy="24" r="5"/><path d="M12 54h96"/></svg></div>
+        <h3>Đánh giá trải nghiệm nhân viên</h3><p>Theo dõi trải nghiệm trong suốt hành trình làm việc tại doanh nghiệp.</p>
+      </article>
+      <article class="solution-card">
+        <div class="solution-art art-retention" aria-hidden="true"><svg viewBox="0 0 120 64"><path d="M60 51S17 27 29 12c8-10 23-5 31 5 8-10 23-15 31-5 12 15-31 39-31 39Z"/><circle cx="17" cy="18" r="4"/><circle cx="104" cy="17" r="4"/></svg></div>
+        <h3>Giữ chân nhân tài</h3><p>Phát hiện sớm nguy cơ nghỉ việc và hành động đúng lúc.</p>
+      </article>
+    </div>
+  </div>
+</section>
+
+<!-- TÍNH NĂNG AI -->
+<section class="home-ai-band">
+  <div class="home-wrap">
+    <span class="home-section-kicker">TÍNH NĂNG AI</span>
+    <h2>Từ thiết kế khảo sát đến quyết định<br class="desktop-break"> nhân sự</h2>
+    <div class="ai-feature-grid">
+      <article class="ai-feature-card">
+        <span class="feature-number">01</span>
+        <h3>AI tạo khảo sát</h3>
+        <p>Tạo câu hỏi phù hợp theo từng chủ đề nhân sự, bạn chỉ cần chỉnh sửa và gửi đi.</p>
+        <div class="mock-survey">
+          <div class="mock-survey-head"><b>Chủ đề: Gắn kết nhân viên</b><span>✦ AI gợi ý</span></div>
+          <div class="mock-question">1. Bạn hài lòng với công việc hiện tại?</div>
+          <div class="mock-question">2. Bạn có sự cân bằng giữa công việc và cuộc sống?</div>
+          <div class="mock-question">3. Bạn mong muốn cải thiện điều gì?</div>
+        </div>
+      </article>
+      <article class="ai-feature-card">
+        <span class="feature-number">02</span>
+        <h3>AI phân tích phản hồi</h3>
+        <p>Nhóm ý kiến nhân viên, tóm tắt vấn đề chính và nhận diện rủi ro tiềm ẩn.</p>
+        <div class="mock-analysis">
+          <div class="analysis-row"><b>Lương thưởng</b><span style="--bar:84%"></span></div>
+          <div class="analysis-row"><b>Thăng tiến</b><span style="--bar:69%"></span></div>
+          <div class="analysis-row"><b>Quản lý trực tiếp</b><span style="--bar:52%"></span></div>
+          <div class="analysis-note"><b>Tóm tắt AI:</b> Nhân viên mong muốn lộ trình thăng tiến rõ ràng hơn.</div>
+          <div class="analysis-risk">● Có rủi ro nghỉ việc</div>
+        </div>
+      </article>
+      <article class="ai-feature-card">
+        <span class="feature-number">03</span>
+        <h3>Dashboard trực quan</h3>
+        <p>Trực quan hóa kết quả, tỷ lệ phản hồi, mức độ gắn kết và so sánh theo chủ đề.</p>
+        <div class="mock-dashboard">
+          <div class="dashboard-kpi"><span><b>82%</b><small>Tỷ lệ phản hồi</small></span><i>↑ 8%</i></div>
+          <svg viewBox="0 0 300 90" role="img" aria-label="Biểu đồ kết quả khảo sát tăng dần"><path d="M4 72 39 62 72 67 108 42 143 47 179 30 216 35 252 14 296 8" fill="none" stroke="#1478b8" stroke-width="4" stroke-linecap="round" stroke-linejoin="round"/><path d="M4 83H296" stroke="#dce6f1" stroke-width="1.5"/></svg>
+          <div class="dashboard-bars"><i style="--height:70%"></i><i style="--height:88%"></i><i style="--height:54%"></i><i style="--height:78%"></i></div>
+        </div>
+      </article>
+    </div>
+  </div>
+</section>
+
+<!-- THƯ VIỆN MẪU: trang chủ chỉ có ô tìm kiếm, không có bộ lọc -->
+<main class="home-library" id="thu-vien">
+  <div class="home-wrap">
+    <div class="secH home-library-heading">
+      <div><h2>Bắt đầu nhanh với thư viện khảo sát<br class="desktop-break"> nhân sự</h2><span id="tplCount" hidden></span></div>
+      <a href="/create?mode=tpl">Xem tất cả mẫu <span aria-hidden="true">→</span></a>
+    </div>
+    <form class="search-box home-search" id="searchForm" role="search">
+      <svg class="search-symbol" viewBox="0 0 24 24" aria-hidden="true"><circle cx="10.8" cy="10.8" r="6.3"/><path d="m16 16 4.5 4.5"/></svg>
+      <input type="search" id="q" placeholder="Tìm mẫu theo tên, chủ đề hoặc mã (ví dụ: HR-RET-001)" aria-label="Tìm mẫu khảo sát">
+      <button type="submit">Tìm</button>
+    </form>
+    <div class="tplgrid home-template-grid" id="tplList"></div>
+    <div class="card empty hidden" id="tplEmpty"><div class="ico">?</div><p>Không có mẫu nào phù hợp.</p></div>
+    <div class="err" id="err"></div>
+  </div>
 </main>
+
+<!-- GIỮ CAM KẾT AI CÓ TRÁCH NHIỆM -->
+<section class="home-trust">
+  <div class="home-wrap">
+    <div class="dark home-trust-card">
+      <span class="trust-kicker">MINH BẠCH VÀ AN TOÀN</span>
+      <h2>Cam kết dùng AI có trách nhiệm</h2>
+      <ul>
+        <li><b>AI không nhận tên hay email</b> của người trả lời, chỉ nhận nội dung câu trả lời.</li>
+        <li><b>Mọi con số do hệ thống tự tính</b>, AI chỉ nhóm ý kiến và viết tóm tắt. Mỗi nhận định đều kèm mã bằng chứng để bạn kiểm tra lại.</li>
+        <li><b>Nhóm dưới 8 người không bị kết luận</b>, để tránh đoán ra ai đã trả lời gì.</li>
+        <li><b>AI chỉ gợi ý</b>: người tạo luôn xem lại và chỉnh sửa câu hỏi trước khi gửi đi.</li>
+      </ul>
+    </div>
+  </div>
+</section>
+
+<!-- GIỮ CÁC NHÓM LIÊN KẾT CUỐI TRANG -->
+<footer class="ft home-footer">
+  <div class="fc">
+    <div><b>Sản phẩm</b><a href="/create?mode=tpl">Thư viện mẫu nhân sự</a><a href="/create">Tạo khảo sát với AI</a><a href="/">Tìm khảo sát</a></div>
+    <div><b>Tài khoản</b><a href="/dashboard">Khảo sát của tôi</a><a href="/answered">Khảo sát đã trả lời</a></div>
+    <div><b>Pháp lý</b><a href="/terms">Điều khoản sử dụng</a><a href="/privacy">Chính sách quyền riêng tư</a><a href="/about">Về chúng tôi</a></div>
+  </div>
+  <p><span><b>FPT Survey</b> – Nền tảng khảo sát nhân sự của FPT Telecom.</span><span>© 2026 FPT Telecom.</span></p>
+</footer>
 
 <dialog id="tplDialog">
   <div class="drh"><span class="badge" id="dTopic"></span><button class="icon" onclick="this.closest('dialog').close()" aria-label="Đóng">✕</button></div>
@@ -50,59 +213,33 @@
   <div class="actions"><button id="dUse">Dùng mẫu này</button><button class="ghost" onclick="this.closest('dialog').close()">Đóng</button></div>
 </dialog>
 
-<section class="ls" style="padding-top:0">
-  <div class="dark">
-    <h2>Cam kết dùng AI có trách nhiệm</h2>
-    <ul>
-      <li><b>AI không nhận tên hay email</b> của người trả lời, chỉ nhận nội dung câu trả lời.</li>
-      <li><b>Mọi con số do hệ thống tự tính</b>, AI chỉ nhóm ý kiến và viết tóm tắt. Mỗi nhận định đều kèm mã bằng chứng để bạn kiểm tra lại.</li>
-      <li><b>Nhóm dưới 8 người không bị kết luận</b>, để tránh đoán ra ai đã trả lời gì.</li>
-      <li><b>AI chỉ gợi ý</b>: người tạo luôn xem lại và chỉnh sửa câu hỏi trước khi gửi đi.</li>
-    </ul>
-  </div>
-</section>
-
-<footer class="ft">
-  <div class="fc">
-    <div><b>Sản phẩm</b><a href="/create?mode=tpl">Thư viện mẫu nhân sự</a><a href="/create">Tạo khảo sát với AI</a><a href="/">Tìm khảo sát</a></div>
-    <div><b>Tài khoản</b><a href="/dashboard">Khảo sát của tôi</a><a href="/answered">Khảo sát đã trả lời</a></div>
-    <div><b>Pháp lý</b><a href="/terms">Điều khoản sử dụng</a><a href="/privacy">Chính sách quyền riêng tư</a><a href="/about">Về chúng tôi</a></div>
-  </div>
-  <p>KhảoSát AI – bài tập cuối kỳ. AI do Groq cung cấp.</p>
-</footer>
 <script src="/assets/app.js"></script>
 <script>
-let TPL = [], picked = null, tplTopic = "";
-const norm = (t) => String(t || "").normalize("NFD").replace(/[̀-ͯ]/g, "").replace(/đ/g, "d").replace(/Đ/g, "D").toLowerCase();
+let TPL = [], picked = null;
+const norm = (t) => String(t || "").normalize("NFD").replace(/[\u0300-\u036f]/g, "").replace(/đ/g, "d").replace(/Đ/g, "D").toLowerCase();
 
-// ---- Thu vien mau tren trang chu: mac dinh moi chu de 1 mau; co go tu khoa thi hien du cac mau khop
+// Trang chủ chỉ giới thiệu tối đa 6 mẫu đại diện. Bộ lọc đầy đủ vẫn nằm nguyên trong /create?mode=tpl.
 function renderTpl() {
-  // Go ma mau (vd. HR-SAT hoac HR-SAT-001) cung tim duoc: bo so thu tu o cuoi
   const q = norm($("q").value.trim()).replace(/^([a-z]{2,5}-[a-z]{2,5})-\d{1,5}$/, "$1");
-  let list = tplTopic ? TPL.filter(t => t.topic === tplTopic) : TPL;
-  if (q) list = list.filter(t => norm(`${t.title} ${t.description} ${t.topic_label} ${t.topic_code || ""} ${t.topic_en || ""}`).includes(q));
-  else if (!tplTopic) { const seen = new Set(); list = TPL.filter(t => !seen.has(t.topic) && seen.add(t.topic)); }
-  $("tplCount").textContent = TPL.length; // tong so mau hien co (tu cap nhat khi them/xoa mau)
+  let list = TPL;
+  if (q) {
+    list = list.filter(t => norm(`${t.title} ${t.description} ${t.topic_label} ${t.topic_code || ""} ${t.topic_en || ""}`).includes(q));
+  } else {
+    const seen = new Set();
+    list = TPL.filter(t => !seen.has(t.topic) && seen.add(t.topic));
+  }
+  list = list.slice(0, 6);
+  $("tplCount").textContent = TPL.length;
   $("tplEmpty").classList.toggle("hidden", list.length > 0);
-  $("tplList").innerHTML = list.map(t => `<div class="mcard" data-k="${esc(t.key)}">
-    <div class="row">${t.topic_code ? `<span class="badge code">${esc(t.topic_code)}</span>` : ""}<span class="badge">${esc(t.topic_label)}</span>${t.popular ? '<span class="badge hot">Phổ biến</span>' : ""}</div>
+  $("tplList").innerHTML = list.map(t => `<article class="mcard home-template-card" data-k="${esc(t.key)}">
+    <div class="template-card-head"><span class="badge">${esc(t.topic_label)}</span><span class="template-code">${esc(t.topic_code || "MẪU NHÂN SỰ")}</span></div>
     <h3>${esc(t.title)}</h3>
     <p>${esc(t.description)}</p>
-    <div class="meta">${t.count} câu · ~${t.minutes} phút · Ẩn danh${t.used ? ` · Đã dùng ${t.used} lần` : ""}</div>
-    <div class="row"><button class="ol small" data-a="preview">Xem trước</button><button class="small" data-a="use">Dùng mẫu này</button></div>
-  </div>`).join("");
+    <div class="template-card-bottom"><span>${t.count} câu · ~${t.minutes} phút</span><button class="small" data-a="use">Sử dụng mẫu</button></div>
+  </article>`).join("");
 }
-function drawTplTopics() {
-  const topics = [...new Map(TPL.map(t => [t.topic, (t.topic_code ? t.topic_code.split("-").pop() + " · " : "") + t.topic_label])).entries()];
-  $("tplTopics").innerHTML = [["", "Tất cả"], ...topics].map(([k, v]) =>
-    `<button class="chip ${k === tplTopic ? "active" : ""}" data-t="${esc(k)}">${esc(v)} (${k ? TPL.filter(t => t.topic === k).length : TPL.length})</button>`).join("");
-}
-$("tplTopics").onclick = (e) => {
-  const b = e.target.closest(".chip"); if (!b) return;
-  tplTopic = b.dataset.t; drawTplTopics(); renderTpl();
-};
 function useTemplate(key, btn) {
-  if (!ME) { location.href = "/login?next=" + encodeURIComponent("/create?mode=tpl"); return; } // chua dang nhap -> dang nhap roi chon mau
+  if (!ME) { location.href = "/login?next=" + encodeURIComponent("/create?mode=tpl"); return; }
   return busy(btn, "Đang tạo…", async () => {
     try { const { id } = await api("/api/surveys", { template: key }); location.href = `/edit?id=${id}`; }
     catch (e) { $("err").textContent = e.message; $("tplDialog").close(); window.scrollTo(0, 0); }
@@ -119,19 +256,17 @@ $("tplList").onclick = (e) => {
     <span class="muted">${TYPE_LABEL[q.type]}${q.options.length ? ": " + q.options.map(esc).join(" · ") : ""}${q.scale ? `: 1 = ${esc(q.scale[0])}, 5 = ${esc(q.scale[1])}` : ""}</span></div>`).join("");
   $("tplDialog").showModal();
 };
-$("dUse").onclick = () => useTemplate(picked.key, $("dUse"));
+$("dUse").onclick = () => { if (picked) useTemplate(picked.key, $("dUse")); };
 
 (async () => {
   await initPage({ active: "search" });
-  $("cta").innerHTML = ME
-    ? `<a class="btn" href="/create">+ Tạo khảo sát</a><a class="btn ol" href="/create?mode=tpl">Xem thư viện mẫu</a>`
-    : `<a class="btn" href="/register">Bắt đầu miễn phí</a><a class="btn ol" href="/login">Đăng nhập</a>`;
+  $("cta").innerHTML = `<a class="btn" href="/create">+ Tạo khảo sát</a><a class="btn ol" href="/create?mode=tpl">Khám phá thư viện mẫu</a>`;
   try { TPL = await api("/api/templates"); } catch (e) { $("err").textContent = e.message; }
-  const noGuide = !!ME?.is_admin; // admin khong co phan huong dan
+  const noGuide = !!ME?.is_admin;
+  $("homeStepsSection").classList.toggle("hidden", noGuide);
   $("gsum").classList.toggle("hidden", noGuide);
-  $("gsHr").classList.toggle("hidden", noGuide || !ME?.can_feedback); // phan HR chi hien voi tai khoan HR
+  $("gsHr").classList.toggle("hidden", noGuide || !ME?.can_feedback);
   $("searchForm").onsubmit = (e) => { e.preventDefault(); renderTpl(); };
-  drawTplTopics();
   renderTpl();
 })();
 </script>
