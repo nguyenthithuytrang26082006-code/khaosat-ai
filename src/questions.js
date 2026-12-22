@@ -133,12 +133,28 @@ export function assertPublishable(s) {
 export function dayToTs(v, label = "Ngày") {
   if (v === null || v === undefined || v === "") return null;
   if (!/^\d{4}-\d{2}-\d{2}$/.test(String(v))) throw new HttpError(400, `${label} không hợp lệ.`);
+  const [y, m, d] = String(v).split("-").map(Number);
+  const check = new Date(Date.UTC(y, m - 1, d));
+  if (check.getUTCFullYear() !== y || check.getUTCMonth() !== m - 1 || check.getUTCDate() !== d)
+    throw new HttpError(400, `${label} không hợp lệ.`);
   const t = Date.parse(`${v}T00:00:00+07:00`);
   if (!Number.isFinite(t)) throw new HttpError(400, `${label} không hợp lệ.`);
   return Math.floor(t / 1000);
 }
 
-export function validateMeta(b, existingStartsAt = null) {
+// Ngay hom nay theo gio Viet Nam (YYYY-MM-DD)
+export const todayVN = () => new Intl.DateTimeFormat("en-CA", { timeZone: "Asia/Ho_Chi_Minh", year: "numeric", month: "2-digit", day: "2-digit" }).format(new Date());
+
+// Chi dung cho ngay BAT DAU khao sat. Khong dat trong dayToTs vi bo loc thoi gian cua Dashboard
+// (Tu ngay / Den ngay) cung dung dayToTs va phai chon duoc ngay trong qua khu.
+export function assertNotPastDay(v, label = "Ngày") {
+  if (v !== null && v !== undefined && v !== "" && String(v) < todayVN())
+    throw new HttpError(400, `${label} không được nằm trong quá khứ (theo giờ Việt Nam).`);
+}
+
+// opts.currentStartsAt: ngay bat dau dang luu cua ban nhap. Giu nguyen gia tri cu thi khong bi chan
+// (ban nhap cu co ngay bat dau da troi qua van luu duoc khi sua noi dung khac).
+export function validateMeta(b, opts = {}) {
   const out = {};
   if ("title" in b) out.title = str(b.title, LIMITS.title);
   if ("description" in b) out.description = String(b.description ?? "").trim().slice(0, LIMITS.description);
@@ -151,12 +167,9 @@ export function validateMeta(b, existingStartsAt = null) {
   if ("audience" in b) out.audience = str(b.audience, 200);
   if ("department" in b) out.department = str(b.department, 100);
   if ("starts_at" in b) {
-    out.starts_at = dayToTs(b.starts_at, "Ngày bắt đầu");
-    const todayVN = new Date(Date.now() + 7 * 60 * 60 * 1000).toISOString().slice(0, 10);
-    const todayStart = Math.floor(Date.parse(`${todayVN}T00:00:00+07:00`) / 1000);
-    if (out.starts_at !== null && out.starts_at < todayStart && out.starts_at !== existingStartsAt) {
-      throw new HttpError(400, "Ngày bắt đầu không được ở trong quá khứ.");
-    }
+    const ts = dayToTs(b.starts_at, "Ngày bắt đầu");
+    if (ts !== null && ts !== opts.currentStartsAt) assertNotPastDay(b.starts_at, "Ngày bắt đầu");
+    out.starts_at = ts;
   }
   if ("invited" in b) {
     const n = b.invited === null || b.invited === "" ? null : Number(b.invited);

@@ -3,48 +3,48 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Chia sß║╗ khß║úo s├ít ΓÇô Khß║úoS├ít AI</title>
+<title>Chia sẻ khảo sát – KhảoSát AI</title>
 <link rel="preconnect" href="https://fonts.googleapis.com"><link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link href="https://fonts.googleapis.com/css2?family=Be+Vietnam+Pro:wght@400;500;600;700;800&display=swap" rel="stylesheet">
 <link rel="stylesheet" href="/assets/app.css">
 </head>
 <body>
 <main class="wrap">
-  <div class="notice hidden" id="adminNote">Bß║ín ─æang xem khß║úo s├ít cß╗ºa ng╞░ß╗¥i kh├íc vß╗¢i quyß╗ün <b>quß║ún trß╗ï vi├¬n</b>.</div>
-  <div class="notice ok hidden" id="pubNote">≡ƒÄë ─É├ú ─æ─âng khß║úo s├ít! Gß╗¡i link hoß║╖c m├ú QR b├¬n d╞░ß╗¢i cho nh├ón vi├¬n.</div>
+  <div class="notice hidden" id="adminNote">Bạn đang xem khảo sát của người khác với quyền <b>quản trị viên</b>.</div>
+  <div class="notice ok hidden" id="pubNote">🎉 Đã đăng khảo sát! Gửi link hoặc mã QR bên dưới cho nhân viên.</div>
   <div class="err" id="err"></div>
 
   <div class="card empty hidden" id="draftBox"><div class="ico">!</div>
-    <h2>Khß║úo s├ít ch╞░a ─æ╞░ß╗úc ─æ─âng</h2><p>─É─âng khß║úo s├ít ─æß╗â nhß║¡n link gß╗¡i cho ng╞░ß╗¥i trß║ú lß╗¥i.</p>
-    <a class="btn" id="toEdit">Quay lß║íi soß║ín v├á ─æ─âng</a></div>
+    <h2>Khảo sát chưa được đăng</h2><p>Đăng khảo sát để nhận link gửi cho người trả lời.</p>
+    <a class="btn" id="toEdit">Quay lại soạn và đăng</a></div>
 
   <div class="hidden" id="liveBox">
     <div class="ready">
       <div class="card">
-        <h2 id="readyTitle">Khß║úo s├ít ─æ├ú sß║╡n s├áng ─æß╗â gß╗¡i ─æi</h2>
+        <h2 id="readyTitle">Khảo sát đã sẵn sàng để gửi đi</h2>
         <p class="muted" id="meta"></p>
         <div class="linkrow">
-          <input type="text" id="link" readonly aria-label="Link khß║úo s├ít">
-          <button class="small" id="btnCopy">Sao ch├⌐p link</button>
-          <a class="btn ghost small" id="btnOpen" target="_blank" rel="noopener">Mß╗ƒ trang trß║ú lß╗¥i</a>
+          <input type="text" id="link" readonly aria-label="Link khảo sát">
+          <button class="small" id="btnCopy">Sao chép link</button>
+          <a class="btn ghost small" id="btnOpen" target="_blank" rel="noopener">Mở trang trả lời</a>
         </div>
         <div class="notice" id="howTo"></div>
       </div>
       <div class="card center">
-        <h3 style="margin-top:0">M├ú QR</h3>
-        <div class="qr-box"><canvas id="qrCanvas" aria-label="M├ú QR cß╗ºa link khß║úo s├ít"></canvas></div>
-        <div class="actions" style="justify-content:center"><a class="btn ghost small" id="qrDownload" download="khaosat-qr.png">Tß║úi ß║únh PNG</a></div>
-        <p class="muted hidden" id="qrErr">Kh├┤ng tß║úi ─æ╞░ß╗úc th╞░ viß╗çn tß║ío m├ú QR. Kiß╗âm tra kß║┐t nß╗æi mß║íng.</p>
+        <h3 style="margin-top:0">Mã QR</h3>
+        <div class="qr-box"><canvas id="qrCanvas" aria-label="Mã QR của link khảo sát"></canvas></div>
+        <div class="actions" style="justify-content:center"><a class="btn ghost small" id="qrDownload" download="khaosat-qr.png">Tải ảnh PNG</a></div>
+        <p class="muted hidden" id="qrErr">Không tải được thư viện tạo mã QR. Kiểm tra kết nối mạng.</p>
       </div>
     </div>
 
     <div class="card" style="margin-top:1rem" id="emailInviteCard">
-      <h2>Gß╗¡i khß║úo s├ít qua email</h2>
-      <p class="muted" style="margin-top:0">Nhß║¡p mß╗Öt hoß║╖c nhiß╗üu ─æß╗ïa chß╗ë email. C├│ thß╗â ph├ón c├ích bß║▒ng dß║Ñu phß║⌐y, dß║Ñu chß║Ñm phß║⌐y hoß║╖c xuß╗æng d├▓ng.</p>
-      <label for="inviteEmails">─Éß╗ïa chß╗ë email ng╞░ß╗¥i nhß║¡n</label>
+      <h2>Gửi khảo sát qua email</h2>
+      <p class="muted" style="margin-top:0">Nhập một hoặc nhiều địa chỉ email. Có thể phân cách bằng dấu phẩy, dấu chấm phẩy hoặc xuống dòng.</p>
+      <label for="inviteEmails">Địa chỉ email người nhận</label>
       <textarea id="inviteEmails" rows="4" maxlength="5000" placeholder="vidu@email.com, nhanvien@email.com"></textarea>
       <div class="actions" style="margin-top:.7rem">
-        <button id="btnSendInvite">Gß╗¡i link khß║úo s├ít</button>
+        <button id="btnSendInvite">Gửi link khảo sát</button>
         <span class="muted" id="inviteCount"></span>
       </div>
       <div class="notice hidden" id="inviteResult" role="status" aria-live="polite" style="margin-top:.8rem"></div>
@@ -52,38 +52,38 @@
     </div>
 
     <div class="card" style="margin-top:1rem" id="deadlineCard">
-      <h2>Hß║ín ch├│t</h2>
+      <h2>Hạn chót</h2>
       <div id="dlOpen" class="hidden">
         <p class="muted" style="margin-top:0" id="dlState"></p>
         <div class="row">
-          <label for="dlInput" style="margin:0">Tß╗▒ ─æß╗Öng ─æ├│ng l├║c</label>
+          <label for="dlInput" style="margin:0">Tự động đóng lúc</label>
           <input type="datetime-local" id="dlInput" style="width:auto">
-          <button class="small" id="btnDl">L╞░u hß║ín ch├│t</button>
-          <button class="small ghost hidden" id="btnDlClear">Bß╗Å hß║ín ch├│t</button>
+          <button class="small" id="btnDl">Lưu hạn chót</button>
+          <button class="small ghost hidden" id="btnDlClear">Bỏ hạn chót</button>
         </div>
-        <p class="muted" style="margin-bottom:0">─Éß║┐n giß╗¥ n├áy khß║úo s├ít tß╗▒ ─æ├│ng, kh├┤ng nhß║¡n th├¬m c├óu trß║ú lß╗¥i. Ng╞░ß╗¥i trß║ú lß╗¥i sß║╜ thß║Ñy thß╗¥i gian c├▓n lß║íi.</p>
+        <p class="muted" style="margin-bottom:0">Đến giờ này khảo sát tự đóng, không nhận thêm câu trả lời. Người trả lời sẽ thấy thời gian còn lại.</p>
       </div>
       <div id="dlClosed" class="hidden">
         <p class="muted" style="margin-top:0" id="dlClosedState"></p>
         <div class="row">
-          <label for="dlReopen" style="margin:0">Hß║ín ch├│t mß╗¢i <small>(kh├┤ng bß║»t buß╗Öc)</small></label>
+          <label for="dlReopen" style="margin:0">Hạn chót mới <small>(không bắt buộc)</small></label>
           <input type="datetime-local" id="dlReopen" style="width:auto">
-          <button class="small" id="btnReopen">Mß╗ƒ lß║íi khß║úo s├ít</button>
+          <button class="small" id="btnReopen">Mở lại khảo sát</button>
         </div>
       </div>
       <div class="err" id="dlErr"></div>
     </div>
 
     <div class="card" style="margin-top:1rem">
-      <h2>Quß║ún l├╜ khß║úo s├ít</h2>
+      <h2>Quản lý khảo sát</h2>
       <div class="actions" style="margin-top:.4rem">
-        <a class="btn ol small" id="btnResults">Xem kß║┐t quß║ú</a>
-        <a class="btn ghost small" id="btnCSV">Xuß║Ñt CSV</a>
-        <button class="ghost small owner" id="btnRevise">Sß╗¡a nß╗Öi dung (tß║ío phi├¬n bß║ún mß╗¢i)</button>
-        <button class="ghost small" id="btnClose">─É├│ng khß║úo s├ít</button>
-        <button class="danger small" id="btnDelete">X├│a khß║úo s├ít</button>
+        <a class="btn ol small" id="btnResults">Xem kết quả</a>
+        <a class="btn ghost small" id="btnCSV">Xuất CSV</a>
+        <button class="ghost small owner" id="btnRevise">Sửa nội dung (tạo phiên bản mới)</button>
+        <button class="ghost small" id="btnClose">Đóng khảo sát</button>
+        <button class="danger small" id="btnDelete">Xóa khảo sát</button>
       </div>
-      <p class="muted" style="margin-top:.8rem">Khß║úo s├ít ─æ├ú ─æ─âng kh├┤ng sß╗¡a ─æ╞░ß╗úc. "Sß╗¡a nß╗Öi dung" tß║ío mß╗Öt bß║ún nh├íp mß╗¢i (link mß╗¢i, bß║»t ─æß║ºu lß║íi tß╗½ 0 c├óu trß║ú lß╗¥i); bß║ún hiß╗çn tß║íi tß╗▒ ─æ├│ng khi bß║ín ─æ─âng bß║ún mß╗¢i.</p>
+      <p class="muted" style="margin-top:.8rem">Khảo sát đã đăng không sửa được. "Sửa nội dung" tạo một bản nháp mới (link mới, bắt đầu lại từ 0 câu trả lời); bản hiện tại tự đóng khi bạn đăng bản mới.</p>
       <div class="muted" id="versions"></div>
     </div>
   </div>
@@ -102,22 +102,22 @@ function render() {
   $("liveBox").classList.remove("hidden");
   const link = `${location.origin}/s/${S.id}`;
   $("link").value = link; $("btnOpen").href = link;
-  $("readyTitle").textContent = S.status === "closed" ? "Khß║úo s├ít ─æ├ú ─æ├│ng" : "Khß║úo s├ít ─æ├ú sß║╡n s├áng ─æß╗â gß╗¡i ─æi";
-  $("meta").textContent = `${S.topic_label} ┬╖ ${S.visibility === "public" ? "C├┤ng khai (hiß╗çn tr├¬n trang t├¼m kiß║┐m)" : "Chß╗ë ai c├│ link"}` +
-    `${S.anonymous ? " ┬╖ ß║¿n danh" : ""}${S.require_login ? " ┬╖ Bß║»t buß╗Öc ─æ─âng nhß║¡p" : " ┬╖ Kh├ích trß║ú lß╗¥i ─æ╞░ß╗úc"} ┬╖ ${fmtInt(S.responses)} c├óu trß║ú lß╗¥i ┬╖ ─É─âng l├║c ${fmtDate(S.published_at)}` +
-    (S.closed_at ? ` ┬╖ ─É├│ng l├║c ${fmtDate(S.closed_at)}` : S.closes_at ? ` ┬╖ Tß╗▒ ─æ├│ng l├║c ${fmtDate(S.closes_at)}` : "") + (S.hidden ? " ┬╖ Bß╗ï quß║ún trß╗ï vi├¬n ß║⌐n khß╗Åi trang t├¼m kiß║┐m" : "");
-  $("howTo").innerHTML = S.status === "closed" ? "Khß║úo s├ít kh├┤ng c├▓n nhß║¡n c├óu trß║ú lß╗¥i. Bß║ín vß║½n xem v├á ph├ón t├¡ch ─æ╞░ß╗úc kß║┐t quß║ú."
-    : `Gß╗¡i link qua email, Zalo, nh├│m chat nß╗Öi bß╗Ö hoß║╖c in m├ú QR d├ín ß╗ƒ v─ân ph├▓ng. Ng╞░ß╗¥i trß║ú lß╗¥i <b>kh├┤ng cß║ºn ─æ─âng nhß║¡p</b>, chß╗ë cß║ºn mß╗ƒ link v├á trß║ú lß╗¥i; mß╗ùi tr├¼nh duyß╗çt chß╗ë trß║ú lß╗¥i <b>mß╗Öt lß║ºn</b>.` +
-      (S.anonymous ? " Khß║úo s├ít <b>ß║⌐n danh</b>: bß║ín sß║╜ kh├┤ng thß║Ñy t├¬n hay email cß╗ºa hß╗ì." : " Ng╞░ß╗¥i c├│ ─æ─âng nhß║¡p hiß╗çn t├¬n v├á email, ng╞░ß╗¥i kh├┤ng ─æ─âng nhß║¡p hiß╗çn l├á ΓÇ£Kh├íchΓÇ¥.");
+  $("readyTitle").textContent = S.status === "closed" ? "Khảo sát đã đóng" : "Khảo sát đã sẵn sàng để gửi đi";
+  $("meta").textContent = `${S.topic_label} · ${S.visibility === "public" ? "Công khai (hiện trên trang tìm kiếm)" : "Chỉ ai có link"}` +
+    `${S.anonymous ? " · Ẩn danh" : ""}${S.require_login ? " · Bắt buộc đăng nhập" : " · Khách trả lời được"} · ${fmtInt(S.responses)} câu trả lời · Đăng lúc ${fmtDate(S.published_at)}` +
+    (S.closed_at ? ` · Đóng lúc ${fmtDate(S.closed_at)}` : S.closes_at ? ` · Tự đóng lúc ${fmtDate(S.closes_at)}` : "") + (S.hidden ? " · Bị quản trị viên ẩn khỏi trang tìm kiếm" : "");
+  $("howTo").innerHTML = S.status === "closed" ? "Khảo sát không còn nhận câu trả lời. Bạn vẫn xem và phân tích được kết quả."
+    : `Gửi link qua email, Zalo, nhóm chat nội bộ hoặc in mã QR dán ở văn phòng. Người trả lời <b>không cần đăng nhập</b>, chỉ cần mở link và trả lời; mỗi trình duyệt chỉ trả lời <b>một lần</b>.` +
+      (S.anonymous ? " Khảo sát <b>ẩn danh</b>: bạn sẽ không thấy tên hay email của họ." : " Người có đăng nhập hiện tên và email, người không đăng nhập hiện là “Khách”.");
   $("btnResults").href = `/results?id=${S.id}`;
   $("btnCSV").href = `/api/surveys/${S.id}/export`;
   $("btnClose").classList.toggle("hidden", S.status !== "published");
   $("emailInviteCard").classList.toggle("hidden", S.status !== "published" || !S.is_owner);
   document.querySelectorAll(".owner").forEach(el => el.classList.toggle("hidden", !S.is_owner));
   $("adminNote").classList.toggle("hidden", S.is_owner);
-  $("versions").innerHTML = S.versions.length > 1 ? "C├íc phi├¬n bß║ún: " + S.versions.map(v =>
+  $("versions").innerHTML = S.versions.length > 1 ? "Các phiên bản: " + S.versions.map(v =>
     v.id === S.id ? `<b>v${v.version}</b>` : `<a href="${v.status === "draft" ? `/edit?id=${v.id}` : `/share?id=${v.id}`}">v${v.version}</a>`
-    + ` <span class="muted">(${STATUS_LABEL[v.status]}${v.status === "draft" ? "" : `, ${v.n} trß║ú lß╗¥i`})</span>`).join(" ┬╖ ") : "";
+    + ` <span class="muted">(${STATUS_LABEL[v.status]}${v.status === "draft" ? "" : `, ${v.n} trả lời`})</span>`).join(" · ") : "";
   renderDeadline();
   if (typeof qrcode === "undefined") { $("qrErr").classList.remove("hidden"); $("qrDownload").classList.add("hidden"); }
   else { drawQR($("qrCanvas"), link); $("qrDownload").href = $("qrCanvas").toDataURL("image/png"); }
@@ -127,32 +127,32 @@ function parseInviteEmails() {
   return [...new Set($("inviteEmails").value.split(/[;,\n\r]+/).map(x => x.trim().toLowerCase()).filter(Boolean))];
 }
 $("inviteEmails").addEventListener("input", () => {
-  $("inviteCount").textContent = `${parseInviteEmails().length} ─æß╗ïa chß╗ë email`;
+  $("inviteCount").textContent = `${parseInviteEmails().length} địa chỉ email`;
   $("inviteErr").textContent = "";
 });
 $("btnSendInvite").onclick = async () => {
   const emails = parseInviteEmails();
   $("inviteErr").textContent = "";
   $("inviteResult").classList.add("hidden");
-  if (!emails.length) { $("inviteErr").textContent = "H├úy nhß║¡p ├¡t nhß║Ñt mß╗Öt ─æß╗ïa chß╗ë email."; return; }
-  if (emails.length > 20) { $("inviteErr").textContent = "Mß╗ùi lß║ºn chß╗ë gß╗¡i tß╗æi ─æa 20 ─æß╗ïa chß╗ë email."; return; }
+  if (!emails.length) { $("inviteErr").textContent = "Hãy nhập ít nhất một địa chỉ email."; return; }
+  if (emails.length > 20) { $("inviteErr").textContent = "Mỗi lần chỉ gửi tối đa 20 địa chỉ email."; return; }
   const invalid = emails.filter(e => !/^[^\s@,;]+@[^\s@,;]+\.[^\s@,;]+$/.test(e));
-  if (invalid.length) { $("inviteErr").textContent = `Email kh\u00f4ng h\u1ee3p l\u1ec7: ${invalid.slice(0, 3).join(", ")}`; return; }
+  if (invalid.length) { $("inviteErr").textContent = `Email không hợp lệ: ${invalid.slice(0, 3).join(", ")}`; return; }
   // Hien thi danh sach nguoi nhan de xac nhan truoc khi gui
-  const shown = emails.slice(0, 20).map(e => "ΓÇó " + e).join("\n");
-  if (!confirm(`Gß╗¡i lß╗¥i mß╗¥i tham gia khß║úo s├ít tß╗¢i ${emails.length} ─æß╗ïa chß╗ë sau?\n\n${shown}\n\nMß╗ùi ─æß╗ïa chß╗ë chß╗ë nhß║¡n mß╗Öt email.`)) return;
+  const shown = emails.slice(0, 20).map(e => "• " + e).join("\n");
+  if (!confirm(`Gửi lời mời tham gia khảo sát tới ${emails.length} địa chỉ sau?\n\n${shown}\n\nMỗi địa chỉ chỉ nhận một email.`)) return;
   const btn = $("btnSendInvite");
   btn.disabled = true;
   const old = btn.textContent;
-  btn.textContent = "─Éang gß╗¡iΓÇª";
+  btn.textContent = "Đang gửi…";
   try {
     const result = await api(`/api/surveys/${id}/send-email`, { emails });
     const success = result.results.filter(x => x.ok);
     const failed = result.results.filter(x => !x.ok);
     $("inviteResult").classList.remove("hidden");
     $("inviteResult").classList.toggle("ok", failed.length === 0);
-    $("inviteResult").textContent = `Gß╗¡i th├ánh c├┤ng ${success.length}/${emails.length} email.` +
-      (failed.length ? ` Kh├┤ng gß╗¡i ─æ╞░ß╗úc: ${failed.map(x => `${x.email} (${x.error})`).join("; ")}` : "");
+    $("inviteResult").textContent = `Gửi thành công ${success.length}/${emails.length} email.` +
+      (failed.length ? ` Không gửi được: ${failed.map(x => `${x.email} (${x.error})`).join("; ")}` : "");
     // Chi giu lai cac dia chi gui loi de thu lai: khong gui trung cho nguoi da nhan thanh cong
     $("inviteEmails").value = failed.map(x => x.email).join(", ");
     $("inviteCount").textContent = "";
@@ -172,11 +172,11 @@ function renderDeadline() {
   const min = toLocalInput(Date.now() / 1000 + 3600);
   $("dlInput").min = min; $("dlReopen").min = min;
   if (S.status === "published") {
-    $("dlState").innerHTML = S.closes_at ? `ΓÅ░ Khß║úo s├ít sß║╜ tß╗▒ ─æ├│ng l├║c <b>${fmtDate(S.closes_at)}</b> (${fmtLeft(S.closes_at)}).` : "Ch╞░a ─æß║╖t hß║ín ch├│t: khß║úo s├ít nhß║¡n trß║ú lß╗¥i cho ─æß║┐n khi bß║ín ─æ├│ng.";
+    $("dlState").innerHTML = S.closes_at ? `⏰ Khảo sát sẽ tự đóng lúc <b>${fmtDate(S.closes_at)}</b> (${fmtLeft(S.closes_at)}).` : "Chưa đặt hạn chót: khảo sát nhận trả lời cho đến khi bạn đóng.";
     $("dlInput").value = S.closes_at ? toLocalInput(S.closes_at) : "";
     $("btnDlClear").classList.toggle("hidden", !S.closes_at);
   } else {
-    $("dlClosedState").textContent = `Khß║úo s├ít ─æ├ú ─æ├│ng l├║c ${fmtDate(S.closed_at)}. Bß║ín c├│ thß╗â mß╗ƒ lß║íi ─æß╗â nhß║¡n th├¬m c├óu trß║ú lß╗¥i (giß╗» nguy├¬n c├íc c├óu trß║ú lß╗¥i c┼⌐).`;
+    $("dlClosedState").textContent = `Khảo sát đã đóng lúc ${fmtDate(S.closed_at)}. Bạn có thể mở lại để nhận thêm câu trả lời (giữ nguyên các câu trả lời cũ).`;
   }
 }
 async function setDeadline(closes_at) {
@@ -185,11 +185,11 @@ async function setDeadline(closes_at) {
   catch (e) { $("dlErr").textContent = e.message; }
 }
 $("btnDl").onclick = () => {
-  if (!$("dlInput").value) { $("dlErr").textContent = "H├úy chß╗ìn ng├áy giß╗¥ ─æ├│ng."; return; }
-  busy($("btnDl"), "─Éang l╞░uΓÇª", () => setDeadline(fromLocalInput($("dlInput").value)));
+  if (!$("dlInput").value) { $("dlErr").textContent = "Hãy chọn ngày giờ đóng."; return; }
+  busy($("btnDl"), "Đang lưu…", () => setDeadline(fromLocalInput($("dlInput").value)));
 };
-$("btnDlClear").onclick = () => busy($("btnDlClear"), "─Éang l╞░uΓÇª", () => setDeadline(null));
-$("btnReopen").onclick = () => busy($("btnReopen"), "─Éang mß╗ƒΓÇª", async () => {
+$("btnDlClear").onclick = () => busy($("btnDlClear"), "Đang lưu…", () => setDeadline(null));
+$("btnReopen").onclick = () => busy($("btnReopen"), "Đang mở…", async () => {
   $("dlErr").textContent = "";
   try { await api(`/api/surveys/${id}/reopen`, { closes_at: fromLocalInput($("dlReopen").value) }); location.reload(); }
   catch (e) { $("dlErr").textContent = e.message; }
@@ -198,19 +198,19 @@ $("btnReopen").onclick = () => busy($("btnReopen"), "─Éang mß╗ƒΓÇª", a
 $("btnCopy").onclick = () => copyText($("btnCopy"), $("link").value);
 
 $("btnClose").onclick = async () => {
-  if (!confirm("─É├│ng khß║úo s├ít? Sau khi ─æ├│ng sß║╜ kh├┤ng nhß║¡n th├¬m c├óu trß║ú lß╗¥i (vß║½n xem v├á ph├ón t├¡ch ─æ╞░ß╗úc).")) return;
+  if (!confirm("Đóng khảo sát? Sau khi đóng sẽ không nhận thêm câu trả lời (vẫn xem và phân tích được).")) return;
   try { await api(`/api/surveys/${id}/close`, {}); location.reload(); } catch (e) { $("err").textContent = e.message; }
 };
 
-$("btnRevise").onclick = () => busy($("btnRevise"), "─Éang tß║íoΓÇª", async () => {
-  if (!confirm("Tß║ío phi├¬n bß║ún mß╗¢i tß╗½ nß╗Öi dung khß║úo s├ít n├áy?\n\nΓÇó Bß║ún mß╗¢i l├á bß║ún nh├íp, bß║»t ─æß║ºu lß║íi tß╗½ 0 c├óu trß║ú lß╗¥i, c├│ link mß╗¢i.\n" +
-    "ΓÇó Bß║ún hiß╗çn tß║íi giß╗» nguy├¬n dß╗» liß╗çu v├á tß╗▒ ─æß╗Öng ─æ├│ng khi bß║ín ─æ─âng bß║ún mß╗¢i.")) return;
+$("btnRevise").onclick = () => busy($("btnRevise"), "Đang tạo…", async () => {
+  if (!confirm("Tạo phiên bản mới từ nội dung khảo sát này?\n\n• Bản mới là bản nháp, bắt đầu lại từ 0 câu trả lời, có link mới.\n" +
+    "• Bản hiện tại giữ nguyên dữ liệu và tự động đóng khi bạn đăng bản mới.")) return;
   try { const r = await api(`/api/surveys/${id}/revise`, {}); location.href = `/edit?id=${r.id}`; } catch (e) { $("err").textContent = e.message; }
 });
 
 $("btnDelete").onclick = async () => {
-  if (!confirm(`X├│a khß║úo s├ít "${S.title}" c├╣ng to├án bß╗Ö ${S.responses} c├óu trß║ú lß╗¥i? Kh├┤ng thß╗â ho├án t├íc.`)) return;
-  try { await api(`/api/surveys/${id}/delete`, {  }); location.href = S.is_owner ? "/dashboard" : "/admin"; } catch (e) { $("err").textContent = e.message; }
+  if (!confirm(`Xóa khảo sát "${S.title}" cùng toàn bộ ${S.responses} câu trả lời? Không thể hoàn tác.`)) return;
+  try { await api(`/api/surveys/${id}/delete`, { confirm_delete_responses: true }); location.href = S.is_owner ? "/dashboard" : "/admin"; } catch (e) { $("err").textContent = e.message; }
 };
 
 (async () => {
@@ -221,7 +221,7 @@ $("btnDelete").onclick = async () => {
     if (qs("published")) $("pubNote").classList.remove("hidden");
     render();
   } catch (e) {
-    document.querySelector("main").innerHTML = `<div class="card empty">${esc(e.message)}<br><a href="/dashboard">ΓåÉ Vß╗ü khß║úo s├ít cß╗ºa t├┤i</a></div>`;
+    document.querySelector("main").innerHTML = `<div class="card empty">${esc(e.message)}<br><a href="/dashboard">← Về khảo sát của tôi</a></div>`;
   }
 })();
 </script>

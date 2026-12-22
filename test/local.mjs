@@ -1,4 +1,4 @@
-﻿// Kiem thu tren may, khong can Cloudflare: gia lap D1 bang node:sqlite va goi thang router.
+// Kiem thu tren may, khong can Cloudflare: gia lap D1 bang node:sqlite va goi thang router.
 //   node test/local.mjs          -> Groq gia lap: phan quyen, vong doi khao sat, tra loi, AI, admin
 //   node test/local.mjs --real   -> Groq that (doc GROQ_API_KEY tu ../.env): 10 cau x 30 nguoi
 import { DatabaseSync } from "node:sqlite";

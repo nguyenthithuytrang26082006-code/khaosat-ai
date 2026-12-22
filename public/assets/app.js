@@ -119,16 +119,20 @@ async function initPage({ active = "", requireLogin = false, requireAdmin = fals
   const tab = (href, text, key) => `<a class="tn ${active === key ? "on" : ""}" href="${href}">${text}</a>`;
   const bar = document.createElement("header");
   bar.className = "ab";
-  bar.innerHTML = `<a class="logo" href="/"><i></i>KhảoSát AI</a>
+  bar.innerHTML = `<a class="logo" href="/"><img src="/assets/fpt-telecom.png" alt="FPT Telecom" class="logoimg"><span>KhảoSát AI</span></a>
     ${tab("/", "Trang chủ", "search")}
     ${ME ? tab("/dashboard", "Khảo sát của tôi", "dashboard") + tab("/overview", "Tổng quan", "overview") + tab("/analyze", "Phân tích kết quả", "analyze") + tab("/create?mode=tpl", "Thư viện mẫu", "templates") + tab("/answered", "Đã trả lời", "answered") + (ME.can_feedback ? tab("/feedback", "Hộp thư góp ý", "feedback") : "") : ""}
+    ${ME?.is_admin ? "" : tab("/guide", "Hướng dẫn", "guide")}
     ${ME?.is_admin ? tab("/admin", "Quản trị", "admin") : ""}
+    ${ME ? `<div class="mnav"><div class="who"><b>${esc(ME.name)}</b><span>${esc(ME.email)}</span></div>
+      <a href="/create">+ Tạo khảo sát</a><a href="/my-feedback">Thư góp ý tôi đã gửi</a><a href="/account">Tài khoản, đổi mật khẩu</a>
+      <button class="navLogout" id="navLogout">Đăng xuất</button></div>` : ""}
     <div class="ar">
       ${ME ? `<a class="btn ol small" href="/create">+ Tạo khảo sát</a>
         <div class="dd" id="userMenu"><span class="avt" tabindex="0" title="${esc(ME.name)}">${avatar(ME)}</span>
           <div class="dm2"><div class="who"><b>${esc(ME.name)}</b><span>${esc(ME.email)}</span></div>
             <a href="/dashboard">Khảo sát của tôi</a><a href="/overview">Dashboard tổng quan</a><a href="/analyze">Phân tích kết quả</a><a href="/answered">Khảo sát đã trả lời</a>${ME.can_feedback ? '<a href="/feedback">Hộp thư góp ý</a>' : ""}<a href="/my-feedback">Thư góp ý tôi đã gửi</a><a href="/account">Tài khoản, đổi mật khẩu</a>${ME.is_admin ? '<a href="/admin">Quản trị hệ thống</a>' : ""}
-           <button id="navLogout" class="navLogout">Đăng xuất</button></div></div>`
+            <button class="navLogout">Đăng xuất</button></div></div>`
         : `<a class="lk" href="/login?next=${here}">Đăng nhập</a><a class="btn small" href="/register?next=${here}">Đăng ký miễn phí</a>`}
       ${ME || active === "search" ? `<button class="navtog" id="navTog" aria-label="Mở menu">☰</button>` : ""}
     </div>`;
@@ -136,7 +140,7 @@ async function initPage({ active = "", requireLogin = false, requireAdmin = fals
   $("navTog")?.addEventListener("click", () => bar.classList.toggle("open"));
   $("userMenu")?.addEventListener("click", (e) => { if (!e.target.closest(".dm2")) $("userMenu").classList.toggle("open"); });
   document.addEventListener("click", (e) => { if (!e.target.closest("#userMenu")) $("userMenu")?.classList.remove("open"); });
-  $("navLogout")?.addEventListener("click", async () => { await api("/api/logout", {}).catch(() => {}); location.href = "/"; });
+  document.querySelectorAll(".navLogout").forEach(b => b.addEventListener("click", async () => { await api("/api/logout", {}).catch(() => {}); location.href = "/"; }));
 
   if (sidebar && ME) {
     const item = (href, icon, text, key) => `<a class="si2 ${sidebar === key ? "on" : ""}" href="${href}">${svgI(icon)}${text}</a>`;
@@ -508,6 +512,9 @@ function renderReport(el, a, { rerunHint = "" } = {}) {
     const r = s.retention_risk;
     html += `<div class="risk ${esc(r.level)}"><b>Mức nguy cơ nghỉ việc:</b><span class="lvl">${RISK[r.level] || "Không rõ"}</span>
       <p>${esc(r.reason) || (r.level === "khong_ro" ? "Khảo sát chưa có câu hỏi đủ để đánh giá nguy cơ nghỉ việc (vd. ý định gắn bó, eNPS)." : "")}${evChips(r.evidence)}${unvHtml(r.unverified)}</p></div>`;
+  } else if (a.hr) {
+    html += `<div class="risk khong_ro"><b>Đánh giá nguy cơ nghỉ việc:</b><span class="lvl">Chưa đủ dữ liệu</span>
+      <p>Bản phân tích chưa có kết luận nguy cơ nghỉ việc. Cần kiểm tra câu hỏi liên quan và chạy phân tích AI lại nếu phù hợp.</p></div>`;
   }
   html += `<h3>Tóm tắt</h3><p class="summary">${esc(s.summary)}${unvHtml(s.summary_unverified)}</p>`;
   if (s.quick_actions) html += `<div class="actions-box"><h3>Việc nên làm ngay <span class="muted" style="font-weight:400">(30 ngày tới)</span></h3>${reportItems(s.quick_actions)}</div>`;

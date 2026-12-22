@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>KhảoSát AI – Khảo sát nhân sự, giữ chân nhân viên</title>
-<meta name="description" content="Tạo khảo sát nhân viên từ 20 mẫu nhân sự hoặc để AI gợi ý câu hỏi. AI nhóm ý kiến, tóm tắt vấn đề và chỉ ra nguy cơ nghỉ việc.">
+<meta name="description" content="Tạo khảo sát nhân viên từ 30 mẫu nhân sự hoặc để AI gợi ý câu hỏi. AI nhóm ý kiến, tóm tắt vấn đề và chỉ ra nguy cơ nghỉ việc.">
 <link rel="preconnect" href="https://fonts.googleapis.com"><link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link href="https://fonts.googleapis.com/css2?family=Be+Vietnam+Pro:wght@400;500;600;700;800&display=swap" rel="stylesheet">
 <link rel="stylesheet" href="/assets/app.css">
@@ -15,35 +15,40 @@
   <p class="lead">Tạo khảo sát nhân sự từ thư viện mẫu hoặc để AI gợi ý câu hỏi. Khi có câu trả lời, AI nhóm ý kiến, tóm tắt vấn đề và chỉ ra nguy cơ nghỉ việc.</p>
   <div class="actions" style="justify-content:center" id="cta"></div>
   <form class="search-box" id="searchForm" role="search">
-    <input type="search" id="q" placeholder="Tìm theo tên hoặc mã khảo sát (vd. HR-RET-001)… không cần gõ dấu" aria-label="Từ khóa">
+    <input type="search" id="q" placeholder="Tìm mẫu theo tên, chủ đề hoặc mã (vd. HR-RET-001)… không cần gõ dấu" aria-label="Từ khóa">
     <button>Tìm</button>
   </form>
 </section>
 
 <main class="wrap">
-  <div class="row" style="margin-top:.4rem">
-    <select id="fieldSel" style="width:auto" aria-label="Lĩnh vực"><option value="">Mọi lĩnh vực</option></select>
-    <div class="chips" id="topics" style="flex:1"></div>
-    <select id="sort" style="width:auto" aria-label="Sắp xếp">
-      <option value="new">Mới nhất</option>
-      <option value="popular">Nhiều người trả lời</option>
-    </select>
-  </div>
-  <div class="cards" id="results"></div>
-  <div class="card empty hidden" id="empty"><div class="ico">?</div><p>Không tìm thấy khảo sát nào phù hợp.</p></div>
-  <div class="actions" style="justify-content:center"><button class="ghost hidden" id="more">Xem thêm</button></div>
+  <section class="gsum hidden" id="gsum" aria-label="Hướng dẫn nhanh">
+    <div class="gsh">
+      <div><span class="eb">Mới dùng lần đầu?</span><h2>Bắt đầu trong 4 bước</h2></div>
+      <a class="btn ol" href="/guide">Xem hướng dẫn đầy đủ →</a>
+    </div>
+    <ol class="gsteps">
+      <li><span class="num">1</span><b>Tạo khảo sát</b><span>Chọn mẫu có sẵn, nhờ AI gợi ý hoặc tự soạn, rồi bấm <i>Đăng khảo sát</i>.</span></li>
+      <li><span class="num">2</span><b>Gửi cho nhân viên</b><span>Chia sẻ link hoặc mã QR. Mỗi người trả lời một lần, ẩn danh.</span></li>
+      <li><span class="num">3</span><b>Xem kết quả</b><span>Biểu đồ từng câu, so sánh theo phòng ban; tải file kết quả lên để phân tích.</span></li>
+      <li><span class="num">4</span><b>Hành động</b><span>AI tóm tắt vấn đề, đánh giá nguy cơ nghỉ việc và gợi ý việc nên làm.</span></li>
+    </ol>
+    <p class="gshr hidden" id="gsHr"><b>Tài khoản HR:</b> bạn có thêm <b>Hộp thư góp ý</b> để nhận góp ý ẩn danh theo phòng ban. <a href="/guide#hr">Xem hướng dẫn dành cho HR →</a></p>
+  </section>
+  <div class="secH"><h2>Thư viện mẫu hiện có <span id="tplCount">0</span> mẫu</h2>
+    <a href="/create?mode=tpl">Xem toàn bộ mẫu tại thư viện mẫu →</a></div>
+  <div class="chips" id="tplTopics" style="margin-bottom:.8rem"></div>
+  <div class="tplgrid" id="tplList"></div>
+  <div class="card empty hidden" id="tplEmpty"><div class="ico">?</div><p>Không có mẫu nào phù hợp.</p></div>
   <div class="err" id="err"></div>
 </main>
 
-<section class="ls">
-  <span class="eb">Cách hoạt động</span>
-  <h2>Từ câu hỏi đến việc cần làm trong 3 bước</h2>
-  <div class="g3">
-    <div class="lc"><span class="num">1</span><h3>Tạo khảo sát</h3><p>Chọn 1 trong 20 mẫu nhân sự (gắn kết, eNPS, ý định gắn bó, nghỉ việc…), để AI gợi ý câu hỏi từ ý tưởng của bạn, hoặc tự soạn từ đầu.</p></div>
-    <div class="lc"><span class="num">2</span><h3>Gửi cho nhân viên</h3><p>Chia sẻ bằng link hoặc mã QR. Mỗi người trả lời một lần. Các mẫu nhân sự mặc định ẩn danh để nhân viên dám nói thật.</p></div>
-    <div class="lc"><span class="num">3</span><h3>AI phân tích</h3><p>Biểu đồ cho từng câu, so sánh theo phòng ban hay thâm niên, AI tóm tắt vấn đề, đánh giá nguy cơ nghỉ việc và gợi ý việc nên làm ngay.</p></div>
-  </div>
-</section>
+<dialog id="tplDialog">
+  <div class="drh"><span class="badge" id="dTopic"></span><button class="icon" onclick="this.closest('dialog').close()" aria-label="Đóng">✕</button></div>
+  <h2 id="dTitle" style="margin-top:.6rem"></h2>
+  <p class="muted" id="dDesc"></p>
+  <div id="dQuestions" style="max-height:50vh;overflow:auto;margin:.6rem 0"></div>
+  <div class="actions"><button id="dUse">Dùng mẫu này</button><button class="ghost" onclick="this.closest('dialog').close()">Đóng</button></div>
+</dialog>
 
 <section class="ls" style="padding-top:0">
   <div class="dark">
@@ -61,55 +66,73 @@
   <div class="fc">
     <div><b>Sản phẩm</b><a href="/create?mode=tpl">Thư viện mẫu nhân sự</a><a href="/create">Tạo khảo sát với AI</a><a href="/">Tìm khảo sát</a></div>
     <div><b>Tài khoản</b><a href="/dashboard">Khảo sát của tôi</a><a href="/answered">Khảo sát đã trả lời</a></div>
-    <div><b>Pháp lý</b><a href="/terms">Điều khoản sử dụng</a><a href="/privacy">Chính sách quyền riêng tư</a></div>
+    <div><b>Pháp lý</b><a href="/terms">Điều khoản sử dụng</a><a href="/privacy">Chính sách quyền riêng tư</a><a href="/about">Về chúng tôi</a></div>
   </div>
   <p>KhảoSát AI – bài tập cuối kỳ. AI do Groq cung cấp.</p>
 </footer>
 <script src="/assets/app.js"></script>
 <script>
-let page = 0, topic = "", field = "", TAX = [];
+let TPL = [], picked = null, tplTopic = "";
+const norm = (t) => String(t || "").normalize("NFD").replace(/[̀-ͯ]/g, "").replace(/đ/g, "d").replace(/Đ/g, "D").toLowerCase();
 
-async function search(reset = true) {
-  if (reset) { page = 0; $("results").innerHTML = ""; }
-  $("err").textContent = "";
-  try {
-    const p = new URLSearchParams({ q: $("q").value, topic, field, sort: $("sort").value, page });
-    const r = await api(`/api/search?${p}`);
-    $("results").insertAdjacentHTML("beforeend", r.items.map(s => `
-      <a class="scard" href="/s/${s.id}">
-        <div class="row">${s.code ? `<span class="badge code">${esc(s.code)}</span>` : ""}<span class="badge">${esc(s.topic_label)}</span>${s.answered ? '<span class="badge published">Đã trả lời</span>' : ""}${s.anonymous ? '<span class="badge anon">Ẩn danh</span>' : ""}</div>
-        <h4>${esc(s.title)}</h4>
-        <p>${esc(s.description) || "<i>Không có mô tả</i>"}</p>
-        <div class="muted">Bởi ${esc(s.owner_name)} · ${fmtInt(s.n)} lượt trả lời · ${fmtDate(s.published_at)}${s.closes_at ? ` · ⏰ ${fmtLeft(s.closes_at)}` : ""}</div>
-      </a>`).join(""));
-    $("empty").classList.toggle("hidden", !!$("results").children.length);
-    $("more").classList.toggle("hidden", !r.more);
-  } catch (e) { $("err").textContent = e.message; }
+// ---- Thu vien mau tren trang chu: mac dinh moi chu de 1 mau; co go tu khoa thi hien du cac mau khop
+function renderTpl() {
+  // Go ma mau (vd. HR-SAT hoac HR-SAT-001) cung tim duoc: bo so thu tu o cuoi
+  const q = norm($("q").value.trim()).replace(/^([a-z]{2,5}-[a-z]{2,5})-\d{1,5}$/, "$1");
+  let list = tplTopic ? TPL.filter(t => t.topic === tplTopic) : TPL;
+  if (q) list = list.filter(t => norm(`${t.title} ${t.description} ${t.topic_label} ${t.topic_code || ""} ${t.topic_en || ""}`).includes(q));
+  else if (!tplTopic) { const seen = new Set(); list = TPL.filter(t => !seen.has(t.topic) && seen.add(t.topic)); }
+  $("tplCount").textContent = TPL.length; // tong so mau hien co (tu cap nhat khi them/xoa mau)
+  $("tplEmpty").classList.toggle("hidden", list.length > 0);
+  $("tplList").innerHTML = list.map(t => `<div class="mcard" data-k="${esc(t.key)}">
+    <div class="row">${t.topic_code ? `<span class="badge code">${esc(t.topic_code)}</span>` : ""}<span class="badge">${esc(t.topic_label)}</span>${t.popular ? '<span class="badge hot">Phổ biến</span>' : ""}</div>
+    <h3>${esc(t.title)}</h3>
+    <p>${esc(t.description)}</p>
+    <div class="meta">${t.count} câu · ~${t.minutes} phút · Ẩn danh${t.used ? ` · Đã dùng ${t.used} lần` : ""}</div>
+    <div class="row"><button class="ol small" data-a="preview">Xem trước</button><button class="small" data-a="use">Dùng mẫu này</button></div>
+  </div>`).join("");
 }
+function drawTplTopics() {
+  const topics = [...new Map(TPL.map(t => [t.topic, (t.topic_code ? t.topic_code.split("-").pop() + " · " : "") + t.topic_label])).entries()];
+  $("tplTopics").innerHTML = [["", "Tất cả"], ...topics].map(([k, v]) =>
+    `<button class="chip ${k === tplTopic ? "active" : ""}" data-t="${esc(k)}">${esc(v)} (${k ? TPL.filter(t => t.topic === k).length : TPL.length})</button>`).join("");
+}
+$("tplTopics").onclick = (e) => {
+  const b = e.target.closest(".chip"); if (!b) return;
+  tplTopic = b.dataset.t; drawTplTopics(); renderTpl();
+};
+function useTemplate(key, btn) {
+  if (!ME) { location.href = "/login?next=" + encodeURIComponent("/create?mode=tpl"); return; } // chua dang nhap -> dang nhap roi chon mau
+  return busy(btn, "Đang tạo…", async () => {
+    try { const { id } = await api("/api/surveys", { template: key }); location.href = `/edit?id=${id}`; }
+    catch (e) { $("err").textContent = e.message; $("tplDialog").close(); window.scrollTo(0, 0); }
+  });
+}
+$("tplList").onclick = (e) => {
+  const b = e.target.closest("button[data-a]"); if (!b) return;
+  const t = TPL.find(x => x.key === b.closest(".mcard").dataset.k); if (!t) return;
+  if (b.dataset.a === "use") return useTemplate(t.key, b);
+  picked = t;
+  $("dTopic").textContent = [t.topic_code, t.topic_label, t.topic_en && `(${t.topic_en})`].filter(Boolean).join(" · "); $("dTitle").textContent = t.title;
+  $("dDesc").textContent = `${t.description} · ${t.count} câu · ~${t.minutes} phút`;
+  $("dQuestions").innerHTML = t.questions.map((q, i) => `<div class="pvq"><b>${i + 1}. ${esc(q.question)}${q.required ? '<span class="req">*</span>' : ""}</b>
+    <span class="muted">${TYPE_LABEL[q.type]}${q.options.length ? ": " + q.options.map(esc).join(" · ") : ""}${q.scale ? `: 1 = ${esc(q.scale[0])}, 5 = ${esc(q.scale[1])}` : ""}</span></div>`).join("");
+  $("tplDialog").showModal();
+};
+$("dUse").onclick = () => useTemplate(picked.key, $("dUse"));
 
 (async () => {
   await initPage({ active: "search" });
   $("cta").innerHTML = ME
     ? `<a class="btn" href="/create">+ Tạo khảo sát</a><a class="btn ol" href="/create?mode=tpl">Xem thư viện mẫu</a>`
     : `<a class="btn" href="/register">Bắt đầu miễn phí</a><a class="btn ol" href="/login">Đăng nhập</a>`;
-  TAX = await api("/api/taxonomy");
-  $("fieldSel").innerHTML = `<option value="">Mọi lĩnh vực</option>` + TAX.map(f => `<option value="${esc(f.key)}">${esc(f.label)}</option>`).join("");
-  const drawTopics = () => {
-    const list = TAX.filter(f => !field || f.key === field).flatMap(f => f.topics);
-    $("topics").innerHTML = `<button class="chip active" data-t="">Tất cả chủ đề</button>` + list.map(t => `<button class="chip" data-t="${esc(t.key)}">${esc(t.label)}</button>`).join("");
-  };
-  drawTopics();
-  $("fieldSel").onchange = () => { field = $("fieldSel").value; topic = ""; drawTopics(); search(); };
-  $("topics").onclick = (e) => {
-    const b = e.target.closest(".chip"); if (!b) return;
-    topic = b.dataset.t;
-    $("topics").querySelectorAll(".chip").forEach(c => c.classList.toggle("active", c === b));
-    search();
-  };
-  $("searchForm").onsubmit = (e) => { e.preventDefault(); search(); };
-  $("sort").onchange = () => search();
-  $("more").onclick = () => { page++; search(false); };
-  search();
+  try { TPL = await api("/api/templates"); } catch (e) { $("err").textContent = e.message; }
+  const noGuide = !!ME?.is_admin; // admin khong co phan huong dan
+  $("gsum").classList.toggle("hidden", noGuide);
+  $("gsHr").classList.toggle("hidden", noGuide || !ME?.can_feedback); // phan HR chi hien voi tai khoan HR
+  $("searchForm").onsubmit = (e) => { e.preventDefault(); renderTpl(); };
+  drawTplTopics();
+  renderTpl();
 })();
 </script>
 </body>
