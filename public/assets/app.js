@@ -126,7 +126,7 @@ async function initPage({ active = "", requireLogin = false, requireAdmin = fals
     ${ME?.is_admin ? tab("/admin", "Quản trị", "admin") : ""}
     ${ME ? `<div class="mnav"><div class="who"><b>${esc(ME.name)}</b><span>${esc(ME.email)}</span></div>
       <a href="/create">+ Tạo khảo sát</a><a href="/my-feedback">Thư góp ý tôi đã gửi</a><a href="/account">Tài khoản, đổi mật khẩu</a>
-      <button class="navLogout">Đăng xuất</button></div>` : ""}
+      <button class="navLogout" id="navLogout">Đăng xuất</button></div>` : ""}
     <div class="ar">
       ${ME ? `<a class="btn ol small" href="/create">+ Tạo khảo sát</a>
         <div class="dd" id="userMenu"><span class="avt" tabindex="0" title="${esc(ME.name)}">${avatar(ME)}</span>
