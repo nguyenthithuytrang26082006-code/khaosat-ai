@@ -1329,6 +1329,25 @@ async function metricTests() {
   assert.equal(sat2.comparable, false); assert.ok(sat2.warnings.some(w => /khác nhau/.test(w)), "cảnh báo thang đo khác");
   assert.ok(cmp2.warnings.some(w => /dưới 8/.test(w)), "cảnh báo mẫu nhỏ");
   assert.equal(cmp2.metrics.find(x => x.key === "rate").warnings.length > 0, true, "thiếu số người mời → cảnh báo");
+  // so sanh theo tung cau hoi: chi ghep cau giong noi dung (bo qua hoa/thuong, dau cau) VA cung loai cau
+  const Qs = Object.fromEntries(cmp.questions.map(q => [q.label, q]));
+  assert.deepEqual(cmp.questions.map(q => q.type), ["scale", "scale"], "chỉ câu cho điểm (bỏ câu lựa chọn)");
+  assert.deepEqual(Qs["Bạn hài lòng với công việc ở mức nào?"].values.map(v => v.v), [3.5, 4.5]);
+  assert.deepEqual(Qs["Bạn gắn kết với công ty ở mức nào?"].values.map(v => v.v), [3, 4]);
+  assert.deepEqual(Qs["Bạn hài lòng với công việc ở mức nào?"].values.map(v => v.pos), [1, 1], "có số thứ tự câu ở từng khảo sát");
+  const q2 = cmp2.questions;
+  const only1 = q2.find(q => q.label === "Bạn hài lòng với công việc ở mức nào?");
+  assert.deepEqual([only1.present, only1.values[1], only1.missing], [1, null, [c3.code]], "câu không có ở khảo sát kia → null + báo thiếu");
+  const rev = q2.find(q => q.label === "Tôi thường thấy chán công việc");
+  assert.deepEqual([rev.values[0], rev.values[1].v, rev.values[1].raw, rev.values[1].reverse], [null, 4, 2, true], "câu đảo chiều: đảo điểm, giữ điểm gốc");
+  assert.ok(q2.some(q => q.label === "Mức độ gắn kết?") && q2.some(q => q.label === "Bạn gắn kết với công ty ở mức nào?"), "khác nội dung → không ghép");
+  const QSAME = [{ question: "bạn HÀI LÒNG với   công việc ở mức nào", type: "scale" }, { question: "Bạn gắn kết với công ty ở mức nào?", type: "rating" },
+    { question: "Bạn có ý định nghỉ việc không?", type: "single_choice", options: ["Có", "Không"] }];
+  const c4 = await mkp({}, Array.from({ length: 4 }, () => [5, 4, "Không"]), 23, QSAME);
+  const cmp3 = (await own.get(`/api/compare?ids=${c1.id},${c4.id}`)).data;
+  const sat3 = cmp3.questions.find(q => q.type === "scale" && q.present === 2);
+  assert.deepEqual(sat3?.values.map(v => v.v), [3.5, 5], "khác hoa/thường, dấu câu, khoảng trắng vẫn ghép");
+  assert.equal(cmp3.questions.filter(q => /gắn kết/.test(q.label)).length, 2, "cùng nội dung nhưng khác loại câu (thang đồng ý / đánh giá sao) → không ghép");
   // AI tom tat
   const sm = (await expect(own.post("/api/compare/summary", { ids: [c1.id, c2.id] }), 200, "AI tóm tắt")).data;
   assert.equal(sm.changes.length, 1, "bỏ ý không có bằng chứng hợp lệ"); assert.equal(sm.changes[0].evidence[0], c1.code); assert.ok(sm.summary && sm.cautions.length);

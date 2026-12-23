@@ -1,9 +1,9 @@
 // So sanh nhieu khao sat CUNG CHU DE: diem hai long, gan ket, y dinh nghi viec, ty le phan hoi, so nguoi tham gia.
 // Chi ket luan tang/giam khi thang do tuong duong; neu khong -> canh bao thay vi so sanh sai lech.
 import { HttpError } from "./http.js";
-import { TOPICS, TOPIC_INFO, METRICS } from "./questions.js";
+import { TOPICS, TOPIC_INFO, METRICS, NUMERIC_TYPES } from "./questions.js";
 import { MIN_GROUP } from "./survey.js";
-import { surveyMetrics } from "./metrics.js";
+import { surveyMetrics, score5 } from "./metrics.js";
 import { llmJson } from "./llm.js";
 
 export const MAX_COMPARE = 6;
@@ -17,6 +17,31 @@ const DEFS = [
   { key: "n", label: "Số người tham gia", unit: "", better: 1, eps: 0, get: r => r.n, needs: null },
 ];
 const r2 = (x) => Math.round(x * 100) / 100;
+const avg = (a) => (a.length ? a.reduce((s, x) => s + x, 0) / a.length : null);
+const TYPE_LABEL = { scale: "Thang đồng ý 1–5", rating: "Đánh giá 1–5", nps: "eNPS 0–10" };
+
+// Ghep cau hoi giua cac khao sat: CHI khi noi dung giong nhau (bo qua hoa/thuong, dau cau, khoang trang; giu dau tieng Viet)
+// va cung loai cau. KHONG ghep theo vi tri hay ma cau (q1, q2...) vi cac khao sat co the sap xep / danh so khac nhau.
+export const questionKey = (q) => `${String(q.question || "").normalize("NFC").toLocaleLowerCase("vi").replace(/[^\p{L}\p{N}]+/gu, " ").trim()}|${q.type}`;
+
+// Diem tung cau cho diem (scale / rating / nps) cua mot khao sat: { key: { label, type, pos, id, v (quy ve /5), raw, n, reverse } }
+function questionScores(questions, answers) {
+  const out = {};
+  questions.forEach((q, i) => {
+    if (!NUMERIC_TYPES.includes(q.type)) return;
+    const raw = [], s5 = [];
+    for (const a of answers) {
+      const v = Number(a[q.id]);
+      if (a[q.id] === undefined || a[q.id] === null || a[q.id] === "" || !Number.isFinite(v)) continue;
+      raw.push(v); s5.push(score5(q, v));
+    }
+    const key = questionKey(q);
+    if (out[key]) return; // cau trung lap trong cung mot khao sat: lay cau dau
+    out[key] = { label: String(q.question || "").trim(), type: q.type, pos: i + 1, id: q.id, reverse: !!q.reverse,
+      n: raw.length, v: raw.length ? r2(avg(s5)) : null, raw: raw.length ? r2(avg(raw)) : null };
+  });
+  return out;
+}
 
 function change(a, b, def) {
   if (a === null || b === null) return null;
@@ -46,7 +71,9 @@ export async function buildCompare(db, user, idsRaw) {
   for (const s of sv) {
     const { results: rs } = await db.prepare("SELECT answers FROM responses WHERE survey_id = ? ORDER BY id LIMIT ?").bind(s.id, per + 1).all();
     if (rs.length > per) { truncated = true; rs.length = per; }
-    const m = surveyMetrics(s.questions, rs.map(r => JSON.parse(r.answers)));
+    const answers = rs.map(r => JSON.parse(r.answers));
+    const m = surveyMetrics(s.questions, answers);
+    s.qscores = questionScores(s.questions, answers);
     rows.push({ id: s.id, code: s.code, title: s.title, status: s.status, at: s.published_at || s.created, n: m.n, invited: s.invited,
       rate: s.invited ? Math.min(100, Math.round(100 * m.n / s.invited)) : null, completion: m.completion, index: m.index,
       sat: m.sat, eng: m.eng, turnover: m.turnover, sig: m.sig });
@@ -72,8 +99,21 @@ export async function buildCompare(db, user, idsRaw) {
     const overall = present.length >= 2 ? { from: first.code, to: last.code, ...change(first.v, last.v, def) } : null;
     return { key: def.key, label: def.label, unit: def.unit, higher_better: def.better > 0, values, steps, overall, comparable, warnings: w };
   });
+  // Tung cau hoi (theo thu tu xuat hien), moi khao sat mot gia tri; null = khao sat do khong co cau tuong duong
+  const qkeys = [];
+  for (const s of sv) for (const k of Object.keys(s.qscores)) if (!qkeys.includes(k)) qkeys.push(k);
+  const questions = qkeys.map(k => {
+    const first = sv.find(s => s.qscores[k]).qscores[k];
+    const values = sv.map(s => {
+      const q = s.qscores[k];
+      return q ? { v: q.v, raw: q.raw, n: q.n, pos: q.pos, qid: q.id, reverse: q.reverse } : null;
+    });
+    const present = values.filter(Boolean).length;
+    return { key: k, label: first.label, type: first.type, type_label: TYPE_LABEL[first.type] || first.type, present,
+      missing: sv.filter(s => !s.qscores[k]).map(s => s.code || s.title), values };
+  });
   return { topic, topic_label: TOPICS[topic], field_label: TOPIC_INFO[topic]?.field_label || "", min_group: MIN_GROUP, warnings, truncated,
-    surveys: rows.map(({ sig, ...r }) => r), metrics };
+    surveys: rows.map(({ sig, ...r }) => r), metrics, questions };
 }
 
 const SUMMARY_SCHEMA = {

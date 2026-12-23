@@ -361,21 +361,31 @@ function lineChartHtml(o) {
   const vals = series.flatMap(s => s.values).filter(v => v !== null && v !== undefined && Number.isFinite(v));
   if (!x.length || !series.length || !vals.length) return `<p class="muted">${esc(o.empty || "Chưa có dữ liệu để vẽ biểu đồ.")}</p>`;
   const min = o.min ?? Math.min(0, ...vals), max = o.max ?? Math.max(...vals, min + 1);
-  const W = 720, H = o.height || 280, L = 46, R = 18, T = 22, B = x.length > 6 ? 70 : 46;
-  const step = x.length > 1 ? (W - L - R) / (x.length - 1) : 0;
-  const px = (i) => (x.length > 1 ? L + i * step : (L + W - R) / 2), py = (v) => T + (H - T - B) * (1 - (v - min) / (max - min || 1));
-  const ticks = [0, 1, 2, 3, 4, 5].map(k => min + (max - min) * k / 5);
+  const W = 720, H = o.height || 280, L = 46, R = 18, T = 22, B = x.length > 6 ? 70 : 46, PAD = 28; // PAD: diem dau/cuoi khong dinh mep truc
+  const step = x.length > 1 ? (W - L - R - 2 * PAD) / (x.length - 1) : 0;
+  const px = (i) => (x.length > 1 ? L + PAD + i * step : (L + W - R) / 2), py = (v) => T + (H - T - B) * (1 - (v - min) / (max - min || 1));
+  // Moc truc Y "tron" (1, 2, 5 x 10^k), toi da ~6 moc
+  const raw = (max - min) / 5, mag = 10 ** Math.floor(Math.log10(raw || 1));
+  const tstep = [1, 2, 2.5, 5, 10].map(k => k * mag).find(k => (max - min) / k <= 6) || raw;
+  const ticks = [];
+  for (let t = Math.ceil(min / tstep) * tstep; t <= max + 1e-9; t += tstep) ticks.push(Math.round(t * 1e6) / 1e6);
   const fmt = (v) => `${lcNum(v, d)}${unit}`;
   const showLabels = o.labels ?? (series.length <= 3 && x.length <= 10);
   const xMax = Math.max(6, Math.floor((x.length > 1 ? step : W) / (x.length > 6 ? 5 : 7.5)));
   const cut = (t) => (t.length > xMax ? t.slice(0, xMax - 1) + "…" : t);
   let svg = `<svg viewBox="0 0 ${W} ${H}" role="img" aria-label="${esc(o.title || "Biểu đồ đường")}" preserveAspectRatio="xMidYMid meet">`;
-  svg += ticks.map(t => `<line class="lc-grid" x1="${L}" x2="${W - R}" y1="${py(t)}" y2="${py(t)}"/><text class="lc-ytick" x="${L - 6}" y="${py(t) + 4}">${lcNum(t, unit === "%" ? 0 : 1)}</text>`).join("");
+  svg += ticks.map(t => `<line class="lc-grid" x1="${L}" x2="${W - R}" y1="${py(t)}" y2="${py(t)}"/><text class="lc-ytick" x="${L - 6}" y="${py(t) + 4}">${lcNum(t, tstep < 1 ? 1 : 0)}</text>`).join("");
   svg += x.map((t, i) => x.length > 6
     ? `<text class="lc-xtick rot" transform="translate(${px(i)},${H - B + 14}) rotate(-35)">${esc(cut(String(t)))}<title>${esc(t)}</title></text>`
     : `<text class="lc-xtick" x="${px(i)}" y="${H - B + 18}">${esc(cut(String(t)))}<title>${esc(t)}</title></text>`).join("");
   if (o.yTitle) svg += `<text class="lc-axis" x="${L - 40}" y="${T - 8}">${esc(o.yTitle)}</text>`;
   if (o.xTitle) svg += `<text class="lc-axis" x="${W - R}" y="${H - 4}" text-anchor="end">${esc(o.xTitle)}</text>`;
+  // Nhan so cua 2 diem cung moc qua gan nhau -> diem thap hon dat nhan ben duoi (khong de chong chu)
+  const below = new Set();
+  if (showLabels) x.forEach((_, i) => {
+    const pts = series.map((s, si) => [si, s.values[i]]).filter(([, v]) => v !== null && v !== undefined && Number.isFinite(v)).sort((a, b) => b[1] - a[1]);
+    for (let k = 1; k < pts.length; k++) if (Math.abs(py(pts[k][1]) - py(pts[k - 1][1])) < 30) below.add(`${pts[k][0]}:${i}`);
+  });
   series.forEach((s, si) => {
     let path = "", pen = false;
     s.values.forEach((v, i) => {
@@ -388,7 +398,7 @@ function lineChartHtml(o) {
       if (v === null || v === undefined || !Number.isFinite(v)) return;
       const tip = `${head}\n${x[i]}: ${fmt(v)}${s.notes?.[i] ? `\n${s.notes[i]}` : ""}`;
       svg += `<circle class="lc-pt" cx="${px(i)}" cy="${py(v)}" r="5" fill="#fff" stroke="${s.color}" stroke-width="2.4" tabindex="0" data-tip="${esc(tip)}"><title>${esc(tip)}</title></circle>`;
-      if (showLabels) svg += `<text class="lc-val" x="${px(i)}" y="${py(v) - 10}" fill="${s.color}">${lcNum(v, d)}</text>`;
+      if (showLabels) svg += `<text class="lc-val" x="${px(i)}" y="${py(v) + (below.has(`${si}:${i}`) ? 20 : -10)}" fill="${s.color}">${lcNum(v, d)}</text>`;
     });
     svg += `</g>`;
   });
@@ -398,27 +408,27 @@ function lineChartHtml(o) {
   const gaps = series.filter(s => s.values.some(v => v === null || v === undefined));
   const gapNote = o.gapNote !== false && gaps.length
     ? `<p class="muted lc-note">Đường bị ngắt: câu hỏi / chỉ số không có dữ liệu ở đợt đó (không tự tạo số liệu).</p>` : "";
-  return `<div class="lc">${svg}<div class="lc-tip hidden" role="tooltip"></div>${legend}${gapNote}</div>`;
+  return `<div class="lnc">${svg}<div class="lc-tip hidden" role="tooltip"></div>${legend}${gapNote}</div>`;
 }
 // Tooltip + an/hien duong (gan mot lan cho ca trang, bieu do ve lai bang innerHTML van chay)
 (function lcEvents() {
   if (typeof document === "undefined") return;
   const show = (pt) => {
-    const box = pt.closest(".lc"), tip = box?.querySelector(".lc-tip");
+    const box = pt.closest(".lnc"), tip = box?.querySelector(".lc-tip");
     if (!tip) return;
     tip.textContent = pt.dataset.tip; tip.classList.remove("hidden");
     const r = box.getBoundingClientRect(), c = pt.getBoundingClientRect();
     tip.style.left = `${Math.max(0, Math.min(r.width - 220, c.left - r.left - 100))}px`;
     tip.style.top = `${Math.max(0, c.top - r.top - tip.offsetHeight - 10)}px`;
   };
-  const hide = (pt) => pt.closest(".lc")?.querySelector(".lc-tip")?.classList.add("hidden");
+  const hide = (pt) => pt.closest(".lnc")?.querySelector(".lc-tip")?.classList.add("hidden");
   document.addEventListener("mouseover", (e) => { const pt = e.target.closest?.(".lc-pt"); if (pt) show(pt); });
   document.addEventListener("mouseout", (e) => { const pt = e.target.closest?.(".lc-pt"); if (pt) hide(pt); });
   document.addEventListener("focusin", (e) => { const pt = e.target.closest?.(".lc-pt"); if (pt) show(pt); });
   document.addEventListener("focusout", (e) => { const pt = e.target.closest?.(".lc-pt"); if (pt) hide(pt); });
   document.addEventListener("click", (e) => {
     const k = e.target.closest?.(".lc-key"); if (!k) return;
-    const g = k.closest(".lc").querySelector(`.lc-s[data-s="${k.dataset.s}"]`);
+    const g = k.closest(".lnc").querySelector(`.lc-s[data-s="${k.dataset.s}"]`);
     const off = !k.classList.contains("off");
     k.classList.toggle("off", off); k.setAttribute("aria-pressed", String(!off)); g?.classList.toggle("off", off);
   });

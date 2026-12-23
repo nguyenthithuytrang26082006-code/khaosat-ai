@@ -603,7 +603,7 @@ assert.ok(alice.$("#charts .stk i[data-sat]"), "thanh xếp chồng 3 mức");
 assert.deepEqual([...alice.d.querySelectorAll("#charts .hr.click")].map(x => x.dataset.sat), ["1", "2", "3"], "phân bố xếp Không hài lòng → Bình thường → Hài lòng");
 assert.match(alice.text("#charts .stat-grid"), /Không hài lòng\s*50%/); assert.match(alice.text("#charts .stat-grid"), /Hài lòng\s*50%/);
 assert.ok(!alice.text("#charts").includes("Chỉ số hài lòng (1–5)"), "không còn chỉ số /5");
-assert.ok(alice.$("#charts .lc svg path"), "xu hướng vẽ bằng biểu đồ đường");
+assert.ok(alice.$("#charts .lnc svg path"), "xu hướng vẽ bằng biểu đồ đường");
 assert.deepEqual([...alice.d.querySelectorAll("#charts .lc-key")].map(k => k.textContent.trim()), ["Không hài lòng", "Hài lòng"], "chú giải 2 đường");
 const pt = alice.$("#charts .lc-pt");
 pt.dispatchEvent(new alice.w.MouseEvent("mouseover", { bubbles: true }));
@@ -716,6 +716,45 @@ alice.w.renderResult({ model: "test", filename: "f.xlsx", at: 1, n: 9, threshold
 assert.match(alice.text("#ev-q1"), /Thang đo · 9 trả lời.*Trung bình: 4.1/, "trang phân tích file: số liệu từng câu");
 assert.ok(!alice.text("#result").includes("undefined"));
 ok("Dashboard tổng quan: AI Insights chia theo chủ đề (Xem thêm/Thu gọn, lọc 1 chủ đề hiện hết, ô nghỉ việc & gắn kết); kết quả lưu từ file hiện đủ số liệu + nhắc phân tích lại");
+
+// So sanh khao sat: bieu do duong chi so chung + theo tung cau hoi (chon cau, tim kiem, cau thieu o dot khac)
+const mkC = async (title, questions, rows) => {
+  const s = await (await alice.request("/api/surveys", { method: "POST", headers: { "content-type": "application/json" },
+    body: JSON.stringify({ title, topic: "can_bang", anonymous: true, questions }) })).json();
+  await alice.request(`/api/surveys/${s.id}/publish`, { method: "POST" });
+  const qs = (await (await alice.request(`/api/surveys/${s.id}`)).json()).questions;
+  rows.forEach((r, i) => env.DB.db.prepare("INSERT INTO responses (survey_id, user_id, answers, created) VALUES (?, ?, ?, ?)")
+    .run(s.id, -(9000 + i + title.length * 100), JSON.stringify(Object.fromEntries(r.map((v, k) => [qs[k].id, v]))), 1));
+  return s;
+};
+const y1 = await mkC("Cân bằng 2025", [{ question: "Bạn hài lòng với thời gian làm việc?", type: "scale" }, { question: "Khối lượng công việc hợp lý?", type: "scale" }],
+  [[3, 2], [4, 3], [3, 2], [2, 3]]);
+const y2 = await mkC("Cân bằng 2026", [{ question: "Khối lượng công việc hợp lý", type: "scale" }, { question: "Bạn hài lòng với thời gian làm việc?", type: "scale" },
+  { question: "Công ty hỗ trợ làm việc linh hoạt?", type: "scale" }], [[4, 4, 5], [3, 5, 4], [4, 4, 4]]);
+await alice.open(`/compare?ids=${y1.id},${y2.id}`);
+await alice.waitFor(() => !alice.$("#result").classList.contains("hidden") && alice.$("#qChart .lnc svg"), "so sánh: biểu đồ theo câu hỏi");
+assert.ok(alice.$("#lineScore .lnc svg") || alice.text("#lineScore").includes("chưa có dữ liệu"), "biểu đồ đường chỉ số chung");
+const pickItems = [...alice.d.querySelectorAll("#qPick .pk-it")];
+assert.equal(pickItems.length, 3, "3 câu cho điểm (ghép câu giống nội dung dù khác vị trí, dấu câu)");
+assert.equal(alice.d.querySelectorAll("#qChart .lc-key").length, 2, "mặc định: các câu có ở cả 2 khảo sát");
+assert.deepEqual([...alice.d.querySelectorAll("#qChart .lc-s")].map(g => g.querySelectorAll(".lc-pt").length), [2, 2]);
+// Tim kiem trong o chon cau
+alice.type("#qPick .pk-q", "linh hoat");
+assert.deepEqual([...alice.d.querySelectorAll("#qPick .pk-it:not(.hidden)")].map(x => x.textContent.includes("linh hoạt")), [true], "tìm không dấu");
+// Chon cau chi co o 2026 -> bao thieu, duong chi co 1 diem (khong tu tao so lieu)
+const flex = alice.d.querySelector("#qPick .pk-it:not(.hidden) input");
+flex.checked = true; flex.dispatchEvent(new alice.w.Event("change", { bubbles: true }));
+assert.equal(alice.d.querySelectorAll("#qChart .lc-key").length, 3, "chọn thêm câu → thêm 1 đường");
+assert.match(alice.text("#qMissing"), /không có câu tương đương ở .*Cân bằng 2025|không có câu tương đương ở/);
+assert.equal(alice.d.querySelectorAll('#qChart .lc-s[data-s="2"] .lc-pt').length, 1, "câu thiếu ở đợt trước: chỉ 1 điểm");
+const tip = alice.$('#qChart .lc-s[data-s="0"] .lc-pt');
+tip.dispatchEvent(new alice.w.MouseEvent("mouseover", { bubbles: true }));
+assert.match(alice.text("#qChart .lc-tip"), /\(C\d\)/, "tooltip có mã câu"); assert.match(alice.text("#qChart .lc-tip"), /\/5/); assert.match(alice.text("#qChart .lc-tip"), /người trả lời/);
+// Bo chon het -> nhac chon cau
+alice.click("#qPick .pk-clear");
+assert.match(alice.text("#qChart"), /Chọn ít nhất một câu hỏi/);
+assert.ok(!alice.text("#result").includes("undefined") && !alice.text("#result").includes("NaN"));
+ok("so sánh khảo sát: biểu đồ đường theo từng câu hỏi (ghép đúng nội dung, chọn/tìm câu, câu thiếu được báo rõ, tooltip có mã câu)");
 
 const errs = [alice, bob, admin, guest, dung, hrB].flatMap(b => b.errors);
 assert.deepEqual(errs, [], "không có lỗi JavaScript trên trang");
