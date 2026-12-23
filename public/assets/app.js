@@ -348,21 +348,135 @@ function fileStatBlock(st) {
 // Ket qua AI luu tu luc phan tich file (khi "Luu thanh khao sat co ma"): stats co "kind", khong co "type"
 const isFileAnalysis = (a) => (a?.stats || []).some(st => st && st.kind && !st.type);
 
-// ------------------------------------------------------ hop thu gop y ----
-const SAT = { 1: "Rất không hài lòng", 2: "Không hài lòng", 3: "Trung lập", 4: "Hài lòng", 5: "Rất hài lòng" };
-const SAT_EMO = { 1: "😠", 2: "🙁", 3: "😐", 4: "🙂", 5: "😄" };
-const SAT_COLOR = { 1: "#d9534f", 2: "#f08a4b", 3: "#9aa7b5", 4: "#7cc96b", 5: "#1fc16b" };
-const FB_STATUS = { new: "Mới", doing: "Đang xử lý", done: "Đã xử lý" };
-const satBadge = (k) => (k ? `<span class="satb s${k}" title="${SAT[k]}">${SAT_EMO[k]} ${SAT[k]}</span>` : `<span class="satb">Chưa chấm</span>`);
-const fmtDay = (d) => (d ? d.split("-").reverse().join("/") : "–");
+// ------------------------------------------------- bieu do duong (SVG) ----
+// Dung chung: xu huong hop thu gop y, so sanh khao sat theo cau hoi, phan tich ket qua theo tieu chi / theo ky.
+// opts: { x: [nhan truc X], series: [{ name, code?, color?, values: [so | null] }], unit: "/5" | "%" | "",
+//         min, max, decimals, xTitle, yTitle, labels (hien so tren diem), empty (chu khi khong co du lieu) }
+// Gia tri null = khong co du lieu o diem do: duong bi ngat, KHONG noi qua va khong tu tao so lieu.
+const LC_COLORS = ["#005BAA", "#F36F21", "#1fc16b", "#B3261E", "#7c3aed", "#0891b2", "#a16207", "#db2777"];
+const lcNum = (v, d) => String(Math.round(v * 10 ** d) / 10 ** d).replace(".", ",");
+function lineChartHtml(o) {
+  const series = (o.series || []).map((s, i) => ({ ...s, color: s.color || LC_COLORS[i % LC_COLORS.length] }));
+  const x = o.x || [], d = o.decimals ?? (o.unit === "%" ? 0 : 2), unit = o.unit || "";
+  const vals = series.flatMap(s => s.values).filter(v => v !== null && v !== undefined && Number.isFinite(v));
+  if (!x.length || !series.length || !vals.length) return `<p class="muted">${esc(o.empty || "Chưa có dữ liệu để vẽ biểu đồ.")}</p>`;
+  const min = o.min ?? Math.min(0, ...vals), max = o.max ?? Math.max(...vals, min + 1);
+  const W = 720, H = o.height || 280, L = 46, R = 18, T = 22, B = x.length > 6 ? 70 : 46;
+  const step = x.length > 1 ? (W - L - R) / (x.length - 1) : 0;
+  const px = (i) => (x.length > 1 ? L + i * step : (L + W - R) / 2), py = (v) => T + (H - T - B) * (1 - (v - min) / (max - min || 1));
+  const ticks = [0, 1, 2, 3, 4, 5].map(k => min + (max - min) * k / 5);
+  const fmt = (v) => `${lcNum(v, d)}${unit}`;
+  const showLabels = o.labels ?? (series.length <= 3 && x.length <= 10);
+  const xMax = Math.max(6, Math.floor((x.length > 1 ? step : W) / (x.length > 6 ? 5 : 7.5)));
+  const cut = (t) => (t.length > xMax ? t.slice(0, xMax - 1) + "…" : t);
+  let svg = `<svg viewBox="0 0 ${W} ${H}" role="img" aria-label="${esc(o.title || "Biểu đồ đường")}" preserveAspectRatio="xMidYMid meet">`;
+  svg += ticks.map(t => `<line class="lc-grid" x1="${L}" x2="${W - R}" y1="${py(t)}" y2="${py(t)}"/><text class="lc-ytick" x="${L - 6}" y="${py(t) + 4}">${lcNum(t, unit === "%" ? 0 : 1)}</text>`).join("");
+  svg += x.map((t, i) => x.length > 6
+    ? `<text class="lc-xtick rot" transform="translate(${px(i)},${H - B + 14}) rotate(-35)">${esc(cut(String(t)))}<title>${esc(t)}</title></text>`
+    : `<text class="lc-xtick" x="${px(i)}" y="${H - B + 18}">${esc(cut(String(t)))}<title>${esc(t)}</title></text>`).join("");
+  if (o.yTitle) svg += `<text class="lc-axis" x="${L - 40}" y="${T - 8}">${esc(o.yTitle)}</text>`;
+  if (o.xTitle) svg += `<text class="lc-axis" x="${W - R}" y="${H - 4}" text-anchor="end">${esc(o.xTitle)}</text>`;
+  series.forEach((s, si) => {
+    let path = "", pen = false;
+    s.values.forEach((v, i) => {
+      if (v === null || v === undefined || !Number.isFinite(v)) { pen = false; return; }
+      path += `${pen ? "L" : "M"}${px(i).toFixed(1)},${py(v).toFixed(1)}`; pen = true;
+    });
+    svg += `<g class="lc-s" data-s="${si}"><path d="${path}" fill="none" stroke="${s.color}" stroke-width="2.6" stroke-linejoin="round" stroke-linecap="round"/>`;
+    s.values.forEach((v, i) => {
+      const head = `${s.name}${s.code ? ` (${s.code})` : ""}`;
+      if (v === null || v === undefined || !Number.isFinite(v)) return;
+      const tip = `${head}\n${x[i]}: ${fmt(v)}${s.notes?.[i] ? `\n${s.notes[i]}` : ""}`;
+      svg += `<circle class="lc-pt" cx="${px(i)}" cy="${py(v)}" r="5" fill="#fff" stroke="${s.color}" stroke-width="2.4" tabindex="0" data-tip="${esc(tip)}"><title>${esc(tip)}</title></circle>`;
+      if (showLabels) svg += `<text class="lc-val" x="${px(i)}" y="${py(v) - 10}" fill="${s.color}">${lcNum(v, d)}</text>`;
+    });
+    svg += `</g>`;
+  });
+  svg += `</svg>`;
+  const legend = `<div class="lc-leg">${series.map((s, si) => `<button type="button" class="lc-key" data-s="${si}" aria-pressed="true" title="Bấm để ẩn/hiện đường này">
+    <i style="background:${s.color}"></i>${s.code ? `<span class="code">${esc(s.code)}</span>` : ""}${esc(s.name)}</button>`).join("")}</div>`;
+  const gaps = series.filter(s => s.values.some(v => v === null || v === undefined));
+  const gapNote = o.gapNote !== false && gaps.length
+    ? `<p class="muted lc-note">Đường bị ngắt: câu hỏi / chỉ số không có dữ liệu ở đợt đó (không tự tạo số liệu).</p>` : "";
+  return `<div class="lc">${svg}<div class="lc-tip hidden" role="tooltip"></div>${legend}${gapNote}</div>`;
+}
+// Tooltip + an/hien duong (gan mot lan cho ca trang, bieu do ve lai bang innerHTML van chay)
+(function lcEvents() {
+  if (typeof document === "undefined") return;
+  const show = (pt) => {
+    const box = pt.closest(".lc"), tip = box?.querySelector(".lc-tip");
+    if (!tip) return;
+    tip.textContent = pt.dataset.tip; tip.classList.remove("hidden");
+    const r = box.getBoundingClientRect(), c = pt.getBoundingClientRect();
+    tip.style.left = `${Math.max(0, Math.min(r.width - 220, c.left - r.left - 100))}px`;
+    tip.style.top = `${Math.max(0, c.top - r.top - tip.offsetHeight - 10)}px`;
+  };
+  const hide = (pt) => pt.closest(".lc")?.querySelector(".lc-tip")?.classList.add("hidden");
+  document.addEventListener("mouseover", (e) => { const pt = e.target.closest?.(".lc-pt"); if (pt) show(pt); });
+  document.addEventListener("mouseout", (e) => { const pt = e.target.closest?.(".lc-pt"); if (pt) hide(pt); });
+  document.addEventListener("focusin", (e) => { const pt = e.target.closest?.(".lc-pt"); if (pt) show(pt); });
+  document.addEventListener("focusout", (e) => { const pt = e.target.closest?.(".lc-pt"); if (pt) hide(pt); });
+  document.addEventListener("click", (e) => {
+    const k = e.target.closest?.(".lc-key"); if (!k) return;
+    const g = k.closest(".lc").querySelector(`.lc-s[data-s="${k.dataset.s}"]`);
+    const off = !k.classList.contains("off");
+    k.classList.toggle("off", off); k.setAttribute("aria-pressed", String(!off)); g?.classList.toggle("off", off);
+  });
+})();
 
-// Thanh xep chong ty le 5 muc hai long (dist: {1..5: so thu}). Bam vao doan -> data-sat
+// O chon nhieu muc co tim kiem (cau hoi / tieu chi) cho bieu do. items: [{ key, label, code?, hint? }]
+// onChange(keys) duoc goi moi khi chon / bo chon. Toi da `max` muc de bieu do khong roi.
+const pickNorm = (t) => String(t ?? "").normalize("NFD").replace(/[̀-ͯ]/g, "").replace(/đ/g, "d").replace(/Đ/g, "D").toLowerCase();
+function mountPicker(el, items, selected, onChange, { max = 8, placeholder = "Tìm theo nội dung hoặc mã câu hỏi…", label = "câu hỏi" } = {}) {
+  let sel = selected.filter(k => items.some(i => i.key === k)).slice(0, max);
+  el.classList.add("pk");
+  el.innerHTML = `<div class="pk-head"><input type="search" class="pk-q" placeholder="${esc(placeholder)}" aria-label="${esc(placeholder)}">
+      <span class="pk-n muted"></span><button type="button" class="ghost small pk-clear">Bỏ chọn hết</button></div>
+    <div class="pk-list" role="group" aria-label="Chọn ${esc(label)}">${items.map(i => `<label class="pk-it" data-k="${esc(i.key)}" data-s="${esc(pickNorm(`${i.code || ""} ${i.label} ${i.hint || ""}`))}">
+      <input type="checkbox" value="${esc(i.key)}">${i.code ? `<span class="code">${esc(i.code)}</span>` : ""}<span>${esc(i.label)}</span>${i.hint ? `<small class="muted">${esc(i.hint)}</small>` : ""}</label>`).join("")}</div>
+    <div class="pk-err err"></div>`;
+  const sync = () => {
+    el.querySelectorAll(".pk-it input").forEach(c => { c.checked = sel.includes(c.value); });
+    el.querySelector(".pk-n").textContent = `Đã chọn ${sel.length}/${Math.min(max, items.length)}`;
+  };
+  el.querySelector(".pk-q").addEventListener("input", (e) => {
+    const q = pickNorm(e.target.value).trim();
+    el.querySelectorAll(".pk-it").forEach(r => r.classList.toggle("hidden", !!q && !q.split(/\s+/).every(w => r.dataset.s.includes(w))));
+  });
+  el.querySelector(".pk-list").addEventListener("change", (e) => {
+    const c = e.target; if (!c.matches("input[type=checkbox]")) return;
+    el.querySelector(".pk-err").textContent = "";
+    if (c.checked && sel.length >= max) { c.checked = false; el.querySelector(".pk-err").textContent = `Chọn tối đa ${max} ${label} để biểu đồ không bị rối.`; return; }
+    sel = c.checked ? [...sel, c.value] : sel.filter(k => k !== c.value);
+    sync(); onChange(sel);
+  });
+  el.querySelector(".pk-clear").addEventListener("click", () => { sel = []; el.querySelector(".pk-err").textContent = ""; sync(); onChange(sel); });
+  sync();
+  return { get: () => sel, set: (keys) => { sel = keys.slice(0, max); sync(); onChange(sel); } };
+}
+
+// ------------------------------------------------------ hop thu gop y ----
+// Mau 5 muc: van dung cho bieu do thang diem cua phan tich file (fileScoreColor)
+const SAT_COLOR = { 1: "#d9534f", 2: "#f08a4b", 3: "#9aa7b5", 4: "#7cc96b", 5: "#1fc16b" };
+// Hop thu gop y: 3 muc hai long, xep tu tieu cuc den tich cuc
+const SAT = { 1: "Không hài lòng", 2: "Bình thường", 3: "Hài lòng" };
+const SAT_EMO = { 1: "😟", 2: "😐", 3: "🙂" };
+const FB_COLOR = { 1: "#d9534f", 2: "#9aa7b5", 3: "#1fc16b" };
+const SAT_KEYS = [1, 2, 3];
+// Ban danh gia luu tu truoc khi doi sang 3 muc (thang 5 muc) -> doi diem trich dan de hien dung nhan
+const sat5to3 = (k) => (k ? (k <= 2 ? 1 : k === 3 ? 2 : 3) : k);
+const FB_STATUS = { new: "Mới", doing: "Đang xử lý", done: "Đã xử lý" };
+const satBadge = (k) => (SAT[k] ? `<span class="satb s${k}" title="${SAT[k]}">${SAT_EMO[k]} ${SAT[k]}</span>` : `<span class="satb">Chưa phân loại</span>`);
+const fmtDay = (d) => (d ? d.split("-").reverse().join("/") : "–");
+const pctCell = (v) => (v === null || v === undefined ? "–" : `${v}%`);
+
+// Thanh xep chong ty le 3 muc hai long (dist: {1..3: so thu}). Bam vao doan -> data-sat
 function satStack(dist, extra = "") {
-  const total = [1, 2, 3, 4, 5].reduce((a, k) => a + (dist[k] || 0), 0);
+  const total = SAT_KEYS.reduce((a, k) => a + (dist[k] || 0), 0);
   if (!total) return `<div class="stk empty"><i style="width:100%"></i></div>`;
-  return `<div class="stk">${[1, 2, 3, 4, 5].filter(k => dist[k]).map(k => {
+  return `<div class="stk">${SAT_KEYS.filter(k => dist[k]).map(k => {
     const p = 100 * dist[k] / total;
-    return `<i style="width:${p}%;background:${SAT_COLOR[k]}" data-sat="${k}" ${extra}
+    return `<i style="width:${p}%;background:${FB_COLOR[k]}" data-sat="${k}" ${extra}
       title="${SAT[k]}: ${dist[k]} thư (${pctText(p)}%)">${p >= 12 ? Math.round(p) + "%" : ""}</i>`;
   }).join("")}</div>`;
 }
@@ -373,79 +487,97 @@ function weekLabel(t, unit) {
   const [, m, d] = t.key.split("-"); return `Tuần ${d}/${m}`;
 }
 
+// Danh dau phong ban / chu de co % khong hai long cao nhat (🔴) va % hai long cao nhat (🟢)
+function fbRankMarks(rows) {
+  const rated = rows.filter(r => r.scored);
+  if (rated.length < 2) return { neg: null, pos: null };
+  const negMax = Math.max(...rated.map(r => r.pct[1])), posMax = Math.max(...rated.map(r => r.pct[3]));
+  return { neg: rated.filter(r => r.pct[1] === negMax).length < rated.length && negMax > 0 ? negMax : null,
+    pos: rated.filter(r => r.pct[3] === posMax).length < rated.length && posMax > 0 ? posMax : null };
+}
+function fbPctTable(rows, { first, rowAttr, link, extraHead = "", extraCell = () => "" }) {
+  const mk = fbRankMarks(rows);
+  return `<div class="tbl-wrap"><table class="cmp"><thead><tr><th>${first}</th><th class="n">Số thư</th><th class="n">😟 Không hài lòng</th><th class="n">🙂 Hài lòng</th>
+      <th style="min-width:200px">Tỷ lệ 3 mức</th>${extraHead}</tr></thead><tbody>` +
+    rows.map(r => `<tr ${rowAttr(r)}><td>${link(r)}</td><td class="n">${r.n}</td>
+      <td class="n ${r.scored && r.pct[1] === mk.neg ? "lo" : ""}">${r.scored ? pctCell(r.pct[1]) : "–"}${r.scored && r.pct[1] === mk.neg ? " 🔴" : ""}</td>
+      <td class="n ${r.scored && r.pct[3] === mk.pos ? "hi" : ""}">${r.scored ? pctCell(r.pct[3]) : "–"}${r.scored && r.pct[3] === mk.pos ? " 🟢" : ""}</td>
+      <td>${r.scored ? satStack(r.dist) : '<span class="muted">chưa có</span>'}</td>${extraCell(r)}</tr>`).join("") + `</tbody></table></div>`;
+}
+
 function fbChartsHtml(s, all) {
   if (!s.n) return `<div class="card empty"><div class="ico">✉</div><p>Chưa có thư góp ý nào trong phạm vi và khoảng thời gian này.</p></div>`;
-  const meanK = s.mean ? Math.round(s.mean) : null;
+  const kpi = (k) => `<div class="stat"><div class="label">${SAT_EMO[k]} ${SAT[k]}</div>
+    <div class="kpi" style="color:${k === 1 && (s.pct?.[1] ?? 0) >= 50 ? "var(--bad)" : "var(--bd)"}">${pctCell(s.pct?.[k])}
+      <span class="muted" style="font-size:1rem">(${s.dist?.[k] ?? 0})</span></div></div>`;
   let html = `<div class="stat-grid" style="margin-bottom:1rem">
     <div class="stat"><div class="label">Số thư góp ý</div><div class="kpi">${fmtInt(s.n)}</div></div>
-    <div class="stat"><div class="label">Chỉ số hài lòng (1–5)</div><div class="kpi">${s.mean ?? "–"}${meanK ? ` <span style="font-size:1.4rem">${SAT_EMO[meanK]}</span>` : ""}</div></div>
-    <div class="stat"><div class="label">Thư tiêu cực (mức 1–2)</div><div class="kpi" style="color:${(s.neg_pct ?? 0) >= 50 ? "var(--bad)" : "var(--bd)"}">${s.neg_pct ?? "–"}${s.neg_pct !== null ? "%" : ""}</div></div>
-    <div class="stat"><div class="label">Đã chấm mức hài lòng</div><div class="kpi">${s.scored}<span class="muted" style="font-size:1rem">/${s.n}</span></div></div></div>`;
+    ${SAT_KEYS.map(kpi).join("")}
+    <div class="stat"><div class="label">AI đã phân tích</div><div class="kpi">${s.n - (s.pending ?? 0)}<span class="muted" style="font-size:1rem">/${s.n}</span></div></div></div>`;
+  if (s.pending) html += `<div class="notice">${s.pending} thư chưa được AI phân tích (thư mới gửi, hoặc thư phân tích bằng cách cũ). Bấm <b>✨ Phân tích bằng AI</b> để phân tích.</div>`;
+  if (s.pending_outside) html += `<div class="notice">Còn ${s.pending_outside} thư chưa được AI phân tích nằm ngoài khoảng thời gian đang chọn. Chọn <b>“Toàn bộ thời gian”</b> để phân tích cả các thư này.</div>`;
   if (!s.scored) {
-    return html + `<div class="card empty"><p>Chưa có thư nào được chấm mức hài lòng. Bấm <b>✨ Phân tích bằng AI</b> để AI chấm từng thư và vẽ biểu đồ.</p></div>`;
+    return html + `<div class="card empty"><p>Chưa có thư nào được phân loại mức hài lòng. Bấm <b>✨ Phân tích bằng AI</b> để AI phân loại từng thư và vẽ biểu đồ.</p></div>`;
   }
-  if (s.scored < s.n) html += `<div class="notice">${s.n - s.scored} thư chưa được chấm (thư mới gửi sau lần phân tích trước). Bấm phân tích lại để chấm thêm.</div>`;
 
-  // 1. Phan bo
+  // 1. Phan bo (thu tu: Khong hai long -> Binh thuong -> Hai long)
   html += `<div class="qc"><div class="qh"><small>Biểu đồ 1 · Bấm vào một dòng để xem các thư</small></div><h3>Phân bố mức hài lòng</h3>` +
-    [1, 2, 3, 4, 5].map(k => {
+    SAT_KEYS.map(k => {
       const p = 100 * s.dist[k] / s.scored;
       return `<div class="hr click" data-sat="${k}" title="${SAT[k]}: ${s.dist[k]} thư (${pctText(p)}%)"><span>${SAT_EMO[k]} ${SAT[k]}</span>
-        <div class="hb"><i style="width:${p}%;background:${SAT_COLOR[k]}"></i></div><b>${pctText(p)}% <small>(${s.dist[k]})</small></b></div>`;
+        <div class="hb"><i style="width:${p}%;background:${FB_COLOR[k]}"></i></div><b>${pctText(p)}% <small>(${s.dist[k]})</small></b></div>`;
     }).join("") + `</div>`;
 
   // 2. So sanh phong ban
+  let no = 2;
   if (all && s.by_box.length) {
-    const rated = s.by_box.filter(b => b.scored);
-    const lo = rated.length > 1 ? Math.min(...rated.map(b => b.mean)) : null, hi = rated.length > 1 ? Math.max(...rated.map(b => b.mean)) : null;
-    html += `<div class="qc"><div class="qh"><small>Biểu đồ 2 · Bấm vào tên phòng hoặc một đoạn màu để xem thư</small></div><h3>So sánh giữa các phòng ban</h3>
-      <div class="tbl-wrap"><table class="cmp"><thead><tr><th>Phòng ban</th><th class="n">Số thư</th><th class="n">Chỉ số</th><th class="n">Tiêu cực</th>
-        <th style="min-width:200px">Tỷ lệ 5 mức</th><th>Chủ đề nổi bật</th></tr></thead><tbody>` +
-      s.by_box.map(b => `<tr data-box="${b.id}"><td><a href="#letters" data-box-link="${b.id}">${esc(b.name)}</a></td><td class="n">${b.n}</td>
-        <td class="n ${b.scored && b.mean === lo && lo !== hi ? "lo" : b.scored && b.mean === hi && lo !== hi ? "hi" : ""}">${b.mean ?? "–"}${b.scored && b.mean === lo && lo !== hi ? " 🔴" : b.scored && b.mean === hi && lo !== hi ? " 🟢" : ""}</td>
-        <td class="n">${b.neg_pct === null ? "–" : b.neg_pct + "%"}</td><td>${b.scored ? satStack(b.dist) : '<span class="muted">chưa có</span>'}</td>
-        <td>${esc(b.top_topic || "–")}</td></tr>`).join("") +
-      `</tbody></table></div><p class="muted" style="margin-bottom:0">🔴 chỉ số thấp nhất · 🟢 cao nhất. Phòng ít thư thì con số dễ dao động, hãy xem kèm cột “Số thư”.</p></div>`;
+    html += `<div class="qc"><div class="qh"><small>Biểu đồ ${no++} · Bấm vào tên phòng hoặc một đoạn màu để xem thư</small></div><h3>So sánh giữa các phòng ban</h3>` +
+      fbPctTable(s.by_box, { first: "Phòng ban", rowAttr: b => `data-box="${b.id}"`, link: b => `<a href="#letters" data-box-link="${b.id}">${esc(b.name)}</a>`,
+        extraHead: "<th>Chủ đề nổi bật</th>", extraCell: b => `<td>${esc(b.top_topic || "–")}</td>` }) +
+      `<p class="muted" style="margin-bottom:0">🔴 % không hài lòng cao nhất · 🟢 % hài lòng cao nhất. Phòng ít thư thì tỷ lệ dễ dao động, hãy xem kèm cột “Số thư”.</p></div>`;
   }
 
   // 3. Theo chu de
-  html += `<div class="qc"><div class="qh"><small>Biểu đồ ${all && s.by_box.length ? 3 : 2}</small></div><h3>Theo chủ đề</h3>
-    <div class="tbl-wrap"><table class="cmp"><thead><tr><th>Chủ đề</th><th class="n">Số thư</th><th class="n">Chỉ số</th><th class="n">Tiêu cực</th><th style="min-width:200px">Tỷ lệ 5 mức</th></tr></thead><tbody>` +
-    [...s.by_topic].sort((a, b) => b.n - a.n).map(t => `<tr data-topic="${t.key}"><td>${esc(t.label)}</td><td class="n">${t.n}</td><td class="n">${t.mean ?? "–"}</td>
-      <td class="n">${t.neg_pct === null ? "–" : t.neg_pct + "%"}</td><td>${t.scored ? satStack(t.dist) : '<span class="muted">chưa có</span>'}</td></tr>`).join("") +
-    `</tbody></table></div></div>`;
+  html += `<div class="qc"><div class="qh"><small>Biểu đồ ${no++}</small></div><h3>Theo chủ đề</h3>` +
+    fbPctTable([...s.by_topic].sort((a, b) => b.n - a.n), { first: "Chủ đề", rowAttr: t => `data-topic="${t.key}"`, link: t => esc(t.label) }) + `</div>`;
 
-  // 4. Xu huong
+  // 4. Xu huong: % khong hai long va % hai long theo tuan / thang
   const tr = s.trend.filter(t => t.scored);
-  html += `<div class="qc"><div class="qh"><small>Biểu đồ ${all && s.by_box.length ? 4 : 3}</small></div><h3>Xu hướng chỉ số hài lòng theo ${s.unit === "month" ? "tháng" : "tuần"}</h3>` +
-    (tr.length ? `<div class="vch">${tr.map(t => `<div title="${weekLabel(t, s.unit)}: chỉ số ${t.mean}/5 (${t.scored} thư đã chấm)">
-        <b>${t.mean}</b><i style="height:${Math.max(2, 85 * t.mean / 5)}%;background:${SAT_COLOR[Math.round(t.mean)]}"></i><span>${weekLabel(t, s.unit)}<br>${t.scored} thư</span></div>`).join("")}</div>` +
-      (tr.length < 2 ? `<p class="muted" style="margin-bottom:0">Cần dữ liệu từ ít nhất 2 ${s.unit === "month" ? "tháng" : "tuần"} để thấy xu hướng.</p>` : "")
+  const unitName = s.unit === "month" ? "tháng" : "tuần";
+  html += `<div class="qc"><div class="qh"><small>Biểu đồ ${no}</small></div><h3>Xu hướng mức hài lòng theo ${unitName}</h3>` +
+    (tr.length ? lineChartHtml({ title: `Xu hướng mức hài lòng theo ${unitName}`, x: tr.map(t => weekLabel(t, s.unit)), unit: "%", min: 0, max: 100, yTitle: "% số thư",
+      series: [
+        { name: "Không hài lòng", color: FB_COLOR[1], values: tr.map(t => t.pct[1]), notes: tr.map(t => `${t.dist[1]}/${t.scored} thư đã phân loại`) },
+        { name: "Hài lòng", color: FB_COLOR[3], values: tr.map(t => t.pct[3]), notes: tr.map(t => `${t.dist[3]}/${t.scored} thư đã phân loại`) }] }) +
+      (tr.length < 2 ? `<p class="muted" style="margin-bottom:0">Cần dữ liệu từ ít nhất 2 ${unitName} để thấy xu hướng.</p>` : "")
       : `<p class="muted">Chưa có dữ liệu.</p>`) + `</div>`;
   return html;
 }
 
 
 function fbReportHtml(a) {
-  const s = a.summary, r = s.retention_risk;
+  const s = a.summary, r = s.retention_risk, old = a.scale !== 3;
+  const pct = a.pct ? ` · ${SAT_KEYS.map(k => `${SAT[k]} ${pctCell(a.pct[k])}`).join(" · ")}` : "";
   let html = `<h2 style="margin-bottom:.2rem">Đánh giá tình hình: ${esc(a.scope_name)}</h2>
-    <p class="muted" style="margin-top:0">${esc(a.period_label)} · ${a.n} thư (${a.scored} đã chấm) · Phân tích bởi AI lúc ${fmtDate(a.at)}` +
+    <p class="muted" style="margin-top:0">${esc(a.period_label)} · ${a.n} thư (${a.scored} đã phân loại)${pct} · Phân tích bởi AI lúc ${fmtDate(a.at)}` +
     (a.usage ? ` · ${fmtInt(a.usage.tokens)} token, ${a.usage.calls} lần gọi AI` : "") + `</p>`;
+  if (old) html += `<div class="notice warn">Bản đánh giá này làm theo thang 5 mức cũ. Hãy bấm <b>✨ Phân tích bằng AI</b> để phân tích lại theo 3 mức Không hài lòng / Bình thường / Hài lòng.</div>`;
   if (s.note) html += `<div class="notice warn">${esc(s.note)}</div>`;
   html += `<div class="risk ${esc(r.level)}"><b>Mức nguy cơ nghỉ việc:</b><span class="lvl">${RISK[r.level] || "Không rõ"}</span>
     <p>${esc(r.reason) || "Chưa đủ dữ liệu trong thư góp ý để đánh giá."}${evChips(r.evidence)}</p></div>`;
   html += `<h3>Tổng quan</h3><p class="summary">${esc(s.overview)}</p>`;
   if (s.focus) html += `<div class="notice warn"><b>Phòng cần chú ý nhất: ${esc(s.focus.name)}.</b> ${esc(s.focus.reason)}</div>`;
-  html += `<div class="actions-box"><h3>Việc nên làm ngay <span class="muted" style="font-weight:400">(30 ngày tới)</span></h3>${reportItems(s.quick_actions)}</div>`;
+  html += `<div class="actions-box"><h3>Đề xuất cải thiện <span class="muted" style="font-weight:400">(làm được ngay trong 30 ngày tới)</span></h3>${reportItems(s.quick_actions)}</div>`;
   if (s.departments.length) html += `<h3>Vấn đề chính của từng phòng ban</h3><div class="tbl-wrap"><table><thead><tr><th>Phòng ban</th><th>Vấn đề chính</th></tr></thead><tbody>` +
     s.departments.map(d => `<tr><td>${esc(d.name)}</td><td>${esc(d.main_issue)}</td></tr>`).join("") + `</tbody></table></div>`;
-  html += `<h3 class="sent-tieu_cuc">Vấn đề nổi bật <span class="muted" style="font-weight:400">(xếp theo mức nghiêm trọng)</span></h3>${reportItems(s.issues, true)}
-    <h3 class="sent-tich_cuc">Điểm tích cực</h3>${reportItems(s.positives)}`;
+  const issues = (s.issues || []).map(it => ({ ...it, text: it.cause ? `${it.text} (Nguyên nhân: ${it.cause})` : it.text }));
+  html += `<h3 class="sent-tieu_cuc">Vấn đề nhân viên chưa hài lòng <span class="muted" style="font-weight:400">(xếp theo mức nghiêm trọng)</span></h3>${reportItems(issues, true)}
+    <h3 class="sent-tich_cuc">Nội dung được đánh giá tích cực</h3>${reportItems(s.positives)}`;
   if (s.limitations) html += `<h3>Hạn chế của dữ liệu</h3><p class="muted" style="font-size:14px">${esc(s.limitations)}</p>`;
   const q = Object.entries(a.quotes || {});
   if (q.length) html += `<h3 style="margin-top:28px">Thư được trích dẫn</h3><p class="muted">Bấm vào mã như <span class="code">T12</span> ở trên để nhảy tới thư tương ứng.</p>` +
     q.map(([code, t]) => `<div class="theme" id="ev-${esc(code)}"><div class="theme-head"><span><span class="code">${esc(code)}</span>${esc(t.box)} · ${esc(t.topic)}</span>
-      <span style="font-size:13px">${satBadge(t.sat)} · ${fmtDay(t.day)}</span></div><div class="quote" style="white-space:pre-wrap">${esc(t.text)}</div></div>`).join("");
+      <span style="font-size:13px">${satBadge(old ? sat5to3(t.sat) : t.sat)} · ${fmtDay(t.day)}</span></div><div class="quote" style="white-space:pre-wrap">${esc(t.text)}</div></div>`).join("");
   return html;
 }
 

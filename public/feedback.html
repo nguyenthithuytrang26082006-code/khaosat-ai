@@ -89,7 +89,7 @@
         <a class="btn ghost" id="btnFbPdf" target="_blank" rel="noopener">⤓ Báo cáo PDF</a><span class="muted" id="anaQuota"></span></div>
       <div class="progress hidden" id="anaProg"></div>
       <div class="err" id="anaErr"></div>
-      <p class="muted" style="margin-bottom:0" id="anaAiNote">AI tự động phân loại mức độ hài lòng và phân tích từng thư: vấn đề, nguyên nhân, ảnh hưởng, mức độ ảnh hưởng và hướng xử lý. Kết quả được lưu để HR xem lại; <b>HR không thể chỉnh sửa kết luận hoặc mức phân loại của AI</b>, mà quyết định hành động xử lý dựa trên thông tin được cung cấp. Khi nội dung không đủ căn cứ, AI phải ghi rõ chưa đủ thông tin thay vì suy diễn. AI chỉ nhận nội dung thư, <b>không</b> nhận thông tin người gửi.</p>
+      <p class="muted" style="margin-bottom:0" id="anaAiNote">AI tự động phân loại mức hài lòng của từng thư (😟 Không hài lòng · 😐 Bình thường · 🙂 Hài lòng) và phân tích: vấn đề, nguyên nhân, ảnh hưởng, mức độ ảnh hưởng và hướng xử lý. Kết quả được lưu để HR xem lại; <b>HR không thể chỉnh sửa kết luận hoặc mức phân loại của AI</b>, mà quyết định hành động xử lý dựa trên thông tin được cung cấp. Phần nào thư không nói tới, AI ghi rõ “chưa đủ thông tin” thay vì suy diễn; mỗi kết luận kèm một câu trích nguyên văn trong thư, trích không khớp thì kết quả bị loại. Mỗi lần gọi AI không vượt quá 8.000 token. AI chỉ nhận nội dung thư, <b>không</b> nhận thông tin người gửi.</p>
     </div>
     <div class="notice warn">Đây là mức hài lòng <b>thể hiện trong thư góp ý</b>, không đại diện cho toàn bộ nhân viên: người viết góp ý thường là người đang có điều chưa vui.
       Để đo mức hài lòng của cả công ty, hãy dùng <a href="/create?mode=tpl">khảo sát</a> (vd. mẫu eNPS).</div>
@@ -161,8 +161,8 @@ async function loadBoxes() {
   $("aScope").value = B.boxes.some(b => b.id === keepScope) ? keepScope : "all";
   if ($("fTopic").options.length === 1) {
     for (const [k, v] of Object.entries(B.topics)) $("fTopic").add(new Option(v, k));
-    for (const k of [1, 2, 3, 4, 5]) $("fSat").add(new Option(`${SAT_EMO[k]} ${SAT[k]}`, k));
-    $("fSat").add(new Option("Chưa chấm", "none"));
+    for (const k of SAT_KEYS) $("fSat").add(new Option(`${SAT_EMO[k]} ${SAT[k]}`, k));
+    $("fSat").add(new Option("Chưa phân loại", "none"));
   }
 }
 
@@ -359,18 +359,20 @@ $("btnAnalyze").onclick = () => busy($("btnAnalyze"), "Đang phân tích…", as
     const q = st.quota?.ana;
     $("anaQuota").textContent = q && q.limit !== null ? `Còn ${Math.max(0, q.limit - q.used)}/${q.limit} lượt phân tích hôm nay` : "";
     const usage = { tokens: 0, calls: 0 };
-    let done = st.total - st.unscored, remaining = st.unscored;
-    while (remaining > 0) {
+    let done = st.total - st.unscored, remaining = st.unscored, skipped = 0, guard = 0;
+    // May chu bao dam moi buoc deu tien len (moi thu gui AI toi da 2 lan, lo nho dan khi cham tran token)
+    while (remaining > 0 && guard++ < 60) {
       prog(`AI đang phân loại và phân tích từng thư… (${done}/${st.total})`);
       const { r } = await aiStep(withOwner("/api/fb/analyze/score"), { ...body, run: st.run }, prog);
       usage.tokens += r.usage.tokens; usage.calls += r.usage.calls;
-      if (!r.scored) break; // AI khong cham duoc them thu nao -> dung, tranh lap vo han
-      done += r.scored; remaining = r.remaining;
+      usage.max_request = Math.max(usage.max_request || 0, r.usage.max_request || 0);
+      done += r.scored; remaining = r.remaining; skipped = r.skipped || 0;
     }
     await loadCharts();
     prog("AI đang viết đánh giá tình hình…");
     const { r: a } = await aiStep(withOwner("/api/fb/analyze/summary"), { ...body, run: st.run, usage }, prog);
     renderFbReport(a);
+    if (skipped) $("anaErr").textContent = `${skipped} thư AI chưa phân tích được (AI trả lời không khớp nội dung thư sau 2 lần thử). Bấm phân tích lại để thử thêm.`;
     loadBoxes().catch(() => {});
     $("report").scrollIntoView({ behavior: "smooth", block: "start" });
   } catch (e) { $("anaErr").textContent = e.message; }

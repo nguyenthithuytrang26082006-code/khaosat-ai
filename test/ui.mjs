@@ -39,8 +39,8 @@ globalThis.fetch = async (url, init = {}) => {
   if (String(url).endsWith("/models")) return Response.json({ data: [{ id: "openai/gpt-oss-120b" }] });
   const body = JSON.parse(init.body), p = body.response_format.json_schema.schema.properties, prompt = body.messages[1].content;
   const codes = [...prompt.matchAll(/\[(T\d+)\]/g)].map(m => m[1]);
-  const out = p.items ? { items: [...prompt.matchAll(/^\[(\d+)\] \([^)]*\) (.*)$/gm)].map(([, id, t]) => ({ id: +id, sat: /tệ/.test(t) ? 1 : 4, topic: "quan_ly",
-      sufficient: true, issue: "Vấn đề theo nội dung thư", cause: "Chưa đủ thông tin từ nội dung góp ý để xác định.",
+  const out = p.items ? { items: [...prompt.matchAll(/^\[(\d+)\] \([^)]*\) (.*)$/gm)].map(([, id, t]) => ({ id: +id, sat: /tệ/.test(t) ? "khong_hai_long" : "hai_long", topic: "quan_ly",
+      issue: "Vấn đề theo nội dung thư", cause: "Chưa đủ thông tin từ nội dung góp ý để xác định.",
       impact: "Chưa đủ thông tin từ nội dung góp ý để xác định.", impact_level: "khong_ro",
       recommendation: "Xác minh trực tiếp phản ánh với bộ phận liên quan.", evidence: t.slice(0, 70) })) }
     : p.overview ? { overview: "Tình hình góp ý kiểm thử.", issues: [{ text: "Quản lý chưa lắng nghe", severity: "cao", evidence: [codes[0]] }], positives: [],
@@ -593,12 +593,23 @@ assert.match(dung.text("#list"), /Cảm ơn bạn, mình sẽ trao đổi/);
 ok("HR đọc thư (không thấy người gửi), lọc, trả lời; nhân viên thấy phản hồi ở “Thư tôi đã gửi”");
 
 await alice.open("/feedback#ana");
-await alice.waitFor(() => alice.text("#charts").includes("Chưa có thư nào được chấm"), "chưa chấm");
+await alice.waitFor(() => alice.text("#charts").includes("Chưa có thư nào được phân loại"), "chưa phân loại");
+assert.deepEqual([...alice.$("#fSat").options].map(o => o.textContent).slice(1), ["😟 Không hài lòng", "😐 Bình thường", "🙂 Hài lòng", "Chưa phân loại"], "lọc theo 3 mức");
 alice.click("#btnAnalyze");
 await alice.waitFor(() => alice.text("#report").includes("Tình hình góp ý kiểm thử."), "báo cáo AI hộp thư");
 await alice.waitFor(() => alice.text("#charts").includes("So sánh giữa các phòng ban"), "biểu đồ so sánh phòng ban");
-assert.deepEqual(db("SELECT GROUP_CONCAT(sat) AS s FROM (SELECT sat FROM fb_letters ORDER BY id)").s, "1,4");
-assert.ok(alice.$("#charts .stk i[data-sat]"), "thanh xếp chồng 5 mức");
+assert.deepEqual(db("SELECT GROUP_CONCAT(sat) AS s FROM (SELECT sat FROM fb_letters ORDER BY id)").s, "1,3");
+assert.ok(alice.$("#charts .stk i[data-sat]"), "thanh xếp chồng 3 mức");
+assert.deepEqual([...alice.d.querySelectorAll("#charts .hr.click")].map(x => x.dataset.sat), ["1", "2", "3"], "phân bố xếp Không hài lòng → Bình thường → Hài lòng");
+assert.match(alice.text("#charts .stat-grid"), /Không hài lòng\s*50%/); assert.match(alice.text("#charts .stat-grid"), /Hài lòng\s*50%/);
+assert.ok(!alice.text("#charts").includes("Chỉ số hài lòng (1–5)"), "không còn chỉ số /5");
+assert.ok(alice.$("#charts .lc svg path"), "xu hướng vẽ bằng biểu đồ đường");
+assert.deepEqual([...alice.d.querySelectorAll("#charts .lc-key")].map(k => k.textContent.trim()), ["Không hài lòng", "Hài lòng"], "chú giải 2 đường");
+const pt = alice.$("#charts .lc-pt");
+pt.dispatchEvent(new alice.w.MouseEvent("mouseover", { bubbles: true }));
+assert.match(alice.text("#charts .lc-tip"), /Tuần .*: \d+%/, "rê chuột vào điểm → tooltip");
+alice.$("#charts .lc-key").click();
+assert.ok(alice.$('#charts .lc-s[data-s="0"]').classList.contains("off"), "bấm chú giải → ẩn đường");
 assert.ok(alice.$('#report a[data-ev^="T"]'), "mã thư trích dẫn");
 assert.match(alice.text("#report"), /Phòng cần chú ý nhất: Phòng Kỹ thuật/);
 assert.match(alice.text("#charts"), /Xu hướng/);
@@ -609,7 +620,8 @@ const analyzedLetter = [...alice.d.querySelectorAll("#letters .fbl")].find(x => 
 assert.ok(analyzedLetter?.querySelector(".fb-ai-analysis"), "mỗi thư có khung phân tích AI");
 assert.match(analyzedLetter.textContent, /Vấn đề theo nội dung thư/);
 assert.equal(analyzedLetter.querySelector('select[data-act="sat"]'), null, "HR không có công cụ tự chỉnh mức hài lòng");
-assert.equal(db("SELECT sat_by FROM fb_letters WHERE content LIKE 'Trưởng phòng%'").sat_by, "ai");
+assert.equal(db("SELECT sat_by FROM fb_letters WHERE content LIKE 'Trưởng phòng%'").sat_by, "ai3");
+assert.match(analyzedLetter.textContent, /Không hài lòng/);
 assert.ok(!alice.text("#anaAiNote").includes("bạn sửa được mức hài lòng"), "giao diện không cho HR sửa kết luận AI");
 await alice.open("/feedback-report?scope=all&period=30");
 await alice.waitFor(() => alice.text("#doc").includes("Tình hình góp ý kiểm thử."), "báo cáo PDF hộp thư");

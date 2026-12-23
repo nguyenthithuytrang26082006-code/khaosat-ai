@@ -1,5 +1,6 @@
 // Goi LLM (Groq / Gemini) voi structured output + dieu tiet theo gioi han toc do.
 // Trang thai gioi han luu trong D1 (bang kv) vi moi request co the chay o isolate khac nhau.
+import { vnDay } from "./http.js";
 
 export const PROVIDERS = { groq: "Groq", gemini: "Gemini" };
 const UA = "survey-app/1.0"; // Cloudflare (truoc Groq) chan UA mac dinh cua mot so thu vien (loi 1010)
@@ -18,6 +19,11 @@ export class RateLimited extends LLMError {
 }
 
 // Bao cho trinh duyet: "hay cho `wait` giay roi goi lai buoc nay"
+// Yeu cau qua lon so voi tran token cua mot lan goi (khong goi API)
+export class TooLarge extends LLMError {}
+// Model viet cham tran token nen bi cat ngang (JSON dang do)
+export class Truncated extends LLMError {}
+
 export class WaitSignal extends Error {
   constructor(wait, label) {
     super("wait");
@@ -33,8 +39,22 @@ export function config(env) {
     geminiUrl: "https://generativelanguage.googleapis.com/v1beta",
     models: { groq: env.GROQ_MODEL || "openai/gpt-oss-120b", gemini: env.GEMINI_MODEL || "gemini-flash-latest" },
     keys: { groq: env.GROQ_API_KEY || "", gemini: env.GEMINI_API_KEY || "" },
+    // Tran token cho MOT lan goi (phan gui di uoc luong + phan model viet ra). Groq goi mien phi: 8.000 token/phut.
+    tokenCap: posInt(env.LLM_TOKEN_CAP) || 8000,
+    // Han muc trong ngay (Groq goi mien phi, gpt-oss-120b: 200.000 token, 100 lan goi). Gemini: chi kiem khi dat bien moi truong.
+    daily: {
+      groq: { tokens: posInt(env.GROQ_DAILY_TOKENS) || 200000, calls: posInt(env.GROQ_DAILY_CALLS) || 100 },
+      gemini: { tokens: posInt(env.GEMINI_DAILY_TOKENS) || null, calls: posInt(env.GEMINI_DAILY_CALLS) || null },
+    },
   };
 }
+
+const posInt = (v) => (/^\d+$/.test(String(v ?? "")) && +v > 0 ? +v : null);
+
+// Uoc luong token phia an toan: tieng Viet + JSON do thuc te ~3,4-3,7 ky tu/token; tinh 2,5 ky tu/token de luon du.
+export const CHARS_PER_TOKEN = 2.5;
+export const estTokens = (text) => Math.ceil(String(text || "").length / CHARS_PER_TOKEN);
+export const estRequest = (system, user, schema) => estTokens(system) + estTokens(user) + estTokens(JSON.stringify(strictSchema(schema))) + 40;
 
 function fmtSeconds(s) {
   s = Math.round(s || 0);
@@ -104,7 +124,7 @@ export function toGeminiSchema(schema) {
   return schema;
 }
 
-async function groqCall(cfg, model, system, user, schema, temperature, effort) {
+async function groqCall(cfg, model, system, user, schema, temperature, effort, maxOut) {
   if (!cfg.keys.groq) throw new LLMError("Chưa có GROQ_API_KEY. Hãy thêm secret GROQ_API_KEY cho dự án Cloudflare Pages.");
   const body = {
     model, temperature,
@@ -112,6 +132,7 @@ async function groqCall(cfg, model, system, user, schema, temperature, effort) {
     response_format: { type: "json_schema", json_schema: { name: "result", strict: true, schema: strictSchema(schema) } },
   };
   if (effort && model.startsWith("openai/gpt-oss")) body.reasoning_effort = effort; // giam token "suy nghi"
+  if (maxOut) body.max_completion_tokens = maxOut; // tran phan model viet ra (ca phan "suy nghi")
   const headers = { Authorization: `Bearer ${cfg.keys.groq}` };
   let r;
   try {
@@ -126,23 +147,27 @@ async function groqCall(cfg, model, system, user, schema, temperature, effort) {
   }
   const choice = r.data.choices?.[0];
   if (!choice) throw new LLMError(`Groq không trả kết quả: ${JSON.stringify(r.data).slice(0, 300)}`);
-  return { content: choice.message?.content || "", tokens: r.data.usage?.total_tokens || 0, headers: r.headers };
+  return { content: choice.message?.content || "", tokens: r.data.usage?.total_tokens || 0, headers: r.headers,
+    truncated: choice.finish_reason === "length", prompt_tokens: r.data.usage?.prompt_tokens || 0 };
 }
 
-async function geminiCall(cfg, model, system, user, schema, temperature) {
+async function geminiCall(cfg, model, system, user, schema, temperature, effort, maxOut) {
   if (!cfg.keys.gemini) throw new LLMError("Chưa có GEMINI_API_KEY. Hãy thêm secret GEMINI_API_KEY cho dự án Cloudflare Pages.");
   const body = {
     systemInstruction: { parts: [{ text: system }] },
     contents: [{ role: "user", parts: [{ text: user }] }],
-    generationConfig: { temperature, responseMimeType: "application/json", responseSchema: toGeminiSchema(schema) },
+    generationConfig: { temperature, responseMimeType: "application/json", responseSchema: toGeminiSchema(schema),
+      ...(maxOut ? { maxOutputTokens: maxOut } : {}) },
   };
   const url = `${cfg.geminiUrl}/models/${encodeURIComponent(model)}:generateContent`;
   const r = await httpJson(url, { body, headers: { "x-goog-api-key": cfg.keys.gemini }, name: "Gemini" });
   const cand = r.data.candidates?.[0];
   if (!cand) throw new LLMError(`Gemini không trả kết quả (có thể bị chặn bởi bộ lọc): ${JSON.stringify(r.data.promptFeedback || "")}`);
   const text = (cand.content?.parts || []).filter(p => !p.thought).map(p => p.text || "").join("");
+  if (!text && cand.finishReason === "MAX_TOKENS") throw new Truncated("Gemini viết chạm trần token nên bị cắt ngang.");
   if (!text) throw new LLMError(`Gemini trả về rỗng (finishReason: ${cand.finishReason})`);
-  return { content: text, tokens: r.data.usageMetadata?.totalTokenCount || 0, headers: null };
+  return { content: text, tokens: r.data.usageMetadata?.totalTokenCount || 0, headers: null,
+    truncated: cand.finishReason === "MAX_TOKENS", prompt_tokens: r.data.usageMetadata?.promptTokenCount || 0 };
 }
 
 const CALLS = { groq: groqCall, gemini: geminiCall };
@@ -163,10 +188,15 @@ function rateFromHeaders(headers) {
   if (!rem || !/^\d+$/.test(rem)) return null;
   const now = Date.now() / 1000;
   const limit = headers.get("x-ratelimit-limit-tokens");
+  const reqRem = headers.get("x-ratelimit-remaining-requests"), reqLimit = headers.get("x-ratelimit-limit-requests");
   return {
     remaining: parseInt(rem, 10), at: now,
     reset_at: now + (parseDuration(headers.get("x-ratelimit-reset-tokens")) || 0),
     limit: limit && /^\d+$/.test(limit) ? parseInt(limit, 10) : null,
+    // Groq: so lan goi con lai trong ngay (RPD) cua ca khoa API
+    req_remaining: reqRem && /^\d+$/.test(reqRem) ? parseInt(reqRem, 10) : null,
+    req_limit: reqLimit && /^\d+$/.test(reqLimit) ? parseInt(reqLimit, 10) : null,
+    req_reset_at: now + (parseDuration(headers.get("x-ratelimit-reset-requests")) || 0),
   };
 }
 
@@ -181,11 +211,52 @@ export function neededWait(st, need, now = Date.now() / 1000) {
   return (rate ? Math.min(fullWait, (need - have) / rate) : fullWait) + 1;
 }
 
+// ---------------------------------------------------- han muc trong ngay ----
+// Dem token / so lan goi cua tung model theo ngay (gio VN). Groq tinh theo 24 gio troi, nen day la uoc luong.
+const dayKey = (day, llm) => `llmday:${day}:${llm.provider}:${llm.model}`;
+
+async function addDayUsage(db, llm, tokens) {
+  const day = vnDay(), key = dayKey(day, llm);
+  const cur = (await getRate(db, key)) || { tokens: 0, calls: 0 };
+  await setRate(db, key, { tokens: cur.tokens + (tokens || 0), calls: cur.calls + 1 });
+  if (Math.random() < 0.05) { // don dep thinh thoang: chi giu 3 ngay gan nhat
+    const old = new Date(Date.now() + 7 * 3600e3 - 3 * 86400e3).toISOString().slice(0, 10);
+    await db.prepare("DELETE FROM kv WHERE key LIKE 'llmday:%' AND key < ?").bind(`llmday:${old}`).run();
+  }
+}
+
+// Con lai trong ngay cua model dang dung: { tokens, calls } (null = khong gioi han / khong biet)
+export async function dailyLeft(db, cfg, llm) {
+  const lim = cfg.daily?.[llm.provider] || {};
+  const used = (await getRate(db, dayKey(vnDay(), llm))) || { tokens: 0, calls: 0 };
+  const st = await getRate(db, `rate:${llm.provider}:${llm.model}`);
+  let calls = lim.calls ? Math.max(0, lim.calls - used.calls) : null;
+  // So lieu Groq gui ve la chinh xac nhat (tinh ca cac ung dung khac dung chung khoa) -> lay muc thap hon
+  if (st?.req_remaining != null && st.req_reset_at > Date.now() / 1000) calls = calls === null ? st.req_remaining : Math.min(calls, st.req_remaining);
+  return { tokens: lim.tokens ? Math.max(0, lim.tokens - used.tokens) : null, calls };
+}
+
+// Tran token cua mot lan goi: cau hinh (8.000) hoac gioi han/phut Groq bao ve neu thap hon
+export async function tokenCap(db, cfg, llm) {
+  const st = await getRate(db, `rate:${llm.provider}:${llm.model}`);
+  return Math.min(cfg.tokenCap || 8000, st?.limit || Infinity);
+}
+
 // ctx = { db, cfg, usage: {tokens, calls} }
-export async function llmJson(ctx, llm, system, user, schema, { temperature = 0.3, effort } = {}) {
+// maxOut: bat che do tran token: phan gui di (uoc luong) + phan model viet ra <= tran (cfg.tokenCap).
+//   Model duoc viet toi da min(maxOut, tran - phan gui di); con it hon minOut thi bao TooLarge (khong goi API).
+export async function llmJson(ctx, llm, system, user, schema, { temperature = 0.3, effort, maxOut, minOut = 600 } = {}) {
   const label = PROVIDERS[llm.provider];
   const key = `rate:${llm.provider}:${llm.model}`;
-  const need = Math.round((system.length + user.length) / 2.5) + 1500; // uoc luong token cua request
+  let need = Math.round((system.length + user.length) / 2.5) + 1500; // uoc luong token cua request
+  let out = null;
+  if (maxOut) {
+    const cap = await tokenCap(ctx.db, ctx.cfg, llm), est = estRequest(system, user, schema);
+    out = Math.min(maxOut, cap - est);
+    if (out < minOut) throw new TooLarge(`Yêu cầu quá lớn: khoảng ${est} token, vượt trần ${cap} token mỗi lần gọi AI.`);
+    need = est + out;
+    if (ctx.usage) ctx.usage.max_request = Math.max(ctx.usage.max_request || 0, need);
+  }
   const st = await getRate(ctx.db, key);
   const wait = neededWait(st, need);
   if (wait > 0) throw new WaitSignal(wait, label);
@@ -193,11 +264,11 @@ export async function llmJson(ctx, llm, system, user, schema, { temperature = 0.
   for (let attempt = 1; ; attempt++) {
     let r;
     try {
-      r = await CALLS[llm.provider](ctx.cfg, llm.model, system, user, schema, temperature, effort);
+      r = await CALLS[llm.provider](ctx.cfg, llm.model, system, user, schema, temperature, effort, out);
     } catch (e) {
       if (e instanceof RateLimited && !e.daily) {
         const now = Date.now() / 1000;
-        await setRate(ctx.db, key, { remaining: 0, at: now, reset_at: now + e.wait, limit: st?.limit ?? null });
+        await setRate(ctx.db, key, { ...(st || {}), remaining: 0, at: now, reset_at: now + e.wait, limit: st?.limit ?? null });
         throw new WaitSignal(e.wait + 1, label);
       }
       throw e;
@@ -206,10 +277,20 @@ export async function llmJson(ctx, llm, system, user, schema, { temperature = 0.
     if (rate) await setRate(ctx.db, key, rate);
     ctx.usage.tokens += r.tokens;
     ctx.usage.calls += 1;
+    if (ctx.usage.log) ctx.usage.log.push({ tokens: r.tokens, prompt: r.prompt_tokens, limit: need });
+    await addDayUsage(ctx.db, llm, r.tokens);
+    // Che do tran token: viet cham tran thi ket qua co the thieu (vd. bo sot thu cuoi lo) -> bao de goi lai voi yeu cau nho hon
+    if (maxOut && r.truncated) throw new Truncated(`${label} viết chạm trần token nên bị cắt ngang.`);
     try {
       return JSON.parse(r.content);
     } catch (e) {
+      if (r.truncated) throw new Truncated(`${label} viết chạm trần token nên bị cắt ngang.`);
       if (attempt >= 2) throw new LLMError(`Model trả về JSON không hợp lệ, hãy thử lại: ${e.message}`);
+      if (maxOut) {
+        // goi lai: cho them thoi gian hoi token
+        const w = neededWait(rateFromHeaders(r.headers), need);
+        if (w > 0) throw new WaitSignal(w, label);
+      }
     }
   }
 }
