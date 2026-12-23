@@ -15,7 +15,6 @@
   .cp-metric { margin: 1rem 0; padding-bottom: 1rem; border-bottom: 1px solid var(--line); }
   .cp-metric:last-child { border: 0; }
   .cp-miss { background: #fff6e0; border: 1px solid #f1d58a; border-radius: 10px; padding: .45rem .7rem; font-size: .85rem; margin: .5rem 0 0; }
-  @media (max-width: 760px) { .cp-lines { grid-template-columns: 1fr; } }
   .cp-delta { display: inline-flex; gap: .3rem; align-items: center; padding: .15rem .55rem; border-radius: 999px; font-size: .8rem; font-weight: 700; }
   .cp-delta.good { background: #e3f6ea; color: #14703a; } .cp-delta.bad { background: #fde8e8; color: #b42318; } .cp-delta.flat { background: #eef0f4; color: #556; }
   .cp-warn { background: #fff6e0; border: 1px solid #f1d58a; border-radius: 10px; padding: .45rem .7rem; font-size: .85rem; margin: .3rem 0; }
@@ -46,8 +45,7 @@
       <div class="tbl-wrap"><table><thead id="tHead"></thead><tbody id="tBody"></tbody></table></div></div>
     <div class="card"><h2 style="margin-top:0">Xu hướng các chỉ số chung</h2>
       <p class="muted" style="margin-top:0">Trục ngang: các khảo sát theo thời gian. Rê chuột vào một điểm để xem chi tiết, bấm vào chú giải để ẩn/hiện một đường.</p>
-      <div class="grid2 cp-lines"><div><h3 style="margin-top:0">Điểm (thang 5, cao = tốt)</h3><div id="lineScore"></div></div>
-        <div><h3 style="margin-top:0">Tỷ lệ (%)</h3><div id="lineRate"></div></div></div>
+      <div id="lineScore"></div><div id="lineRate"></div>
       <div id="charts"></div></div>
     <div class="card" id="qCard"><h2 style="margin-top:0">So sánh theo từng câu hỏi</h2>
       <p class="muted" style="margin-top:0">Chọn một hoặc nhiều câu hỏi (tối đa 8) để vẽ lên biểu đồ; mỗi câu là một đường riêng. Chỉ so sánh trực tiếp câu có
@@ -100,11 +98,16 @@ function render() {
   // Bieu do duong: truc X = cac khao sat theo thoi gian
   const X = d.surveys.map(s => s.code || s.title.slice(0, 18));
   const notes = (m) => m.values.map((v, i) => `${d.surveys[i].title} · ${fmtInt(d.surveys[i].n)} người trả lời`);
-  const line = (keys, unit, max) => lineChartHtml({ x: X, unit, min: 0, max, title: unit === "%" ? "Tỷ lệ" : "Điểm",
-    series: d.metrics.filter(m => keys.includes(m.key)).map(m => ({ name: m.label + (m.comparable ? "" : " ⚠"), values: m.values.map(v => v.v), notes: notes(m) })),
-    empty: "Các khảo sát chưa có dữ liệu cho các chỉ số này." });
-  $("lineScore").innerHTML = line(["sat", "eng"], "/5", 5);
-  $("lineRate").innerHTML = line(["turnover", "rate"], "%", 100);
+  // Chi ve chi so co du lieu; chi so khong co du lieu o khao sat nao thi ghi ro ten (khong ve duong rong)
+  const line = (keys, unit, max, title) => {
+    const ms = d.metrics.filter(m => keys.includes(m.key)), has = ms.filter(m => m.values.some(v => v.v !== null)), none = ms.filter(m => !has.includes(m));
+    const note = none.length ? `<p class="muted" style="margin:.2rem 0 0">Chưa có dữ liệu: ${none.map(m => esc(m.label)).join(", ")}.</p>` : "";
+    if (!has.length) return `<h3>${title}</h3>${note}`;
+    return `<h3>${title}</h3>` + lineChartHtml({ x: X, unit, min: unit === "%" ? 0 : 1, max, title, yTitle: unit === "%" ? "%" : "Điểm /5",
+      series: has.map(m => ({ name: m.label + (m.comparable ? "" : " ⚠ (thang đo khác nhau)"), values: m.values.map(v => v.v), notes: notes(m) })) }) + note;
+  };
+  $("lineScore").innerHTML = line(["sat", "eng"], "/5", 5, "Điểm (thang 5, cao = tốt)");
+  $("lineRate").innerHTML = line(["turnover", "rate"], "%", 100, "Tỷ lệ (%)");
   // Chi tiet tang/giam va canh bao cua tung chi so (giu nguyen cach tinh)
   $("charts").innerHTML = d.metrics.map(m => `<div class="cp-metric"><div class="row"><b style="flex:1">${esc(m.label)}</b>${m.comparable && m.overall ? deltaChip(m.overall, m.unit) : '<span class="cp-na">không kết luận</span>'}</div>
       ${m.warnings.map(w => `<div class="cp-warn">⚠ ${esc(w)}</div>`).join("")}

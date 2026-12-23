@@ -370,7 +370,7 @@ function lineChartHtml(o) {
   const ticks = [];
   for (let t = Math.ceil(min / tstep) * tstep; t <= max + 1e-9; t += tstep) ticks.push(Math.round(t * 1e6) / 1e6);
   const fmt = (v) => `${lcNum(v, d)}${unit}`;
-  const showLabels = o.labels ?? (series.length <= 3 && x.length <= 10);
+  const showLabels = o.labels ?? (series.length <= 2 && x.length <= 10); // nhieu duong: xem so bang tooltip (tranh chong chu)
   const xMax = Math.max(6, Math.floor((x.length > 1 ? step : W) / (x.length > 6 ? 5 : 7.5)));
   const cut = (t) => (t.length > xMax ? t.slice(0, xMax - 1) + "…" : t);
   let svg = `<svg viewBox="0 0 ${W} ${H}" role="img" aria-label="${esc(o.title || "Biểu đồ đường")}" preserveAspectRatio="xMidYMid meet">`;

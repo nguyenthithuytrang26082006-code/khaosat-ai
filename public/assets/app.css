@@ -874,3 +874,4 @@ dialog::backdrop { background: rgba(10, 42, 87, .45); }
 .pk-it input { flex: none; width: auto; margin: 0; }
 .pk-it small { margin-left: auto; white-space: nowrap; }
 @media print { .lc-tip, .pk, .lc-leg button.off { display: none !important; } }
+@media print { .ix-lcw .row, .ix-lcw .pk { display: none !important; } }

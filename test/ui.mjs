@@ -715,6 +715,47 @@ alice.w.renderResult({ model: "test", filename: "f.xlsx", at: 1, n: 9, threshold
   stats: [{ id: "q1", question: "Bạn hài lòng không?", group: "", kind: "likert", answered: 9, dist: [["1", 2, 1], ["5", 7, 5]], mean: 4.1, mean5: 4.1, high_pct: 78, low_pct: 22, scale: [1, 5] }] });
 assert.match(alice.text("#ev-q1"), /Thang đo · 9 trả lời.*Trung bình: 4.1/, "trang phân tích file: số liệu từng câu");
 assert.ok(!alice.text("#result").includes("undefined"));
+// Bieu do duong theo tieu chi (1 file): doi truc ngang / chi so, chon nhom, tim kiem
+const ixStat = (id, question, group, mean5, pos, neg) => ({ id, question, group, kind: "likert", answered: 10, dist: [["1", neg, 1], ["3", 10 - pos - neg, 3], ["5", pos, 5]],
+  mean: mean5, mean5, high_pct: pos * 10, low_pct: neg * 10, scale: [1, 5] });
+alice.w.renderResult({ model: "test", filename: "f.xlsx", at: 1, n: 10, threshold: 2, sections: [], segments: null, skipped: [], overall: null,
+  summary: { summary: "S", highlights: [], issues: [], positives: [], notable: [], recommendations: [] },
+  stats: [ixStat("q1", "Lương tương xứng công sức", "Lương thưởng", 2.6, 2, 5), ixStat("q2", "Thưởng minh bạch", "Lương thưởng", 3.0, 3, 3),
+    ixStat("q3", "Quản lý lắng nghe", "Quản lý", 3.8, 7, 1), ixStat("q4", "Đồng nghiệp hỗ trợ", "Môi trường", 4.2, 8, 0)] });
+const lcw = alice.$("#result .ix-lcw");
+assert.ok(lcw?.querySelector(".lnc svg"), "biểu đồ đường theo tiêu chí");
+const xt = () => [...lcw.querySelectorAll(".lc-xtick")].map(t => t.firstChild.textContent);
+assert.deepEqual(xt(), ["Lương thưởng", "Quản lý", "Môi trường"], "trục X = nhóm tiêu chí theo thứ tự câu hỏi");
+const chg = (el) => el.dispatchEvent(new alice.w.Event("change", { bubbles: true }));
+const q = (sel) => alice.$(`#result .ix-lcw ${sel}`);
+q('select[data-ixm="metric"]').value = "agree"; chg(q('select[data-ixm="metric"]'));
+assert.match(alice.text("#result .ix-lcw .lc-key"), /% đồng thuận/, "đổi chỉ số → % đồng thuận");
+assert.ok([...alice.d.querySelectorAll("#result .ix-lcw .lc-val")].map(t => t.textContent).includes("25"), "% đồng thuận nhóm Lương thưởng = (2+3)/20");
+q('select[data-ixm="mode"]').value = "q"; chg(q('select[data-ixm="mode"]'));
+assert.equal(alice.d.querySelectorAll("#result .ix-lcw .pk-it").length, 4, "trục ngang theo từng câu hỏi");
+assert.equal(alice.d.querySelectorAll("#result .ix-lcw .lc-pt").length, 4);
+const box1 = alice.d.querySelector('#result .ix-lcw .pk-it input[value="q1"]'); box1.checked = false; chg(box1);
+assert.equal(alice.d.querySelectorAll("#result .ix-lcw .lc-pt").length, 3, "bỏ chọn 1 câu → biểu đồ cập nhật");
+const sq = q("[data-ixq]"); sq.value = "dong nghiep"; sq.dispatchEvent(new alice.w.Event("input", { bubbles: true }));
+assert.equal(alice.d.querySelectorAll("#result .ix-lcw .pk-it:not(.hidden)").length, 1, "tìm câu hỏi không dấu");
+alice.click(q("[data-ixall]"));
+assert.equal(alice.d.querySelectorAll("#result .ix-lcw .lc-pt").length, 4, "chọn lại mặc định");
+// Nhieu ky: truc X = cac ky, moi cau mot duong + diem gan ket chung; cau thieu o mot ky -> ngat
+const host = alice.d.createElement("div"); alice.d.body.append(host);
+const vRound = alice.w.Insights.viewFromFile({ n: 10, stats: [ixStat("q1", "Lương tương xứng công sức", "", 3.1, 3, 2)], summary: null });
+host.innerHTML = alice.w.Insights.panelHtml(vRound, { summary: false, rounds: [
+  { label: "Kỳ trước", n: 30, index: 3.2, items: [{ question: "Lương tương xứng công sức", mean5: 2.6 }, { question: "Câu chỉ có kỳ trước", mean5: 3.5 }] },
+  { label: "Kỳ này", n: 10, index: 3.1, items: [{ question: "Lương tương xứng công sức", mean5: 3.1 }] }] });
+const tw = [...host.querySelectorAll(".ix-lcw")].at(-1);
+assert.deepEqual([...tw.querySelectorAll(".lc-xtick")].map(t => t.firstChild.textContent), ["Kỳ trước (30 người)", "Kỳ này (10 người)"], "trục X = các kỳ");
+assert.ok([...tw.querySelectorAll(".lc-key")].some(k => k.textContent.includes("Điểm gắn kết chung")));
+const only = [...tw.querySelectorAll(".pk-it")].find(l => l.textContent.includes("Câu chỉ có kỳ trước")).querySelector("input");
+if (!only.checked) { only.checked = true; chg(only); }
+const sIdx = [...tw.querySelectorAll(".lc-key")].findIndex(k => k.textContent.includes("Câu chỉ có kỳ trước"));
+assert.equal(tw.querySelectorAll(`.lc-s[data-s="${sIdx}"] .lc-pt`).length, 1, "câu không có ở kỳ này: chỉ 1 điểm, không tự tạo số liệu");
+assert.match(tw.textContent, /Đường bị ngắt/);
+host.remove();
+assert.ok(!alice.text("#result").includes("undefined") && !alice.text("#result").includes("NaN"));
 ok("Dashboard tổng quan: AI Insights chia theo chủ đề (Xem thêm/Thu gọn, lọc 1 chủ đề hiện hết, ô nghỉ việc & gắn kết); kết quả lưu từ file hiện đủ số liệu + nhắc phân tích lại");
 
 // So sanh khao sat: bieu do duong chi so chung + theo tung cau hoi (chon cau, tim kiem, cau thieu o dot khac)

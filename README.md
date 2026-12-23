@@ -106,3 +106,15 @@ Trang chủ hiển thị riêng các mẫu có sẵn từ `/api/templates`, hỗ
 
 Xem `docs/TICH_HOP.md` (nguồn gốc từng chức năng, lỗi đã sửa, kết quả kiểm thử) và `docs/HUONG_DAN.md` (chạy trên máy, sao lưu D1, triển khai).
 Điểm cần nhớ: gửi lời mời qua email cần `BREVO_API_KEY` và `MAIL_FROM`; ngày bắt đầu khảo sát không được ở quá khứ; xóa khảo sát đã có phản hồi bắt buộc phải xác nhận (`confirm_delete_responses: true`).
+
+### Hộp thư góp ý: phân tích AI 3 mức, giới hạn token
+
+- AI phân loại từng thư theo 3 mức **Không hài lòng → Bình thường → Hài lòng** và phân tích: vấn đề, nguyên nhân, ảnh hưởng, mức độ, hướng xử lý, kèm một câu trích nguyên văn trong thư. Trích dẫn không khớp đúng thư thì kết quả bị loại và thư được gửi lại AI một lần (chống nhầm mã thư). Phần nào thư không nói tới ghi "Chưa đủ thông tin…".
+- Số liệu (tỷ lệ % từng mức, theo phòng ban / chủ đề / tuần) do code tính từ mức của từng thư. Điểm 5 mức cũ được đổi tự động một lần: 1–2 → Không hài lòng, 3 → Bình thường, 4–5 → Hài lòng.
+- Mỗi lần gọi AI: phần gửi đi (ước lượng 2,5 ký tự/token, phía an toàn) + phần AI viết ra (`max_completion_tokens`) ≤ `LLM_TOKEN_CAP` (8.000). Lô thư tự thu nhỏ theo độ dài thư. Trước khi chạy, hệ thống kiểm tra hạn mức trong ngày (`GROQ_DAILY_TOKENS`, `GROQ_DAILY_CALLS`, số lần gọi còn lại Groq báo về) và báo ngay nếu không đủ.
+
+### Biểu đồ đường
+
+- **So sánh khảo sát**: chỉ số chung và điểm từng câu hỏi theo các khảo sát (trục ngang theo thời gian). Chỉ ghép câu có nội dung giống nhau (bỏ qua hoa/thường, dấu câu, khoảng trắng) và cùng loại câu; câu không có ở khảo sát nào được báo rõ, đường bị ngắt, không tự tạo số liệu.
+- **Phân tích kết quả / Dashboard phân tích**: điểm trung bình hoặc % đồng thuận theo nhóm tiêu chí hay từng câu hỏi (1 kỳ), và theo các kỳ (khi có file kỳ trước / phiên bản trước).
+- Có chú giải (bấm để ẩn/hiện đường), tooltip khi rê chuột, ô chọn câu hỏi có tìm kiếm, tối đa 8 đường. Vẽ bằng SVG (`lineChartHtml` trong `public/assets/app.js`), không dùng thư viện ngoài.
