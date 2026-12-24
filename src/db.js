@@ -97,8 +97,8 @@ export const SCHEMA = [
      reply TEXT,
      replied_at INTEGER,
      hidden INTEGER NOT NULL DEFAULT 0,
-     sat INTEGER,                               -- muc hai long 1..5 do AI phan loai
-     sat_by TEXT,                               -- truong cu de tuong thich du lieu da co
+     sat INTEGER,                               -- muc hai long 1..3 do AI phan loai (1 khong hai long, 2 binh thuong, 3 hai long)
+     sat_by TEXT,                               -- 'ai3' = diem theo thang 3 muc; gia tri khac = diem cu thang 5 muc
      ai_analysis TEXT)`,                        // JSON phan tich tung thu do AI tao
   `CREATE INDEX IF NOT EXISTS idx_fb_letters_box ON fb_letters (box_id, id)`,
   `CREATE INDEX IF NOT EXISTS idx_fb_letters_user ON fb_letters (user_id, day)`,
@@ -157,6 +157,10 @@ export async function ensureSchema(db) {
   await db.batch(alters);
   // Diem do HR tu sua trong phien ban cu khong duoc coi la ket luan AI.
   await db.prepare("UPDATE fb_letters SET sat = NULL, sat_by = NULL WHERE sat_by = 'hr'").run();
+  // Thang hai long 5 muc -> 3 muc (1-2 khong hai long, 3 binh thuong, 4-5 hai long). Moi thu chi doi mot lan:
+  // thu da doi co sat_by = 'ai3' nen chay lai (nhieu isolate cung luc) khong doi sai.
+  await db.prepare(`UPDATE fb_letters SET sat = CASE WHEN sat <= 2 THEN 1 WHEN sat = 3 THEN 2 ELSE 3 END, sat_by = 'ai3'
+                    WHERE sat IS NOT NULL AND (sat_by IS NULL OR sat_by <> 'ai3')`).run();
   await seedTaxonomy(db);
   // Chu de khong con trong danh muc -> "Khac" (khong xoa khao sat)
   await db.prepare("UPDATE surveys SET topic = 'khac' WHERE topic NOT IN (SELECT key FROM topics)").run();

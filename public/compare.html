@@ -14,24 +14,18 @@
   .cp-item input { margin-top: .25rem; width: auto; }
   .cp-metric { margin: 1rem 0; padding-bottom: 1rem; border-bottom: 1px solid var(--line); }
   .cp-metric:last-child { border: 0; }
-  .cp-bars { display: grid; gap: .3rem; margin: .5rem 0; }
-  .cp-row { display: grid; grid-template-columns: minmax(110px, 160px) 1fr 80px; gap: .6rem; align-items: center; font-size: .88rem; }
-  .cp-row .track { background: #eef0f4; border-radius: 8px; height: 16px; overflow: hidden; }
-  .cp-row .fill { height: 100%; border-radius: 8px; background: #8aa1c8; }
-  .cp-row.last .fill { background: var(--o, #f26b1d); }
-  .cp-row .val { text-align: right; font-weight: 700; }
+  .cp-miss { background: #fff6e0; border: 1px solid #f1d58a; border-radius: 10px; padding: .45rem .7rem; font-size: .85rem; margin: .5rem 0 0; }
   .cp-delta { display: inline-flex; gap: .3rem; align-items: center; padding: .15rem .55rem; border-radius: 999px; font-size: .8rem; font-weight: 700; }
   .cp-delta.good { background: #e3f6ea; color: #14703a; } .cp-delta.bad { background: #fde8e8; color: #b42318; } .cp-delta.flat { background: #eef0f4; color: #556; }
   .cp-warn { background: #fff6e0; border: 1px solid #f1d58a; border-radius: 10px; padding: .45rem .7rem; font-size: .85rem; margin: .3rem 0; }
   .cp-na { color: var(--mut); }
   .cp-sum ul { margin: .4rem 0 0 1.1rem; padding: 0; }
-  @media (max-width: 560px) { .cp-row { grid-template-columns: 1fr 70px; } .cp-row .track { grid-column: 1 / -1; order: 3; } }
 </style>
 </head>
 <body>
 <main class="wrap">
   <h1 style="margin:0">So sánh khảo sát cùng chủ đề</h1>
-  <p class="muted" style="margin:.2rem 0 1rem">Chọn 2–6 khảo sát cùng chủ đề để xem điểm hài lòng, gắn kết, ý định nghỉ việc, tỷ lệ phản hồi và số người tham gia thay đổi thế nào.
+  <p class="muted" style="margin:.2rem 0 1rem">Chọn 2–6 khảo sát cùng chủ đề (ví dụ cùng khảo sát qua các năm) để xem điểm hài lòng, gắn kết, ý định nghỉ việc, tỷ lệ phản hồi, số người tham gia và điểm từng câu hỏi thay đổi thế nào.
     Chỉ kết luận tăng/giảm khi bộ câu hỏi và thang đo tương đương.</p>
   <div class="err" id="err"></div>
 
@@ -49,7 +43,17 @@
     <div id="warns"></div>
     <div class="card"><h2 style="margin-top:0" id="rTitle"></h2>
       <div class="tbl-wrap"><table><thead id="tHead"></thead><tbody id="tBody"></tbody></table></div></div>
-    <div class="card"><h2 style="margin-top:0">Biểu đồ thay đổi theo từng chỉ số</h2><div id="charts"></div></div>
+    <div class="card"><h2 style="margin-top:0">Xu hướng các chỉ số chung</h2>
+      <p class="muted" style="margin-top:0">Trục ngang: các khảo sát theo thời gian. Rê chuột vào một điểm để xem chi tiết, bấm vào chú giải để ẩn/hiện một đường.</p>
+      <div id="lineScore"></div><div id="lineRate"></div>
+      <div id="charts"></div></div>
+    <div class="card" id="qCard"><h2 style="margin-top:0">So sánh theo từng câu hỏi</h2>
+      <p class="muted" style="margin-top:0">Chọn một hoặc nhiều câu hỏi (tối đa 8) để vẽ lên biểu đồ; mỗi câu là một đường riêng. Chỉ so sánh trực tiếp câu có
+        <b>nội dung giống nhau và cùng loại câu</b> giữa các khảo sát (không ghép theo vị trí hay số thứ tự câu). Điểm quy về thang 5, câu đảo chiều đã được đảo điểm.</p>
+      <div id="qPick"></div>
+      <div id="qMissing"></div>
+      <div id="qChart" style="margin-top:.6rem"></div>
+      <div class="muted hidden" id="qNone">Các khảo sát đã chọn không có câu hỏi cho điểm (thang đồng ý, đánh giá sao, eNPS) để vẽ biểu đồ.</div></div>
     <div class="card cp-sum"><div class="row"><h2 style="margin:0;flex:1">✨ AI tóm tắt thay đổi nổi bật</h2><button class="ghost small" id="btnAi">Tạo tóm tắt</button></div>
       <p class="muted" style="margin:.3rem 0">AI chỉ nhận các con số đã được tính sẵn và không tự suy ra nguyên nhân. Mỗi lần tính 1 lượt phân tích AI.</p>
       <div class="err" id="aiErr"></div><div id="aiOut"></div></div>
@@ -91,16 +95,58 @@ function render() {
   $("tBody").innerHTML = `<tr><td><span class="muted">Khảo sát</span></td>${d.surveys.map(s => `<td class="n"><a href="/results?id=${s.id}">${esc(s.title.slice(0, 22))}${s.title.length > 22 ? "…" : ""}</a><div class="muted">${fmtDate(s.at)}</div></td>`).join("")}<td></td></tr>` +
     d.metrics.map(m => `<tr><td><b>${esc(m.label)}</b>${m.comparable ? "" : ' <span title="Chưa đủ điều kiện so sánh" style="color:#b7791f">⚠</span>'}</td>
       ${m.values.map(v => `<td class="n">${fx(v.v, m.unit)}</td>`).join("")}<td class="n">${m.comparable && m.overall ? deltaChip(m.overall, m.unit) : '<span class="cp-na">không kết luận</span>'}</td></tr>`).join("");
-  $("charts").innerHTML = d.metrics.map(m => {
-    const vals = m.values.map(x => x.v).filter(x => x !== null);
-    const max = m.unit === "%" ? 100 : m.unit === "/5" ? 5 : Math.max(1, ...vals);
-    return `<div class="cp-metric"><div class="row"><b style="flex:1">${esc(m.label)}</b>${m.comparable && m.overall ? deltaChip(m.overall, m.unit) : ""}</div>
+  // Bieu do duong: truc X = cac khao sat theo thoi gian
+  const X = d.surveys.map(s => s.code || s.title.slice(0, 18));
+  const notes = (m) => m.values.map((v, i) => `${d.surveys[i].title} · ${fmtInt(d.surveys[i].n)} người trả lời`);
+  // Chi ve chi so co du lieu; chi so khong co du lieu o khao sat nao thi ghi ro ten (khong ve duong rong)
+  const line = (keys, unit, max, title) => {
+    const ms = d.metrics.filter(m => keys.includes(m.key)), has = ms.filter(m => m.values.some(v => v.v !== null)), none = ms.filter(m => !has.includes(m));
+    const note = none.length ? `<p class="muted" style="margin:.2rem 0 0">Chưa có dữ liệu: ${none.map(m => esc(m.label)).join(", ")}.</p>` : "";
+    if (!has.length) return `<h3>${title}</h3>${note}`;
+    return `<h3>${title}</h3>` + lineChartHtml({ x: X, unit, min: unit === "%" ? 0 : 1, max, title, yTitle: unit === "%" ? "%" : "Điểm /5",
+      series: has.map(m => ({ name: m.label + (m.comparable ? "" : " ⚠ (thang đo khác nhau)"), values: m.values.map(v => v.v), notes: notes(m) })) }) + note;
+  };
+  $("lineScore").innerHTML = line(["sat", "eng"], "/5", 5, "Điểm (thang 5, cao = tốt)");
+  $("lineRate").innerHTML = line(["turnover", "rate"], "%", 100, "Tỷ lệ (%)");
+  // Chi tiet tang/giam va canh bao cua tung chi so (giu nguyen cach tinh)
+  $("charts").innerHTML = d.metrics.map(m => `<div class="cp-metric"><div class="row"><b style="flex:1">${esc(m.label)}</b>${m.comparable && m.overall ? deltaChip(m.overall, m.unit) : '<span class="cp-na">không kết luận</span>'}</div>
       ${m.warnings.map(w => `<div class="cp-warn">⚠ ${esc(w)}</div>`).join("")}
-      <div class="cp-bars">${m.values.map((v, i) => `<div class="cp-row ${i === m.values.length - 1 ? "last" : ""}"><div title="${esc(d.surveys[i].title)}">${esc(v.code || d.surveys[i].title)}</div>
-        <div class="track">${v.v === null ? "" : `<div class="fill" style="width:${Math.max(2, Math.min(100, 100 * v.v / max))}%"></div>`}</div><div class="val">${fx(v.v, m.unit)}</div></div>`).join("")}</div>
-      ${m.comparable ? `<div class="muted">${m.steps.map((c, i) => c ? `${esc(c.from)} → ${esc(c.to)}: ${deltaChip(c, m.unit)}` : "").filter(Boolean).join(" &nbsp; ")}</div>` : ""}</div>`;
-  }).join("");
+      ${m.comparable ? `<div class="muted">${m.steps.map((c, i) => c ? `${esc(c.from)} → ${esc(c.to)}: ${deltaChip(c, m.unit)}` : "").filter(Boolean).join(" &nbsp; ")}</div>` : ""}</div>`).join("");
+  renderQuestions();
   $("aiOut").innerHTML = ""; $("aiErr").textContent = "";
+}
+
+// ---- So sanh theo tung cau hoi ----
+let QSEL = [];
+function renderQuestions() {
+  const d = DATA, qs = d.questions || [];
+  $("qNone").classList.toggle("hidden", qs.length > 0);
+  $("qPick").classList.toggle("hidden", !qs.length);
+  if (!qs.length) { $("qChart").innerHTML = ""; $("qMissing").innerHTML = ""; return; }
+  const all = d.surveys.length;
+  const items = qs.map((q, i) => ({ key: q.key, label: q.label, code: `C${q.values.find(Boolean).pos}`,
+    hint: `${q.type_label} · ${q.present === all ? `có ở cả ${all} khảo sát` : `có ở ${q.present}/${all} khảo sát`}` }));
+  // Mac dinh: toi da 4 cau co o tat ca khao sat (so sanh truc tiep duoc)
+  const keep = QSEL.filter(k => qs.some(q => q.key === k));
+  const def = keep.length ? keep : qs.filter(q => q.present === all).slice(0, 4).map(q => q.key);
+  mountPicker($("qPick"), items, def, (keys) => { QSEL = keys; drawQuestions(); }, { max: 8 });
+  QSEL = def.slice(0, 8);
+  drawQuestions();
+}
+function drawQuestions() {
+  const d = DATA, qs = (d.questions || []).filter(q => QSEL.includes(q.key));
+  const X = d.surveys.map(s => s.code || s.title.slice(0, 18));
+  const RAW = { scale: "/5", rating: "/5", nps: "/10" };
+  $("qChart").innerHTML = qs.length ? lineChartHtml({ x: X, unit: "/5", min: 1, max: 5, title: "Điểm từng câu hỏi", yTitle: "Điểm /5",
+    series: qs.map(q => ({ name: q.label.length > 60 ? q.label.slice(0, 59) + "…" : q.label, code: `C${q.values.find(Boolean).pos}`,
+      values: q.values.map(v => (v ? v.v : null)),
+      notes: q.values.map((v, i) => v ? `Câu ${v.pos} của ${d.surveys[i].code || d.surveys[i].title} · ${fmtInt(v.n)} người trả lời` +
+        (q.type === "nps" || v.reverse ? ` · điểm gốc ${String(v.raw).replace(".", ",")}${RAW[q.type]}${v.reverse ? " (câu đảo chiều)" : ""}` : "") : "") })) })
+    : `<p class="muted">Chọn ít nhất một câu hỏi ở trên để vẽ biểu đồ.</p>`;
+  // Cau khong co o mot so khao sat: bao ro, khong tu tao so lieu
+  const miss = qs.filter(q => q.missing.length);
+  $("qMissing").innerHTML = miss.length ? `<div class="cp-miss">⚠ ${miss.map(q => `<b>${esc(`C${q.values.find(Boolean).pos}`)}</b> “${esc(q.label.slice(0, 80))}” không có câu tương đương ở <b>${q.missing.map(esc).join(", ")}</b>`).join("<br>")}.
+    Đường của câu đó bị ngắt ở khảo sát thiếu câu; hệ thống không tự tạo số liệu để so sánh.</div>` : "";
 }
 
 async function go() {

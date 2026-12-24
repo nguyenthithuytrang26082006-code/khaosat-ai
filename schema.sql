@@ -91,8 +91,8 @@ CREATE TABLE IF NOT EXISTS fb_letters (
      reply TEXT,
      replied_at INTEGER,
      hidden INTEGER NOT NULL DEFAULT 0,
-     sat INTEGER,                               -- muc hai long 1..5 do AI phan loai
-     sat_by TEXT,                               -- truong cu de tuong thich du lieu da co
+     sat INTEGER,                               -- muc hai long 1..3 do AI phan loai (1 khong hai long, 2 binh thuong, 3 hai long)
+     sat_by TEXT,                               -- 'ai3' = diem theo thang 3 muc; gia tri khac = diem cu thang 5 muc
      ai_analysis TEXT);                          -- JSON phan tich tung thu do AI tao
 
 CREATE TABLE IF NOT EXISTS fb_analyses (

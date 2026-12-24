@@ -12,7 +12,7 @@ import { autoMetric } from "./metrics.js";
 import { suggestLabels } from "./labels.js";
 import { buildCompare, compareSummary } from "./compare.js";
 import { validateQuestions, REVERSIBLE } from "./questions.js";
-import { config, listModels, LLMError, WaitSignal } from "./llm.js";
+import { config, listModels, LLMError, WaitSignal, chainLeft, chainOf, dailyLeft } from "./llm.js";
 import { suggestQuestions, computeStats, analyzeOpenText, summarize } from "./survey.js";
 import { surveyFromFile, analyzeFile, cleanTexts, FILE_LIMITS } from "./fileanalysis.js";
 import { roundSummary, applyAnalysisEdit } from "./insights.js";
@@ -178,6 +178,16 @@ async function runStep(db, run, user, fn) {
     if (usage.tokens) await addUsage(db, user.id, "ana", 0, usage.tokens);
     throw e;
   }
+}
+
+// Kiem tra han muc AI trong ngay (ca chuoi Gemini -> Groq) TRUOC khi bat dau mot luot phan tich, de khong dung giua chung.
+// open: so cau hoi mo (moi cau ~1-2 lan goi nhom chu de); tom tat ~1 lan (Gemini) den ~4 lan (Groq chia phan).
+async function assertAiBudget(db, cfg, llm, open) {
+  const need = { calls: Math.ceil(open * 1.5) + 4, tokens: open * 6000 + 30000 };
+  const left = await chainLeft(db, cfg, llm);
+  const short = (left.calls !== null && need.calls > left.calls) || (left.tokens !== null && need.tokens > left.tokens);
+  if (short) throw new HttpError(429, `Hôm nay không đủ hạn mức AI để phân tích (cần khoảng ${need.calls} lần gọi; còn ${left.calls ?? "không giới hạn"} lần` +
+    `${left.tokens === null ? "" : `, ${Math.round(left.tokens / 1000)}k token`}). Hãy thử lại vào ngày mai.`);
 }
 
 // ---------------------------------------------------------- tien ich ----
@@ -688,7 +698,7 @@ async function route(request, env) {
     await assertQuota(db, env, user, "gen");
     const b = await readJson(request);
     const usage = { tokens: 0, calls: 0 };
-    const out = await surveyFromFile({ db, cfg, usage }, llm, String(b.digest || ""));
+    const out = await surveyFromFile({ db, cfg, usage, cache: `ff${user.id}` }, llm, String(b.digest || ""));
     await addUsage(db, user.id, "gen", 1, usage.tokens);
     return json({ ...out, quota: await quotaInfo(db, env, user) });
   }
@@ -699,6 +709,7 @@ async function route(request, env) {
     const b = await readJson(request, 2 * 1024 * 1024);
     if (action === "start") {
       await assertQuota(db, env, user, "ana");
+      await assertAiBudget(db, cfg, llm, Math.max(0, Math.min(FILE_LIMITS.openQuestions, parseInt(b.open, 10) || 0)));
       const run = randomHex(8);
       await db.batch([
         db.prepare("INSERT INTO analysis_runs (id, survey_id, user_id, created) VALUES (?, ?, ?, ?)").bind(run, `file:${user.id}`, user.id, now()),
@@ -714,11 +725,11 @@ async function route(request, env) {
       const texts = cleanTexts(b.texts);
       if (!texts.length) return json({ themes: [], no_content: 0, usage: { tokens: 0, calls: 0 } });
       const question = String(b.question || "Câu hỏi mở").trim().slice(0, 300);
-      const { result, usage } = await runStep(db, run, user, (usage) => analyzeOpenText({ db, cfg, usage }, llm, purpose || question, question, texts));
+      const { result, usage } = await runStep(db, run, user, (usage) => analyzeOpenText({ db, cfg, usage, cache: run.id }, llm, purpose || question, question, texts));
       return json({ ...result, usage });
     }
     if (action === "summary") {
-      const { result, usage } = await runStep(db, run, user, (usage) => analyzeFile({ db, cfg, usage }, llm, b));
+      const { result, usage } = await runStep(db, run, user, (usage) => analyzeFile({ db, cfg, usage, cache: run.id }, llm, b));
       const prev = b.usage || {};
       result.usage = {
         tokens: usage.tokens + (parseInt(prev.tokens, 10) || 0), calls: usage.calls + (parseInt(prev.calls, 10) || 0),
@@ -977,7 +988,7 @@ async function route(request, env) {
       const qs = validateQuestions(Array.isArray(b.questions) ? b.questions : s.questions).filter(q => q.question);
       if (!qs.length) throw new HttpError(400, "Chưa có câu hỏi nào để gắn nhãn.");
       const usage = { tokens: 0, calls: 0 };
-      const labels = await suggestLabels({ db, cfg, usage }, llm, qs);
+      const labels = await suggestLabels({ db, cfg, usage, cache: `lb${user.id}` }, llm, qs);
       await addUsage(db, user.id, "gen", 1, usage.tokens);
       return json({ labels, quota: await quotaInfo(db, env, user) });
     }
@@ -1101,6 +1112,7 @@ async function route(request, env) {
       if (action === "analyze/start") {
         if (!await countResponses(db, id)) throw new HttpError(400, "Chưa có câu trả lời nào để phân tích.");
         await assertQuota(db, env, user, "ana");
+        await assertAiBudget(db, cfg, llm, s.questions.filter(q => q.type === "open_text").length);
         const run = randomHex(8);
         await db.batch([
           db.prepare("INSERT INTO analysis_runs (id, survey_id, user_id, created) VALUES (?, ?, ?, ?)").bind(run, id, user.id, now()),
@@ -1119,7 +1131,7 @@ async function route(request, env) {
         if (!q) throw new HttpError(400, "Câu hỏi mở không hợp lệ.");
         const texts = computeStats([q], responses)[0].texts;
         if (!texts.length) return json({ themes: [], no_content: 0, usage: { tokens: 0, calls: 0 } });
-        const { result, usage } = await runStep(db, run, user, (usage) => analyzeOpenText({ db, cfg, usage }, llm, purpose, q.question, texts));
+        const { result, usage } = await runStep(db, run, user, (usage) => analyzeOpenText({ db, cfg, usage, cache: run.id }, llm, purpose, q.question, texts));
         return json({ ...result, usage });
       }
 
@@ -1130,7 +1142,7 @@ async function route(request, env) {
         }
         const decision = String(b.decision ?? s.decision ?? "").trim().slice(0, 500);
         const { result: analysis, usage } = await runStep(db, run, user,
-          (usage) => summarize({ db, cfg, usage }, llm, s, responses, b.themes || {}, decision, seg));
+          (usage) => summarize({ db, cfg, usage, cache: run.id }, llm, s, responses, b.themes || {}, decision, seg));
         const prev = b.usage || {};
         analysis.usage = {
           tokens: usage.tokens + (parseInt(prev.tokens, 10) || 0), calls: usage.calls + (parseInt(prev.calls, 10) || 0),
@@ -1175,8 +1187,20 @@ async function route(request, env) {
     }
 
     if (path === "/api/admin/ai" && method === "GET") {
-      const groq = await listModels(cfg, "groq");
-      return json({ provider: llm.provider, model: llm.model, ok: groq.ok, error: groq.error, models: groq.models,
+      // Chuoi model: Gemini chinh -> Gemini du phong -> Groq; trang thai tung model (co khoa, ket noi, tam bo, con lai trong ngay)
+      const conn = {};
+      for (const p of new Set(chainOf(cfg, llm).map(m => m.provider))) conn[p] = await listModels(cfg, p);
+      const chain = [];
+      for (const m of chainOf(cfg, llm)) {
+        const down = await db.prepare("SELECT value FROM kv WHERE key = ?").bind(`down:${m.provider}:${m.model}`).first();
+        const d = down ? JSON.parse(down.value) : null;
+        chain.push({ ...m, ok: conn[m.provider].ok && (m.provider !== "gemini" || conn.gemini.models.includes(m.model)), error: conn[m.provider].error,
+          down_until: d && d.until > now() ? Math.round(d.until) : null, why: d && d.until > now() ? d.why : null,
+          msg: d && d.until > now() ? d.msg || null : null, left: await dailyLeft(db, cfg, m) });
+      }
+      const first = chain[0] || {};
+      return json({ provider: llm.provider, model: llm.model, ok: chain.some(c => c.ok), error: chain.find(c => !c.ok)?.error || null,
+        models: conn[first.provider]?.models || [], chain,
         defaults: { gen: defaultQuota(env, "gen"), ana: defaultQuota(env, "ana", true), ana_user: defaultQuota(env, "ana", false) } });
     }
 
@@ -1302,7 +1326,7 @@ export async function handle(request, env) {
   try {
     return await route(request, env);
   } catch (e) {
-    if (e instanceof WaitSignal) return json({ wait: Math.ceil(e.wait), label: e.label });
+    if (e instanceof WaitSignal) return json({ wait: Math.ceil(e.wait), label: e.label, ...(e.reason ? { reason: e.reason } : {}) });
     if (e instanceof HttpError) return json({ error: e.message, ...(e.code ? { code: e.code } : {}) }, e.status);
     if (e instanceof LLMError) return json({ error: e.message }, 502);
     if (e?.status) return json({ error: e.message }, e.status);

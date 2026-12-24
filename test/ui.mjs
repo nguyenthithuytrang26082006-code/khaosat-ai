@@ -39,8 +39,8 @@ globalThis.fetch = async (url, init = {}) => {
   if (String(url).endsWith("/models")) return Response.json({ data: [{ id: "openai/gpt-oss-120b" }] });
   const body = JSON.parse(init.body), p = body.response_format.json_schema.schema.properties, prompt = body.messages[1].content;
   const codes = [...prompt.matchAll(/\[(T\d+)\]/g)].map(m => m[1]);
-  const out = p.items ? { items: [...prompt.matchAll(/^\[(\d+)\] \([^)]*\) (.*)$/gm)].map(([, id, t]) => ({ id: +id, sat: /tệ/.test(t) ? 1 : 4, topic: "quan_ly",
-      sufficient: true, issue: "Vấn đề theo nội dung thư", cause: "Chưa đủ thông tin từ nội dung góp ý để xác định.",
+  const out = p.items ? { items: [...prompt.matchAll(/^\[(\d+)\] \([^)]*\) (.*)$/gm)].map(([, id, t]) => ({ id: +id, sat: /tệ/.test(t) ? "khong_hai_long" : "hai_long", topic: "quan_ly",
+      issue: "Vấn đề theo nội dung thư", cause: "Chưa đủ thông tin từ nội dung góp ý để xác định.",
       impact: "Chưa đủ thông tin từ nội dung góp ý để xác định.", impact_level: "khong_ro",
       recommendation: "Xác minh trực tiếp phản ánh với bộ phận liên quan.", evidence: t.slice(0, 70) })) }
     : p.overview ? { overview: "Tình hình góp ý kiểm thử.", issues: [{ text: "Quản lý chưa lắng nghe", severity: "cao", evidence: [codes[0]] }], positives: [],
@@ -593,12 +593,23 @@ assert.match(dung.text("#list"), /Cảm ơn bạn, mình sẽ trao đổi/);
 ok("HR đọc thư (không thấy người gửi), lọc, trả lời; nhân viên thấy phản hồi ở “Thư tôi đã gửi”");
 
 await alice.open("/feedback#ana");
-await alice.waitFor(() => alice.text("#charts").includes("Chưa có thư nào được chấm"), "chưa chấm");
+await alice.waitFor(() => alice.text("#charts").includes("Chưa có thư nào được phân loại"), "chưa phân loại");
+assert.deepEqual([...alice.$("#fSat").options].map(o => o.textContent).slice(1), ["😟 Không hài lòng", "😐 Bình thường", "🙂 Hài lòng", "Chưa phân loại"], "lọc theo 3 mức");
 alice.click("#btnAnalyze");
 await alice.waitFor(() => alice.text("#report").includes("Tình hình góp ý kiểm thử."), "báo cáo AI hộp thư");
 await alice.waitFor(() => alice.text("#charts").includes("So sánh giữa các phòng ban"), "biểu đồ so sánh phòng ban");
-assert.deepEqual(db("SELECT GROUP_CONCAT(sat) AS s FROM (SELECT sat FROM fb_letters ORDER BY id)").s, "1,4");
-assert.ok(alice.$("#charts .stk i[data-sat]"), "thanh xếp chồng 5 mức");
+assert.deepEqual(db("SELECT GROUP_CONCAT(sat) AS s FROM (SELECT sat FROM fb_letters ORDER BY id)").s, "1,3");
+assert.ok(alice.$("#charts .stk i[data-sat]"), "thanh xếp chồng 3 mức");
+assert.deepEqual([...alice.d.querySelectorAll("#charts .hr.click")].map(x => x.dataset.sat), ["1", "2", "3"], "phân bố xếp Không hài lòng → Bình thường → Hài lòng");
+assert.match(alice.text("#charts .stat-grid"), /Không hài lòng\s*50%/); assert.match(alice.text("#charts .stat-grid"), /Hài lòng\s*50%/);
+assert.ok(!alice.text("#charts").includes("Chỉ số hài lòng (1–5)"), "không còn chỉ số /5");
+assert.ok(alice.$("#charts .lnc svg path"), "xu hướng vẽ bằng biểu đồ đường");
+assert.deepEqual([...alice.d.querySelectorAll("#charts .lc-key")].map(k => k.textContent.trim()), ["Không hài lòng", "Hài lòng"], "chú giải 2 đường");
+const pt = alice.$("#charts .lc-pt");
+pt.dispatchEvent(new alice.w.MouseEvent("mouseover", { bubbles: true }));
+assert.match(alice.text("#charts .lc-tip"), /Tuần .*: \d+%/, "rê chuột vào điểm → tooltip");
+alice.$("#charts .lc-key").click();
+assert.ok(alice.$('#charts .lc-s[data-s="0"]').classList.contains("off"), "bấm chú giải → ẩn đường");
 assert.ok(alice.$('#report a[data-ev^="T"]'), "mã thư trích dẫn");
 assert.match(alice.text("#report"), /Phòng cần chú ý nhất: Phòng Kỹ thuật/);
 assert.match(alice.text("#charts"), /Xu hướng/);
@@ -609,7 +620,8 @@ const analyzedLetter = [...alice.d.querySelectorAll("#letters .fbl")].find(x => 
 assert.ok(analyzedLetter?.querySelector(".fb-ai-analysis"), "mỗi thư có khung phân tích AI");
 assert.match(analyzedLetter.textContent, /Vấn đề theo nội dung thư/);
 assert.equal(analyzedLetter.querySelector('select[data-act="sat"]'), null, "HR không có công cụ tự chỉnh mức hài lòng");
-assert.equal(db("SELECT sat_by FROM fb_letters WHERE content LIKE 'Trưởng phòng%'").sat_by, "ai");
+assert.equal(db("SELECT sat_by FROM fb_letters WHERE content LIKE 'Trưởng phòng%'").sat_by, "ai3");
+assert.match(analyzedLetter.textContent, /Không hài lòng/);
 assert.ok(!alice.text("#anaAiNote").includes("bạn sửa được mức hài lòng"), "giao diện không cho HR sửa kết luận AI");
 await alice.open("/feedback-report?scope=all&period=30");
 await alice.waitFor(() => alice.text("#doc").includes("Tình hình góp ý kiểm thử."), "báo cáo PDF hộp thư");
@@ -703,7 +715,87 @@ alice.w.renderResult({ model: "test", filename: "f.xlsx", at: 1, n: 9, threshold
   stats: [{ id: "q1", question: "Bạn hài lòng không?", group: "", kind: "likert", answered: 9, dist: [["1", 2, 1], ["5", 7, 5]], mean: 4.1, mean5: 4.1, high_pct: 78, low_pct: 22, scale: [1, 5] }] });
 assert.match(alice.text("#ev-q1"), /Thang đo · 9 trả lời.*Trung bình: 4.1/, "trang phân tích file: số liệu từng câu");
 assert.ok(!alice.text("#result").includes("undefined"));
+// Bieu do duong theo tieu chi (1 file): doi truc ngang / chi so, chon nhom, tim kiem
+const ixStat = (id, question, group, mean5, pos, neg) => ({ id, question, group, kind: "likert", answered: 10, dist: [["1", neg, 1], ["3", 10 - pos - neg, 3], ["5", pos, 5]],
+  mean: mean5, mean5, high_pct: pos * 10, low_pct: neg * 10, scale: [1, 5] });
+alice.w.renderResult({ model: "test", filename: "f.xlsx", at: 1, n: 10, threshold: 2, sections: [], segments: null, skipped: [], overall: null,
+  summary: { summary: "S", highlights: [], issues: [], positives: [], notable: [], recommendations: [] },
+  stats: [ixStat("q1", "Lương tương xứng công sức", "Lương thưởng", 2.6, 2, 5), ixStat("q2", "Thưởng minh bạch", "Lương thưởng", 3.0, 3, 3),
+    ixStat("q3", "Quản lý lắng nghe", "Quản lý", 3.8, 7, 1), ixStat("q4", "Đồng nghiệp hỗ trợ", "Môi trường", 4.2, 8, 0)] });
+const lcw = alice.$("#result .ix-lcw");
+assert.ok(lcw?.querySelector(".lnc svg"), "biểu đồ đường theo tiêu chí");
+const xt = () => [...lcw.querySelectorAll(".lc-xtick")].map(t => t.firstChild.textContent);
+assert.deepEqual(xt(), ["Lương thưởng", "Quản lý", "Môi trường"], "trục X = nhóm tiêu chí theo thứ tự câu hỏi");
+const chg = (el) => el.dispatchEvent(new alice.w.Event("change", { bubbles: true }));
+const q = (sel) => alice.$(`#result .ix-lcw ${sel}`);
+q('select[data-ixm="metric"]').value = "agree"; chg(q('select[data-ixm="metric"]'));
+assert.match(alice.text("#result .ix-lcw .lc-key"), /% đồng thuận/, "đổi chỉ số → % đồng thuận");
+assert.ok([...alice.d.querySelectorAll("#result .ix-lcw .lc-val")].map(t => t.textContent).includes("25"), "% đồng thuận nhóm Lương thưởng = (2+3)/20");
+q('select[data-ixm="mode"]').value = "q"; chg(q('select[data-ixm="mode"]'));
+assert.equal(alice.d.querySelectorAll("#result .ix-lcw .pk-it").length, 4, "trục ngang theo từng câu hỏi");
+assert.equal(alice.d.querySelectorAll("#result .ix-lcw .lc-pt").length, 4);
+const box1 = alice.d.querySelector('#result .ix-lcw .pk-it input[value="q1"]'); box1.checked = false; chg(box1);
+assert.equal(alice.d.querySelectorAll("#result .ix-lcw .lc-pt").length, 3, "bỏ chọn 1 câu → biểu đồ cập nhật");
+const sq = q("[data-ixq]"); sq.value = "dong nghiep"; sq.dispatchEvent(new alice.w.Event("input", { bubbles: true }));
+assert.equal(alice.d.querySelectorAll("#result .ix-lcw .pk-it:not(.hidden)").length, 1, "tìm câu hỏi không dấu");
+alice.click(q("[data-ixall]"));
+assert.equal(alice.d.querySelectorAll("#result .ix-lcw .lc-pt").length, 4, "chọn lại mặc định");
+// Nhieu ky: truc X = cac ky, moi cau mot duong + diem gan ket chung; cau thieu o mot ky -> ngat
+const host = alice.d.createElement("div"); alice.d.body.append(host);
+const vRound = alice.w.Insights.viewFromFile({ n: 10, stats: [ixStat("q1", "Lương tương xứng công sức", "", 3.1, 3, 2)], summary: null });
+host.innerHTML = alice.w.Insights.panelHtml(vRound, { summary: false, rounds: [
+  { label: "Kỳ trước", n: 30, index: 3.2, items: [{ question: "Lương tương xứng công sức", mean5: 2.6 }, { question: "Câu chỉ có kỳ trước", mean5: 3.5 }] },
+  { label: "Kỳ này", n: 10, index: 3.1, items: [{ question: "Lương tương xứng công sức", mean5: 3.1 }] }] });
+const tw = [...host.querySelectorAll(".ix-lcw")].at(-1);
+assert.deepEqual([...tw.querySelectorAll(".lc-xtick")].map(t => t.firstChild.textContent), ["Kỳ trước (30 người)", "Kỳ này (10 người)"], "trục X = các kỳ");
+assert.ok([...tw.querySelectorAll(".lc-key")].some(k => k.textContent.includes("Điểm gắn kết chung")));
+const only = [...tw.querySelectorAll(".pk-it")].find(l => l.textContent.includes("Câu chỉ có kỳ trước")).querySelector("input");
+if (!only.checked) { only.checked = true; chg(only); }
+const sIdx = [...tw.querySelectorAll(".lc-key")].findIndex(k => k.textContent.includes("Câu chỉ có kỳ trước"));
+assert.equal(tw.querySelectorAll(`.lc-s[data-s="${sIdx}"] .lc-pt`).length, 1, "câu không có ở kỳ này: chỉ 1 điểm, không tự tạo số liệu");
+assert.match(tw.textContent, /Đường bị ngắt/);
+host.remove();
+assert.ok(!alice.text("#result").includes("undefined") && !alice.text("#result").includes("NaN"));
 ok("Dashboard tổng quan: AI Insights chia theo chủ đề (Xem thêm/Thu gọn, lọc 1 chủ đề hiện hết, ô nghỉ việc & gắn kết); kết quả lưu từ file hiện đủ số liệu + nhắc phân tích lại");
+
+// So sanh khao sat: bieu do duong chi so chung + theo tung cau hoi (chon cau, tim kiem, cau thieu o dot khac)
+const mkC = async (title, questions, rows) => {
+  const s = await (await alice.request("/api/surveys", { method: "POST", headers: { "content-type": "application/json" },
+    body: JSON.stringify({ title, topic: "can_bang", anonymous: true, questions }) })).json();
+  await alice.request(`/api/surveys/${s.id}/publish`, { method: "POST" });
+  const qs = (await (await alice.request(`/api/surveys/${s.id}`)).json()).questions;
+  rows.forEach((r, i) => env.DB.db.prepare("INSERT INTO responses (survey_id, user_id, answers, created) VALUES (?, ?, ?, ?)")
+    .run(s.id, -(9000 + i + title.length * 100), JSON.stringify(Object.fromEntries(r.map((v, k) => [qs[k].id, v]))), 1));
+  return s;
+};
+const y1 = await mkC("Cân bằng 2025", [{ question: "Bạn hài lòng với thời gian làm việc?", type: "scale" }, { question: "Khối lượng công việc hợp lý?", type: "scale" }],
+  [[3, 2], [4, 3], [3, 2], [2, 3]]);
+const y2 = await mkC("Cân bằng 2026", [{ question: "Khối lượng công việc hợp lý", type: "scale" }, { question: "Bạn hài lòng với thời gian làm việc?", type: "scale" },
+  { question: "Công ty hỗ trợ làm việc linh hoạt?", type: "scale" }], [[4, 4, 5], [3, 5, 4], [4, 4, 4]]);
+await alice.open(`/compare?ids=${y1.id},${y2.id}`);
+await alice.waitFor(() => !alice.$("#result").classList.contains("hidden") && alice.$("#qChart .lnc svg"), "so sánh: biểu đồ theo câu hỏi");
+assert.ok(alice.$("#lineScore .lnc svg") || alice.text("#lineScore").includes("chưa có dữ liệu"), "biểu đồ đường chỉ số chung");
+const pickItems = [...alice.d.querySelectorAll("#qPick .pk-it")];
+assert.equal(pickItems.length, 3, "3 câu cho điểm (ghép câu giống nội dung dù khác vị trí, dấu câu)");
+assert.equal(alice.d.querySelectorAll("#qChart .lc-key").length, 2, "mặc định: các câu có ở cả 2 khảo sát");
+assert.deepEqual([...alice.d.querySelectorAll("#qChart .lc-s")].map(g => g.querySelectorAll(".lc-pt").length), [2, 2]);
+// Tim kiem trong o chon cau
+alice.type("#qPick .pk-q", "linh hoat");
+assert.deepEqual([...alice.d.querySelectorAll("#qPick .pk-it:not(.hidden)")].map(x => x.textContent.includes("linh hoạt")), [true], "tìm không dấu");
+// Chon cau chi co o 2026 -> bao thieu, duong chi co 1 diem (khong tu tao so lieu)
+const flex = alice.d.querySelector("#qPick .pk-it:not(.hidden) input");
+flex.checked = true; flex.dispatchEvent(new alice.w.Event("change", { bubbles: true }));
+assert.equal(alice.d.querySelectorAll("#qChart .lc-key").length, 3, "chọn thêm câu → thêm 1 đường");
+assert.match(alice.text("#qMissing"), /không có câu tương đương ở .*Cân bằng 2025|không có câu tương đương ở/);
+assert.equal(alice.d.querySelectorAll('#qChart .lc-s[data-s="2"] .lc-pt').length, 1, "câu thiếu ở đợt trước: chỉ 1 điểm");
+const tip = alice.$('#qChart .lc-s[data-s="0"] .lc-pt');
+tip.dispatchEvent(new alice.w.MouseEvent("mouseover", { bubbles: true }));
+assert.match(alice.text("#qChart .lc-tip"), /\(C\d\)/, "tooltip có mã câu"); assert.match(alice.text("#qChart .lc-tip"), /\/5/); assert.match(alice.text("#qChart .lc-tip"), /người trả lời/);
+// Bo chon het -> nhac chon cau
+alice.click("#qPick .pk-clear");
+assert.match(alice.text("#qChart"), /Chọn ít nhất một câu hỏi/);
+assert.ok(!alice.text("#result").includes("undefined") && !alice.text("#result").includes("NaN"));
+ok("so sánh khảo sát: biểu đồ đường theo từng câu hỏi (ghép đúng nội dung, chọn/tìm câu, câu thiếu được báo rõ, tooltip có mã câu)");
 
 const errs = [alice, bob, admin, guest, dung, hrB].flatMap(b => b.errors);
 assert.deepEqual(errs, [], "không có lỗi JavaScript trên trang");

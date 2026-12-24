@@ -474,6 +474,116 @@
     return h + `<p class="muted" style="margin-bottom:0">% tính trên ${base} người trả lời khảo sát. Một ý kiến có thể thuộc nhiều chủ đề. Bấm mã để xem chi tiết.</p>`;
   }
 
+  // ----------------------------------------------- bieu do duong co bo loc ----
+  // Ve bang lineChartHtml / pickNorm cua app.js (trang web). Chay trong Node (test) khong co app.js -> bo qua bieu do.
+  // Bo loc (chon nhom tieu chi / cau hoi, tim kiem, chon chi so) xu ly bang uy quyen su kien tren document:
+  // khung bieu do ve lai bang innerHTML van chay, khong can goi ham gan su kien sau khi ve.
+  const CHARTS = {}; let chartSeq = 0;
+  const canChart = () => typeof globalThis.lineChartHtml === "function";
+  const MAX_LINES = 8;
+  const short = (t, n = 48) => (t.length > n ? t.slice(0, n - 1) + "…" : t);
+  const qCode = (it, i) => `C${i + 1}`;
+
+  // 1 ky: truc X = nhom tieu chi (hoac cau hoi), chi so = diem TB /5 hoac % dong thuan (muc 4-5)
+  function critData(view, crit) {
+    const scored = view.items.filter(it => it.kind === "scale" && it.mean5 !== null && !it.alone);
+    const order = new Map(scored.map((it, i) => [it.id, i]));
+    const byId = new Map(scored.map(it => [it.id, it]));
+    const agreeOf = (list) => { const t = list.reduce((a, it) => a + it.pos + it.neu + it.neg, 0); return t ? Math.round(100 * list.reduce((a, it) => a + it.pos, 0) / t) : null; };
+    const groups = [...crit.groups].sort((a, b) => Math.min(...a.items.map(i => order.get(i.id))) - Math.min(...b.items.map(i => order.get(i.id))))
+      .map(g => ({ key: g.key, label: g.label, mean5: g.mean5, agree: agreeOf(g.items.map(i => byId.get(i.id))), n: g.items.length }));
+    const questions = view.items.map((it, i) => ({ it, i })).filter(({ it }) => byId.has(it.id))
+      .map(({ it, i }) => ({ key: it.id, code: qCode(it, i), label: it.question, mean5: it.mean5, agree: agreeOf([it]), answered: it.answered, group: groupOf(crit, it.id) }));
+    return { groups, questions };
+  }
+  const groupOf = (crit, id) => crit.groups.find(g => g.items.some(i => i.id === id))?.label || "";
+  function critChart(c) {
+    const list = c.mode === "q" ? c.data.questions : c.data.groups;
+    const rows = list.filter(r => c.sel[c.mode].includes(r.key));
+    if (!rows.length) return `<p class="muted">Chọn ít nhất một ${c.mode === "q" ? "câu hỏi" : "nhóm tiêu chí"} để vẽ biểu đồ.</p>`;
+    const agree = c.metric === "agree";
+    return globalThis.lineChartHtml({ title: "Điểm theo tiêu chí", unit: agree ? "%" : "/5", min: agree ? 0 : 1, max: agree ? 100 : 5, decimals: agree ? 0 : 2,
+      yTitle: agree ? "% đồng thuận" : "Điểm /5", gapNote: false,
+      x: rows.map(r => (c.mode === "q" ? `${r.code} ${short(r.label, 28)}` : r.label)),
+      series: [{ name: agree ? "% đồng thuận (chọn mức 4–5)" : "Điểm trung bình (thang 5)", values: rows.map(r => (agree ? r.agree : r.mean5)),
+        notes: rows.map(r => (c.mode === "q" ? `${r.code}: ${r.label}${r.group ? ` · nhóm ${r.group}` : ""} · ${r.answered} trả lời` : `${r.n} câu hỏi trong nhóm`)) }] });
+  }
+  // Nhieu ky: truc X = cac ky, moi cau hoi mot duong (+ diem gan ket chung)
+  function trendChart(c) {
+    const tr = c.tr, rows = tr.rows.filter(r => c.sel.q.includes(r.key));
+    const series = [];
+    if (c.sel.q.includes("__index")) series.push({ name: "Điểm gắn kết chung", values: tr.index, notes: tr.rounds.map((r, i) => `${tr.n[i]} người trả lời`) });
+    for (const r of rows) series.push({ name: short(r.question, 60), code: r.code, values: r.vals,
+      notes: r.vals.map((v, i) => (v === null ? "" : `${r.question} · ${tr.rounds[i].label}`)) });
+    if (!series.length) return `<p class="muted">Chọn ít nhất một câu hỏi để vẽ biểu đồ.</p>`;
+    return globalThis.lineChartHtml({ title: "So sánh các kỳ", unit: "/5", min: 1, max: 5, yTitle: "Điểm /5", x: tr.rounds.map(r => `${r.label} (${r.n} người)`), series });
+  }
+  const pickHtml = (items, sel, label) => `<div class="pk ix-pk"><div class="pk-head"><input type="search" class="pk-q" data-ixq placeholder="Tìm ${label} theo nội dung hoặc mã…" aria-label="Tìm ${label}">
+      <span class="pk-n muted">Đã chọn ${sel.length}/${Math.min(MAX_LINES, items.length)}</span><button type="button" class="ghost small" data-ixall>Chọn lại mặc định</button></div>
+    <div class="pk-list">${items.map(i => `<label class="pk-it" data-s="${esc(nrm(`${i.code || ""} ${i.label} ${i.hint || ""}`))}"><input type="checkbox" value="${esc(i.key)}" ${sel.includes(i.key) ? "checked" : ""}>${i.code ? `<span class="code">${esc(i.code)}</span>` : ""}<span>${esc(i.label)}</span>${i.hint ? `<small class="muted">${esc(i.hint)}</small>` : ""}</label>`).join("")}</div>
+    <div class="pk-err err"></div></div>`;
+  function chartBlock(c) {
+    let ctl = "", items;
+    if (c.kind === "crit") {
+      items = c.mode === "q" ? c.data.questions.map(q => ({ key: q.key, code: q.code, label: q.label, hint: q.group }))
+        : c.data.groups.map(g => ({ key: g.key, label: g.label, hint: `${g.n} câu` }));
+      ctl = `<div class="row" style="margin-bottom:.4rem"><label class="muted" style="margin:0">Trục ngang <select data-ixm="mode" style="width:auto">
+          <option value="g" ${c.mode === "g" ? "selected" : ""}>Nhóm tiêu chí</option><option value="q" ${c.mode === "q" ? "selected" : ""}>Từng câu hỏi</option></select></label>
+        <label class="muted" style="margin:0">Chỉ số <select data-ixm="metric" style="width:auto">
+          <option value="mean" ${c.metric === "mean" ? "selected" : ""}>Điểm trung bình (/5)</option><option value="agree" ${c.metric === "agree" ? "selected" : ""}>Mức độ đồng thuận (% chọn 4–5)</option></select></label></div>`;
+    } else {
+      items = [{ key: "__index", label: "Điểm gắn kết chung", hint: "trung bình mọi câu" },
+        ...c.tr.rows.map(r => ({ key: r.key, code: r.code, label: r.question, hint: `${r.count}/${c.tr.rounds.length} kỳ${r.delta === null ? "" : ` · ${r.delta > 0 ? "+" : ""}${String(r.delta).replace(".", ",")}`}` }))];
+    }
+    const sel = c.kind === "crit" ? c.sel[c.mode] : c.sel.q;
+    return ctl + pickHtml(items, sel, c.kind === "crit" && c.mode === "g" ? "nhóm tiêu chí" : "câu hỏi") + `<div class="ix-lcbox">${c.kind === "crit" ? critChart(c) : trendChart(c)}</div>`;
+  }
+  function newChart(c) { const id = `ixc${++chartSeq}`; CHARTS[id] = c; return `<div class="ix-lcw" data-ixc="${id}">${chartBlock(c)}</div>`; }
+  function critChartHtml(view, crit) {
+    if (!canChart() || !crit) return "";
+    const data = critData(view, crit);
+    if (data.questions.length < 2) return "";
+    const c = { kind: "crit", data, mode: "g", metric: "mean", sel: { g: data.groups.slice(0, MAX_LINES * 3).map(g => g.key), q: data.questions.slice(0, 12).map(q => q.key) } };
+    c.def = { g: [...c.sel.g], q: [...c.sel.q] };
+    return `<h4 style="margin:1rem 0 .3rem">Biểu đồ đường theo tiêu chí</h4>` + newChart(c);
+  }
+  function trendChartHtml(tr) {
+    if (!canChart()) return "";
+    tr.rows.forEach((r, i) => { r.key = `t${i}`; r.code = `C${i + 1}`; });
+    const moved = [...tr.rows].filter(r => r.delta !== null).sort((a, b) => Math.abs(b.delta) - Math.abs(a.delta)).slice(0, 4).map(r => r.key);
+    const c = { kind: "trend", tr, sel: { q: ["__index", ...moved] } };
+    c.def = { q: [...c.sel.q] };
+    return `<h4 style="margin:.2rem 0 .3rem">Biểu đồ đường theo kỳ</h4><p class="muted" style="margin:0 0 .4rem">Mặc định hiện điểm gắn kết chung và 4 câu thay đổi nhiều nhất; chọn thêm hoặc bỏ bớt câu hỏi ở dưới (tối đa ${MAX_LINES} đường).</p>` + newChart(c);
+  }
+  if (typeof document !== "undefined") {
+    const redraw = (box, full) => {
+      const c = CHARTS[box.dataset.ixc]; if (!c) return;
+      if (full) { const q = box.querySelector("[data-ixq]")?.value || ""; box.innerHTML = chartBlock(c); if (q) { const inp = box.querySelector("[data-ixq]"); inp.value = q; filter(box, q); } }
+      else box.querySelector(".ix-lcbox").innerHTML = c.kind === "crit" ? critChart(c) : trendChart(c);
+    };
+    const filter = (box, v) => { const q = nrm(v); box.querySelectorAll(".pk-it").forEach(r => r.classList.toggle("hidden", !!q && !q.split(" ").every(w => r.dataset.s.includes(w)))); };
+    document.addEventListener("change", (e) => {
+      const box = e.target.closest?.("[data-ixc]"); if (!box) return;
+      const c = CHARTS[box.dataset.ixc]; if (!c) return;
+      if (e.target.matches("select[data-ixm]")) { c[e.target.dataset.ixm] = e.target.value; redraw(box, e.target.dataset.ixm === "mode"); return; }
+      if (!e.target.matches(".pk-it input")) return;
+      const key = c.kind === "crit" ? c.mode : "q", sel = c.sel[key], err = box.querySelector(".pk-err");
+      err.textContent = "";
+      if (e.target.checked && sel.length >= MAX_LINES && (c.kind !== "crit" || c.mode === "q")) {
+        e.target.checked = false; err.textContent = `Chọn tối đa ${MAX_LINES} ${c.kind === "crit" ? "câu hỏi" : "đường"} để biểu đồ không bị rối.`; return;
+      }
+      c.sel[key] = e.target.checked ? [...sel, e.target.value] : sel.filter(k => k !== e.target.value);
+      box.querySelector(".pk-n").textContent = `Đã chọn ${c.sel[key].length}/${Math.min(MAX_LINES, box.querySelectorAll(".pk-it").length)}`;
+      redraw(box, false);
+    });
+    document.addEventListener("input", (e) => { const box = e.target.closest?.("[data-ixc]"); if (box && e.target.matches("[data-ixq]")) filter(box, e.target.value); });
+    document.addEventListener("click", (e) => {
+      const b = e.target.closest?.("[data-ixall]"); if (!b) return;
+      const box = b.closest("[data-ixc]"), c = CHARTS[box.dataset.ixc];
+      if (c) { c.sel = { ...c.sel, ...JSON.parse(JSON.stringify(c.def)) }; redraw(box, true); }
+    });
+  }
+
   function panelHtml(view, o = {}) {
     injectCss();
     const crit = criteria(view.items), sent = sentiment(view.items, view.themes);
@@ -535,6 +645,7 @@
         <p class="muted">Trung bình ${crit.items} câu thang điểm / sao / NPS (NPS quy về thang 5). ${crit.basis === "group" ? "Nhóm theo tiêu đề cột trong file." : "Nhóm tiêu chí tự nhận theo nội dung câu hỏi; câu không thuộc tiêu chí nào xếp vào “Tiêu chí khác”."}</p>`;
       h += crit.groups.map(g => `<div class="ix-crit" title="${esc(g.items.map(i => i.question).join("\n"))}"><span>${esc(g.label)} <small class="muted">(${g.items.length} câu)</small></span>
         <div class="hb"><i style="width:${Math.round(g.mean5 * 20)}%;background:${scoreColor(g.mean5)}"></i></div><b>${g.mean5} <small class="muted">${g.level}</small></b></div>`).join("");
+      h += critChartHtml(view, crit);
     } else h += `<p class="muted">Chưa có câu thang điểm / sao / NPS nào để tính điểm gắn kết.</p>`;
     h += `</div>`;
     // 52
@@ -549,7 +660,7 @@
     h += `<div class="card"><h3 style="margin-top:0">Từ khóa nổi bật</h3>` + (kw.length ? `<div class="ix-kw">${kw.map(k => `<span>${esc(k.word)} <b>${k.count}</b></span>`).join("")}</div>
       <p class="muted" style="margin-bottom:0">Số bên cạnh là số người nhắc tới. Chỉ hiện từ có từ 2 người nhắc trở lên, đã bỏ từ nối thông dụng.</p>` : `<p class="muted">Chưa đủ ý kiến mở (cần ít nhất 2 người nhắc cùng một từ).</p>`) + `</div>`;
     // 41 + 50
-    h += `<div class="card"><h3 style="margin-top:0">So sánh các kỳ khảo sát</h3>` + (tr ? trendHtml(tr) : (o.compareHint || `<p class="muted">Cần ít nhất 2 kỳ có câu trả lời. Dùng “Tạo phiên bản mới” của khảo sát để khảo sát lại, rồi quay lại đây.</p>`)) + `</div>`;
+    h += `<div class="card"><h3 style="margin-top:0">So sánh các kỳ khảo sát</h3>` + (tr ? trendChartHtml(tr) + trendHtml(tr) : (o.compareHint || `<p class="muted">Cần ít nhất 2 kỳ có câu trả lời. Dùng “Tạo phiên bản mới” của khảo sát để khảo sát lại, rồi quay lại đây.</p>`)) + `</div>`;
     return h;
   }
   function trendHtml(tr) {
@@ -559,7 +670,7 @@
     const dI = tr.index[tr.index.length - 1] !== null && tr.index[0] !== null ? r2(tr.index[tr.index.length - 1] - tr.index[0]) : null;
     h += `<div><b>Xu hướng</b><p style="margin:.3rem 0">${dI === null ? "Chưa đủ dữ liệu." : dI > 0.05 ? `<span class="ix-up">▲ Tăng ${dI} điểm</span> từ kỳ đầu đến kỳ gần nhất.` : dI < -0.05 ? `<span class="ix-down">▼ Giảm ${Math.abs(dI)} điểm</span> từ kỳ đầu đến kỳ gần nhất.` : "Gần như không đổi."}</p>
       <p class="muted">Số người trả lời: ${tr.n.join(" → ")}${tr.nps.some(x => x !== null) ? `<br>NPS: ${tr.nps.map(x => x ?? "–").join(" → ")}` : ""}</p></div></div>`;
-    h += `<div class="tbl-wrap" style="margin-top:.8rem"><table><thead><tr><th>Câu hỏi (thang 5)</th>${head}<th class="n">Thay đổi</th></tr></thead><tbody>` + tr.rows.map(r => `<tr><td>${esc(r.question)}</td>` +
+    h += `<div class="tbl-wrap" style="margin-top:.8rem"><table><thead><tr><th>Câu hỏi (thang 5)</th>${head}<th class="n">Thay đổi</th></tr></thead><tbody>` + tr.rows.map(r => `<tr><td>${r.code ? `<span class="code">${esc(r.code)}</span> ` : ""}${esc(r.question)}</td>` +
       r.vals.map(v => `<td class="n">${v ?? "–"}</td>`).join("") + `<td class="n">${r.delta === null ? "–" : r.delta > 0.05 ? `<span class="ix-up">▲ ${r.delta}</span>` : r.delta < -0.05 ? `<span class="ix-down">▼ ${Math.abs(r.delta)}</span>` : "＝"}</td></tr>`).join("") + `</tbody></table></div>
       <p class="muted" style="margin-bottom:0">Các câu hỏi được ghép giữa các kỳ theo nội dung câu hỏi giống nhau. Sắp xếp từ giảm nhiều nhất đến tăng nhiều nhất.</p>`;
     return h;

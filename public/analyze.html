@@ -270,7 +270,8 @@ async function runAnalysis() {
   const purpose = $("purpose").value.trim(), decision = $("decision").value.trim();
   const t0 = Date.now(), prog = (m) => { $("prog").classList.remove("hidden"); $("prog").innerHTML = `<span class="spinner"></span> ${esc(m)}`; };
   prog("Đang bắt đầu…");
-  const start = await api("/api/file/analyze/start", {});
+  // gui so cau mo de may chu kiem tra han muc AI trong ngay truoc khi chay
+  const start = await api("/api/file/analyze/start", { open: a.stats.filter(st => st.kind === "text").length });
   let tokens = 0, calls = 0, waited = 0;
   const themes = {}, texts_ = a.stats.filter(st => st.kind === "text");
   for (let i = 0; i < texts_.length; i++) {

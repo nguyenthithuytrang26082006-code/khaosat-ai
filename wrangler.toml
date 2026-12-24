@@ -4,13 +4,25 @@ pages_build_output_dir = "public"
 compatibility_date = "2026-11-01"
 
 [vars]
-LLM_PROVIDER = "groq"
+# AI: Gemini Flash Lite (nhanh, it qua tai) -> Gemini 3.1 Flash Lite (du phong, han muc rieng) -> Groq.
+# Moi model: qua tai / loi 5 lan lien tiep (cho 5, 10, 15, 20 giay) hoac het han muc ngay thi chuyen sang model sau (tam bo 15 phut).
+# Can secret GEMINI_API_KEY (va GROQ_API_KEY) tren Cloudflare Pages; thieu khoa Gemini thi chi dung Groq.
+LLM_PROVIDER = "gemini"
+GEMINI_MODEL = "gemini-3.5-flash-lite"
+GEMINI_FALLBACK_MODEL = "gemini-3.1-flash-lite"
 GROQ_MODEL = "openai/gpt-oss-120b"
-GEMINI_MODEL = "gemini-flash-latest"
 # Han muc AI mac dinh moi nguoi / ngay (admin chinh rieng tung nguoi duoc; admin khong gioi han)
 QUOTA_GEN = "10"       # goi y cau hoi (moi tai khoan)
 QUOTA_ANA = "10"       # phan tich AI - tai khoan HR
 QUOTA_ANA_USER = "5"   # phan tich AI - nguoi dung thuong
+# Gioi han cua nha cung cap AI (Groq goi mien phi, gpt-oss-120b): moi lan goi <= 8.000 token; moi ngay 200.000 token, 100 lan goi.
+# Hop thu gop y kiem tra han muc ngay TRUOC khi chay. Nang goi Groq thi tang cac so nay.
+LLM_TOKEN_CAP = "8000"
+GROQ_DAILY_TOKENS = "200000"
+GROQ_DAILY_CALLS = "100"
+# Gemini Flash Lite goi mien phi: 250.000 token/phut, 15 lan/phut, 500 lan/ngay MOI model. Moi lan goi <= 30.000 token.
+GEMINI_TOKEN_CAP = "30000"
+GEMINI_DAILY_CALLS = "500"
 
 # Database D1 da tao bang: npx wrangler d1 create khaosat-db
 [[d1_databases]]

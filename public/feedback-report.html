@@ -40,7 +40,7 @@ $("back").href = withOwner("/feedback") + "#ana";
       <div class="pbrand">KhảoSát AI · Báo cáo hộp thư góp ý</div>
       <h1>Đánh giá tình hình: ${esc(scopeName)}</h1>
       <table class="pmeta">${B.title ? row("Đơn vị", esc(B.title)) : ""}${row("Phạm vi", esc(scopeName))}${row("Khoảng thời gian", PERIOD[period])}
-        ${row("Số thư góp ý", `${fmtInt(s.n)} (${s.scored} đã chấm mức hài lòng)`)}${row("Ngày xuất báo cáo", fmtDate(Date.now() / 1000))}</table>
+        ${row("Số thư góp ý", `${fmtInt(s.n)} (${s.scored} đã phân loại mức hài lòng)`)}${s.scored ? row("Mức hài lòng", SAT_KEYS.map(k => `${SAT_EMO[k]} ${SAT[k]} ${pctCell(s.pct[k])}`).join(" · ")) : ""}${row("Ngày xuất báo cáo", fmtDate(Date.now() / 1000))}</table>
       <p class="muted">Thư góp ý được gửi ẩn danh. Mức hài lòng thể hiện trong thư góp ý, không đại diện cho toàn bộ nhân viên.</p>
     </header>`;
     html += `<h2>1. Số liệu và biểu đồ</h2>` + fbChartsHtml(s, scope === "all");
