@@ -373,7 +373,7 @@ export async function analyzeFile(ctx, llm, body) {
   const { idMap, ...clean } = a;
   for (const s of clean.stats) delete s.clientId;
   for (const s of clean.sections) delete s.clientId;
-  return { at: Date.now() / 1000, provider: llm.provider, model: llm.model, n: a.n, threshold: notableThreshold(a.n),
+  return { at: Date.now() / 1000, provider: ctx.usage?.provider || llm.provider, model: ctx.usage?.model || llm.model, n: a.n, threshold: notableThreshold(a.n),
     purpose, decision, filename: str(body.filename, 120), ...clean, summary };
 }
 

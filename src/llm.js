@@ -22,13 +22,17 @@ export class RateLimited extends LLMError {
 export class TooLarge extends LLMError {}
 // Model viet cham tran token nen bi cat ngang (JSON dang do)
 export class Truncated extends LLMError {}
+// Nha cung cap tam thoi khong phuc vu duoc: qua tai (503), loi may chu (500/502/504), treo / mat ket noi
+export class Unavailable extends LLMError {}
 
 // Bao cho trinh duyet: "hay cho `wait` giay roi goi lai buoc nay"
+// reason: cau hien cho nguoi dung khi khong phai cho gioi han toc do (vd. "Gemini đang quá tải, thử lại lần 2/5")
 export class WaitSignal extends Error {
-  constructor(wait, label) {
+  constructor(wait, label, reason) {
     super("wait");
     this.wait = wait;
     this.label = label;
+    this.reason = reason;
   }
 }
 
@@ -36,16 +40,24 @@ export function config(env) {
   return {
     defaultProvider: PROVIDERS[env.LLM_PROVIDER] ? env.LLM_PROVIDER : "groq",
     groqUrl: (env.GROQ_URL || "https://api.groq.com/openai/v1").replace(/\/$/, ""),
-    geminiUrl: "https://generativelanguage.googleapis.com/v1beta",
-    models: { groq: env.GROQ_MODEL || "openai/gpt-oss-120b", gemini: env.GEMINI_MODEL || "gemini-flash-latest" },
+    geminiUrl: (env.GEMINI_URL || "https://generativelanguage.googleapis.com/v1beta").replace(/\/$/, ""),
+    models: { groq: env.GROQ_MODEL || "openai/gpt-oss-120b", gemini: env.GEMINI_MODEL || "gemini-3.5-flash-lite" },
+    // Model Gemini du phong (han muc rieng): dung khi model chinh qua tai / het han muc, truoc khi chuyen sang Groq
+    geminiFallback: env.GEMINI_FALLBACK_MODEL === undefined ? "gemini-3.1-flash-lite" : env.GEMINI_FALLBACK_MODEL,
     keys: { groq: env.GROQ_API_KEY || "", gemini: env.GEMINI_API_KEY || "" },
-    // Tran token cho MOT lan goi (phan gui di uoc luong + phan model viet ra). Groq goi mien phi: 8.000 token/phut.
+    // Tran token cho MOT lan goi (phan gui di uoc luong + phan model viet ra), theo tung nha cung cap.
+    // Groq goi mien phi: 8.000 token/phut. Gemini Flash Lite mien phi: 250.000 token/phut.
     tokenCap: posInt(env.LLM_TOKEN_CAP) || 8000,
-    // Han muc trong ngay (Groq goi mien phi, gpt-oss-120b: 200.000 token, 100 lan goi). Gemini: chi kiem khi dat bien moi truong.
+    tokenCaps: { groq: posInt(env.LLM_TOKEN_CAP) || 8000, gemini: posInt(env.GEMINI_TOKEN_CAP) || 30000 },
+    // Han muc trong ngay. Groq goi mien phi (gpt-oss-120b): 200.000 token, 100 lan goi.
+    // Gemini Flash Lite mien phi: 500 lan goi / ngay / model, khong gioi han token theo ngay.
     daily: {
       groq: { tokens: posInt(env.GROQ_DAILY_TOKENS) || 200000, calls: posInt(env.GROQ_DAILY_CALLS) || 100 },
       gemini: { tokens: posInt(env.GEMINI_DAILY_TOKENS) || null, calls: posInt(env.GEMINI_DAILY_CALLS) || null },
     },
+    // Qua tai: cho cac khoang nay (giay) roi thu lai; loi lan thu (so khoang + 1) lien tiep thi chuyen sang model tiep theo
+    retryWaits: String(env.LLM_RETRY_WAITS || "5,10,15,20").split(",").map(Number).filter(n => n >= 0),
+    downMinutes: posInt(env.LLM_DOWN_MINUTES) || 15,
   };
 }
 
@@ -55,6 +67,8 @@ const posInt = (v) => (/^\d+$/.test(String(v ?? "")) && +v > 0 ? +v : null);
 export const CHARS_PER_TOKEN = 2.5;
 export const estTokens = (text) => Math.ceil(String(text || "").length / CHARS_PER_TOKEN);
 export const estRequest = (system, user, schema) => estTokens(system) + estTokens(user) + estTokens(JSON.stringify(strictSchema(schema))) + 40;
+// Chi dung toi 95% tran: phong khi noi dung nhieu chu so lam uoc luong lech (thuc te uoc luong cao hon that 5-30%)
+export const SAFETY = 0.95;
 
 function fmtSeconds(s) {
   s = Math.round(s || 0);
@@ -80,10 +94,11 @@ function retryAfter(headers, detail) {
 }
 
 // Bo thong tin tai khoan (ma to chuc Groq...) va loi quang cao khoi loi tra ve truoc khi hien cho nguoi dung
+// Chi bo dung cac cum cua Groq ("Need more tokens? Upgrade to Dev Tier…"), khong dung toi loi cua nha cung cap khac.
 export function cleanDetail(text) {
   return String(text || "").replace(/\s*in organization `?org_[\w-]+`?/gi, "").replace(/`?org_[\w-]{6,}`?/g, "")
-    .replace(/\s*service tier `?[\w-]+`?/gi, "").replace(/\s*Need more tokens\?.*$/is, "").replace(/\s*Upgrade to [^.]*\.?/gi, "")
-    .replace(/https?:\/\/console\.\S+/g, "").trim();
+    .replace(/\s*service tier `?[\w-]+`?/gi, "").replace(/\s*Need more tokens\?[\s\S]*$/i, "").replace(/\s*Upgrade to Dev Tier[^.]*\.?/gi, "")
+    .replace(/https?:\/\/console\.groq\.com\S*/g, "").trim();
 }
 
 async function httpJson(url, { body, headers = {}, name, timeoutMs = 120000 } = {}) {
@@ -96,15 +111,18 @@ async function httpJson(url, { body, headers = {}, name, timeoutMs = 120000 } = 
       signal: AbortSignal.timeout(timeoutMs),
     });
   } catch (e) {
-    throw new LLMError(`Không kết nối được ${name} (${e.message}).`);
+    // Het thoi gian cho / mat ket noi: coi nhu tam thoi khong phuc vu duoc (thu lai, roi chuyen model)
+    throw new Unavailable(`Không kết nối được ${name} (${e.name === "TimeoutError" ? "quá thời gian chờ" : e.message}).`);
   }
-  const text = await res.text();
+  let text;
+  try { text = await res.text(); } catch (e) { throw new Unavailable(`Không đọc được phản hồi của ${name} (${e.message}).`); }
   let data = null;
   try { data = JSON.parse(text); } catch { /* xu ly ben duoi */ }
   if (!res.ok) {
     const raw = String(data?.error?.message || text).slice(0, 600), detail = cleanDetail(raw).slice(0, 400);
     if (res.status === 429) throw new RateLimited(name, detail, retryAfter(res.headers, raw));
     if (res.status === 413) throw new TooLarge(`Dữ liệu gửi cho AI quá lớn so với giới hạn của gói AI miễn phí (${name} báo lỗi 413).`);
+    if ([498, 500, 502, 503, 504].includes(res.status)) throw new Unavailable(`${name} đang quá tải hoặc gặp sự cố (lỗi ${res.status}).`);
     throw new LLMError(`${name} lỗi ${res.status}: ${detail.slice(0, 300)}`);
   }
   if (data === null) throw new LLMError(`${name} trả về dữ liệu không hợp lệ.`);
@@ -167,8 +185,20 @@ async function geminiCall(cfg, model, system, user, schema, temperature, effort,
     generationConfig: { temperature, responseMimeType: "application/json", responseSchema: toGeminiSchema(schema),
       ...(maxOut ? { maxOutputTokens: maxOut } : {}) },
   };
+  // Gemini 3.x: giam phan "suy nghi" cho buoc don gian (vd. nhom chu de) de khong an het phan duoc viet ra
+  if (effort === "low" && /^gemini-[3-9]/.test(model)) body.generationConfig.thinkingConfig = { thinkingLevel: "low" };
   const url = `${cfg.geminiUrl}/models/${encodeURIComponent(model)}:generateContent`;
-  const r = await httpJson(url, { body, headers: { "x-goog-api-key": cfg.keys.gemini }, name: "Gemini" });
+  // Flash Lite tra loi trong vai giay; treo qua 60 giay thi coi nhu qua tai (thu lai / chuyen model)
+  const call = () => httpJson(url, { body, headers: { "x-goog-api-key": cfg.keys.gemini }, name: "Gemini", timeoutMs: 60000 });
+  let r;
+  try {
+    r = await call();
+  } catch (e) {
+    // Model khong nhan tham so "suy nghi" -> goi lai khong co tham so nay
+    if (!body.generationConfig.thinkingConfig || !String(e.message).includes("lỗi 400")) throw e;
+    delete body.generationConfig.thinkingConfig;
+    r = await call();
+  }
   const cand = r.data.candidates?.[0];
   if (!cand) throw new LLMError(`Gemini không trả kết quả (có thể bị chặn bởi bộ lọc): ${JSON.stringify(r.data.promptFeedback || "")}`);
   const text = (cand.content?.parts || []).filter(p => !p.thought).map(p => p.text || "").join("");
@@ -179,6 +209,7 @@ async function geminiCall(cfg, model, system, user, schema, temperature, effort,
 }
 
 const CALLS = { groq: groqCall, gemini: geminiCall };
+const llmLabel = (llm) => (llm.provider === "gemini" ? `Gemini (${llm.model.replace(/^gemini-/, "")})` : PROVIDERS[llm.provider]);
 
 // ---------------------------------------------------------- dieu tiet ----
 async function getRate(db, key) {
@@ -244,15 +275,95 @@ export async function dailyLeft(db, cfg, llm) {
   return { tokens: lim.tokens ? Math.max(0, lim.tokens - used.tokens) : null, calls };
 }
 
-// Tran token cua mot lan goi: cau hinh (8.000) hoac gioi han/phut Groq bao ve neu thap hon
+// Tran token cua mot lan goi: cau hinh cua nha cung cap (Groq 8.000, Gemini 30.000) hoac gioi han/phut ho bao ve neu thap hon,
+// chi dung toi 95% (SAFETY)
 export async function tokenCap(db, cfg, llm) {
   const st = await getRate(db, `rate:${llm.provider}:${llm.model}`);
-  return Math.min(cfg.tokenCap || 8000, st?.limit || Infinity);
+  return Math.floor(Math.min(cfg.tokenCaps?.[llm.provider] || cfg.tokenCap || 8000, st?.limit || Infinity) * SAFETY);
+}
+
+// ------------------------------------------------- chuyen model khi loi ----
+// Model mac dinh -> chuoi du phong: Gemini chinh -> Gemini du phong -> Groq (chi cac model co khoa API).
+// Model chon rieng (khong phai mac dinh) -> chi model do.
+export function chainOf(cfg, llm) {
+  const isDefault = llm.provider === cfg.defaultProvider && llm.model === cfg.models[llm.provider];
+  if (!isDefault) return [llm];
+  const list = [llm];
+  if (llm.provider === "gemini") {
+    if (cfg.geminiFallback && cfg.geminiFallback !== llm.model) list.push({ provider: "gemini", model: cfg.geminiFallback });
+    list.push({ provider: "groq", model: cfg.models.groq });
+  }
+  const ok = list.filter(m => cfg.keys[m.provider]);
+  return ok.length ? ok : [llm];
+}
+const downKey = (m) => `down:${m.provider}:${m.model}`, failKey = (m) => `fail:${m.provider}:${m.model}`;
+const nowS = () => Date.now() / 1000;
+
+// Model dang dung duoc: model dau tien trong chuoi chua bi tam bo (qua tai 5 lan / het han muc ngay)
+export async function activeLlm(ctx, llm) {
+  const chain = chainOf(ctx.cfg, llm);
+  if (chain.length === 1) return chain[0];
+  if (ctx.active && ctx.active.of === llm) return ctx.active.llm;
+  let pick = null;
+  for (const m of chain) {
+    const down = await getRate(ctx.db, downKey(m));
+    if (down && down.until > nowS()) continue;
+    const left = await dailyLeft(ctx.db, ctx.cfg, m);
+    if (left.calls === 0 || left.tokens === 0) continue;
+    pick = m; break;
+  }
+  if (!pick) throw new LLMError("Hiện cả Gemini và Groq đều đang quá tải hoặc đã hết hạn mức AI trong ngày. Hãy thử lại sau ít phút.");
+  ctx.active = { of: llm, llm: pick };
+  return pick;
+}
+
+// Con lai trong ngay cua ca chuoi model (cong cac model chua bi tam bo); null = khong gioi han
+export async function chainLeft(db, cfg, llm) {
+  let calls = 0, tokens = 0, any = false;
+  for (const m of chainOf(cfg, llm)) {
+    const down = await getRate(db, downKey(m));
+    if (down && down.until > nowS()) continue;
+    const left = await dailyLeft(db, cfg, m);
+    any = true;
+    calls = calls === null || left.calls === null ? null : calls + left.calls;
+    tokens = tokens === null || left.tokens === null ? null : tokens + left.tokens;
+  }
+  return any ? { calls, tokens } : { calls: 0, tokens: 0 };
+}
+
+// Model loi tam thoi: dem so lan loi lien tiep. Chua du (so khoang cho + 1) lan -> cho roi thu lai;
+// du -> tam bo model nay `downMinutes` phut va chuyen sang model tiep theo (trinh duyet goi lai buoc, du lieu duoc chia lai theo tran moi).
+async function onUnavailable(ctx, llm, m, e) {
+  const chain = chainOf(ctx.cfg, llm), i = chain.findIndex(x => x.provider === m.provider && x.model === m.model);
+  const waits = ctx.cfg.retryWaits?.length ? ctx.cfg.retryWaits : [5, 10, 15, 20];
+  const cur = await getRate(ctx.db, failKey(m));
+  const n = (cur && cur.at > nowS() - 600 ? cur.n : 0) + 1;   // loi cach nhau qua 10 phut thi dem lai tu dau
+  const label = llmLabel(m), max = waits.length + 1;
+  if (n < max) {
+    await setRate(ctx.db, failKey(m), { n, at: nowS() });
+    throw new WaitSignal(waits[n - 1], label, `${label} đang quá tải, thử lại lần ${n + 1}/${max}`);
+  }
+  await ctx.db.prepare("DELETE FROM kv WHERE key = ?").bind(failKey(m)).run();
+  const next = chain[i + 1];
+  if (!next) throw new LLMError(`${label} đang quá tải hoặc gặp sự cố (đã thử ${max} lần). Hãy thử lại sau ít phút. Chi tiết: ${e.message}`);
+  await setRate(ctx.db, downKey(m), { until: nowS() + (ctx.cfg.downMinutes || 15) * 60, why: "qua_tai" });
+  ctx.active = null;
+  throw new WaitSignal(1, label, `${label} quá tải ${max} lần liên tiếp, chuyển sang ${llmLabel(next)}`);
+}
+
+// Het han muc trong ngay cua mot model trong chuoi -> tam bo toi khi duoc cap lai, chuyen sang model tiep theo
+async function onDaily(ctx, llm, m, e) {
+  const chain = chainOf(ctx.cfg, llm), i = chain.findIndex(x => x.provider === m.provider && x.model === m.model);
+  const next = chain[i + 1];
+  if (!next) throw e;
+  await setRate(ctx.db, downKey(m), { until: nowS() + Math.min(Math.max(e.wait || 0, 300), 86400), why: "het_han_muc" });
+  ctx.active = null;
+  throw new WaitSignal(1, llmLabel(m), `${llmLabel(m)} đã hết hạn mức hôm nay, chuyển sang ${llmLabel(next)}`);
 }
 
 // So ky tu toi da cho phan noi dung (user prompt) de: system + schema + noi dung + out <= tran
 export async function promptRoom(ctx, llm, system, schema, out) {
-  const cap = await tokenCap(ctx.db, ctx.cfg, llm);
+  const cap = await tokenCap(ctx.db, ctx.cfg, await activeLlm(ctx, llm));
   return Math.floor((cap - out - estTokens(system) - estTokens(JSON.stringify(strictSchema(schema))) - 40) * CHARS_PER_TOKEN);
 }
 
@@ -269,7 +380,8 @@ async function cacheKey(ctx, llm, parts) {
 // Moi lan goi deu co tran token: phan gui di (uoc luong) + phan model viet ra <= tran (cfg.tokenCap, mac dinh 8.000).
 //   Model duoc viet toi da min(maxOut, tran - phan gui di); con it hon minOut thi bao TooLarge (khong goi API).
 export const DEFAULT_OUT = 3000;
-export async function llmJson(ctx, llm, system, user, schema, { temperature = 0.3, effort, maxOut = DEFAULT_OUT, minOut = 1000 } = {}) {
+export async function llmJson(ctx, llm0, system, user, schema, { temperature = 0.3, effort, maxOut = DEFAULT_OUT, minOut = 1000 } = {}) {
+  const llm = await activeLlm(ctx, llm0);   // model dang dung duoc trong chuoi du phong
   const label = PROVIDERS[llm.provider];
   const key = `rate:${llm.provider}:${llm.model}`;
   const ck = ctx.cache ? await cacheKey(ctx, llm, [system, user, schema, temperature, effort || ""]) : null;
@@ -296,8 +408,13 @@ export async function llmJson(ctx, llm, system, user, schema, { temperature = 0.
         await setRate(ctx.db, key, { ...(st || {}), remaining: 0, at: now, reset_at: now + e.wait, limit: st?.limit ?? null });
         throw new WaitSignal(e.wait + 1, label);
       }
+      if (e instanceof RateLimited && e.daily) await onDaily(ctx, llm0, llm, e);
+      if (e instanceof Unavailable) await onUnavailable(ctx, llm0, llm, e);
       throw e;
     }
+    if (ctx.usage) { ctx.usage.provider = llm.provider; ctx.usage.model = llm.model; }
+    const fk = await getRate(ctx.db, failKey(llm));
+    if (fk) await ctx.db.prepare("DELETE FROM kv WHERE key = ?").bind(failKey(llm)).run();   // goi duoc -> xoa dem loi
     const rate = rateFromHeaders(r.headers);
     if (rate) await setRate(ctx.db, key, rate);
     ctx.usage.tokens += r.tokens;

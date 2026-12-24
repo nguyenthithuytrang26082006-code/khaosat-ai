@@ -33,7 +33,9 @@ class D1 {
 
 // ------------------------------------------------------------ Groq gia lap ----
 const MOCK_URL = "https://mock.groq.test/openai/v1";
-const mock = { suggestCalls: 0, prompts: [], bodies: [], google: {}, over: [], fail: null, failAt: null };
+const mock = { suggestCalls: 0, prompts: [], bodies: [], google: {}, over: [], fail: null, failAt: null,
+  gem: [], gfail: {} };   // Gemini gia lap: gem = cac yeu cau [model, body]; gfail[model] = { status | "net", message, times }
+const GEM_URL = "https://mock.gemini.test/v1beta";
 const GOOGLE_CID = "cid-test.apps.googleusercontent.com";
 const fakeJwt = (payload) => ["e30", Buffer.from(JSON.stringify(payload)).toString("base64url"), "sig"].join(".");
 const realFetch = globalThis.fetch;
@@ -84,6 +86,8 @@ function fakeResult(props, prompt = "") {
     return { summary: "Hài lòng tăng nhẹ.", changes: [{ text: "Hài lòng tăng", evidence: ["__C1__", "KHONG-CO"] }, { text: "Không bằng chứng", evidence: ["KHONG-CO"] }], cautions: ["Mẫu nhỏ"] };
   }
   if (props.themes) {
+    // Lan gui lai y kien bi bo sot (co "Các chủ đề đã có"): xep het vao chu de da co
+    if (prompt.includes("Các chủ đề đã có")) return { themes: [{ name: "Giá cả", description: "Giá cao", sentiment: "tieu_cuc", ids: [...prompt.matchAll(/^\[(\d+)\] /gm)].map(m => +m[1]) }] };
     return { themes: [{ name: "Giá cả", description: "Giá cao", sentiment: "tieu_cuc", ids: [0, 99] },
       { name: "Vệ sinh", description: "Bàn bẩn", sentiment: "tieu_cuc", ids: [1] }] };
   }
@@ -106,6 +110,7 @@ function mockFetch(url, init = {}) {
     return Promise.resolve(new Response(JSON.stringify({ id_token: fakeJwt({ iss: "https://accounts.google.com", aud: GOOGLE_CID,
       exp: Math.floor(Date.now() / 1000) + 3600, email_verified: true, ...prof }) })));
   }
+  if (url.startsWith(GEM_URL)) return mockGemini(url, init);
   if (!url.startsWith(MOCK_URL)) return realFetch(url, init);
   const reply = (obj, status = 200, headers = {}) => Promise.resolve(new Response(JSON.stringify(obj), { status, headers }));
   if (url.endsWith("/models")) return reply({ data: [{ id: "openai/gpt-oss-120b" }] });
@@ -137,6 +142,28 @@ function mockFetch(url, init = {}) {
   return reply({ choices: [{ message: { content: JSON.stringify(fakeResult(schema.properties, body.messages[1].content)).replace("__C1__", (/- ([A-Z]+-[A-Z]+-\d{3}):/.exec(body.messages[1].content) || [])[1] || "x") } }], usage: { total_tokens: 1000 } }, 200,
     { "x-ratelimit-remaining-tokens": "8000", "x-ratelimit-reset-tokens": "7.5s", "x-ratelimit-limit-tokens": "8000",
       "x-ratelimit-remaining-requests": "90", "x-ratelimit-limit-requests": "100", "x-ratelimit-reset-requests": "2h" });
+}
+
+// Gemini gia lap: tra loi theo responseSchema; gfail[model] gia lap qua tai (503), het han muc ngay (429), mat ket noi ("net")
+function mockGemini(url, init) {
+  const reply = (obj, status = 200) => Promise.resolve(new Response(JSON.stringify(obj), { status }));
+  if (/\/models\?/.test(url)) return reply({ models: ["gemini-3.5-flash-lite", "gemini-3.1-flash-lite"].map(m => ({ name: `models/${m}`, supportedGenerationMethods: ["generateContent"] })) });
+  const model = decodeURIComponent(/models\/([^:]+):generateContent/.exec(url)[1]);
+  const body = JSON.parse(init.body), gc = body.generationConfig;
+  const lower = (x) => (Array.isArray(x) ? x.map(lower) : x && typeof x === "object" ? Object.fromEntries(Object.entries(x).map(([k, v]) => [k, k === "type" && typeof v === "string" ? v.toLowerCase() : lower(v)])) : x);
+  const schema = lower(gc.responseSchema), sys = body.systemInstruction.parts[0].text, user = body.contents[0].parts[0].text;
+  mock.gem.push([model, body]);
+  // Bat bien: moi lan goi Gemini co tran phan viet ra va (uoc luong phan gui di + phan viet ra) <= 30.000 token
+  const need = estRequest(sys, user, schema) + (gc.maxOutputTokens || Infinity);
+  if (!(need <= 30000)) mock.over.push({ gemini: model, need });
+  const f = mock.gfail[model];
+  if (f && f.times > 0) {
+    f.times--;
+    if (f.status === "net") return Promise.reject(new TypeError("fetch failed"));
+    return reply({ error: { code: f.status, message: f.message || "This model is currently experiencing high demand. Spikes in demand are usually temporary. Please try again later." } }, f.status);
+  }
+  const out = JSON.stringify(fakeResult(schema.properties, user)).replace("__C1__", (/- ([A-Z]+-[A-Z]+-\d{3}):/.exec(user) || [])[1] || "x");
+  return reply({ candidates: [{ content: { parts: [{ text: out }] }, finishReason: "STOP" }], usageMetadata: { promptTokenCount: 500, candidatesTokenCount: 200, totalTokenCount: 700 }, modelVersion: model });
 }
 
 // ------------------------------------------------------------- tro giup ----
@@ -1580,6 +1607,14 @@ async function tokenTests() {
   assert.ok(thBodies.some(b => b.response_format.json_schema.schema.properties.themes.items.properties.sources), "có bước gộp chủ đề");
   assert.ok(th.themes.length >= 1);
 
+  // ---- AI bo sot y kien -> gui lai MOT lan rieng cac y kien do (kem ten chu de da co), khong bo ai
+  k0 = mock.bodies.length;
+  const miss = (await expect(u.ai("/api/file/analyze/themes", { run: st.run, question: "Góp ý?", purpose: "x",
+    texts: ["Giá cao quá", "Bàn bẩn", "Nhân viên chậm", "Thiếu chỗ ngồi", "Ồn ào"] }), 200, "gửi lại ý kiến bị bỏ sót")).data;
+  assert.equal(miss.resent, 3, "3 ý kiến AI chưa xếp được gửi lại"); assert.ok(!miss.unassigned, "sau khi gửi lại không còn ý kiến nào bị bỏ");
+  assert.ok(/Các chủ đề đã có: Giá cả; Vệ sinh/.test(userOf(since(k0)[1])), "lần gửi lại kèm tên chủ đề đã có");
+  assert.equal(miss.themes.find(t => t.name === "Giá cả").count, 4, "gộp đúng vào chủ đề đã có");
+
   // ---- tao khao sat tu file Word dai (15.000 ky tu) -> chia nhieu phan, ghep cau hoi, bo cau trung
   const doc = ["Tên file: dai.docx", "Đây là văn bản của một bản khảo sát/bảng câu hỏi (Word/PDF).", ""];
   for (let i = 1; doc.join("\n").length < 15000; i++) doc.push(`Câu ${i}. ${long("Anh chị đánh giá thế nào về chính sách phúc lợi của công ty", 150)}?`, "A. Rất tốt", "B. Tốt", "C. Bình thường", "D. Chưa tốt");
@@ -1609,6 +1644,135 @@ async function tokenTests() {
   const eDay = await expect(u.post("/api/ai/suggest", { purpose: "Đo mức hài lòng của nhân viên" }), 502, "hết hạn mức ngày");
   assert.ok(/hạn mức trong ngày/.test(eDay.data.error) && !/org_|console\.groq|Upgrade/i.test(eDay.data.error), eDay.data.error);
   ok("trần token: file 200 cột chia phần rồi gộp, 1.500 ý kiến dài chia lô đủ, file Word dài chia phần không cắt giữa câu, chờ giới hạn không làm lại, lỗi 413 dễ hiểu và không lộ mã tổ chức");
+}
+
+async function geminiTests() {
+  console.log("== Gemini Flash Lite → Gemini 3.1 Flash Lite → Groq: quá tải 5 lần / hết hạn mức thì chuyển model");
+  const save = { ...env };
+  Object.assign(env, { LLM_PROVIDER: "gemini", GEMINI_API_KEY: "g_test", GEMINI_URL: GEM_URL, GEMINI_MODEL: "gemini-3.5-flash-lite",
+    GEMINI_FALLBACK_MODEL: "gemini-3.1-flash-lite", LLM_RETRY_WAITS: "1,1,1,1" });
+  const restore = () => { for (const k of Object.keys(env)) if (!(k in save)) delete env[k]; Object.assign(env, save); };
+  const clearKv = () => env.DB.db.prepare("DELETE FROM kv WHERE key LIKE 'down:%' OR key LIKE 'fail:%'").run();
+  try {
+    env.DB.db.prepare("DELETE FROM kv WHERE key LIKE 'llmday:%' OR key LIKE 'rate:%'").run();   // cac test truoc da dung het luot Groq gia lap trong ngay
+    const u = await register("Người Gemini", "gemini@test.vn", "10.0.9.1");
+    await seedAccount("Admin_gem", "Quản trị Gemini", "Mat-khau-gem-1", "admin");
+    const adm = await loginAs("Admin_gem", "Mat-khau-gem-1", "10.0.9.2");
+    const steps = [];
+    const log = (m) => steps.push(m);
+    // AI.wait co ly do: client tests in ra "… chờ giới hạn …" -> ghi lai ly do qua ket qua tra ve
+    async function aiR(c, path, body) {
+      const reasons = [];
+      for (let k = 0; k < 20; k++) {
+        const r = await c.post(path, body);
+        if (!r.data.wait) return { r, reasons };
+        reasons.push(r.data.reason || `chờ ${r.data.label}`);
+        await new Promise(ok => setTimeout(ok, r.data.wait * 1000));
+      }
+      throw new Error("lặp quá nhiều");
+    }
+    // 1) Gemini chinh tra loi binh thuong
+    let g0 = mock.gem.length, b0 = mock.bodies.length;
+    const s1 = (await expect(u.post("/api/ai/suggest", { purpose: "Đo mức hài lòng của nhân viên", count: 6 }), 200, "gợi ý bằng Gemini")).data;
+    assert.ok(s1.questions.length > 0);
+    assert.equal(mock.gem.length - g0, 1); assert.equal(mock.bodies.length, b0, "không gọi Groq");
+    assert.equal(mock.gem.at(-1)[0], "gemini-3.5-flash-lite", "dùng Gemini 3.5 Flash Lite trước");
+    assert.ok(mock.gem.at(-1)[1].generationConfig.maxOutputTokens > 0 && mock.gem.at(-1)[1].generationConfig.responseSchema, "có trần phần viết ra + khuôn JSON");
+
+    // 2) 3.5 Lite qua tai 5 lan lien tiep -> cho 4 lan (thu lai 2/5..5/5) -> chuyen sang 3.1 Lite
+    clearKv();
+    mock.gfail["gemini-3.5-flash-lite"] = { status: 503, times: 99 };
+    g0 = mock.gem.length;
+    const r2 = await aiR(u, "/api/ai/suggest", { purpose: "Đo mức gắn kết của nhân viên", count: 6 });
+    assert.equal(r2.r.status, 200, JSON.stringify(r2.r.data));
+    assert.deepEqual(r2.reasons.slice(0, 4).map(x => /thử lại lần (\d)\/5/.exec(x)?.[1]), ["2", "3", "4", "5"], r2.reasons.join(" | "));
+    assert.ok(/chuyển sang Gemini \(3\.1-flash-lite\)/.test(r2.reasons[4]), r2.reasons[4]);
+    const used2 = mock.gem.slice(g0).map(x => x[0]);
+    assert.equal(used2.filter(m => m === "gemini-3.5-flash-lite").length, 5, "thử 3.5 Lite đúng 5 lần");
+    assert.equal(used2.at(-1), "gemini-3.1-flash-lite", "rồi dùng 3.1 Lite");
+    // lan sau: 3.5 Lite dang bi tam bo 15 phut -> di thang 3.1 Lite, khong cho
+    g0 = mock.gem.length;
+    const r2b = await aiR(u, "/api/ai/suggest", { purpose: "Đo mức gắn kết lần hai", count: 6 });
+    assert.equal(r2b.reasons.length, 0); assert.deepEqual(mock.gem.slice(g0).map(x => x[0]), ["gemini-3.1-flash-lite"], "tạm bỏ 3.5 Lite: đi thẳng 3.1 Lite");
+    const ai = (await adm.get("/api/admin/ai")).data;
+    assert.deepEqual(ai.chain.map(c => c.model), ["gemini-3.5-flash-lite", "gemini-3.1-flash-lite", "openai/gpt-oss-120b"]);
+    assert.ok(ai.chain[0].down_until && ai.chain[0].why === "qua_tai" && !ai.chain[1].down_until, "trang quản trị thấy 3.5 Lite đang tạm bỏ");
+
+    // 3) 3.1 Lite: mat ket noi 5 lan -> Groq; du lieu chia lai theo tran cua Groq (file lon: moi lan goi <= 8.000 token)
+    mock.gfail["gemini-3.1-flash-lite"] = { status: "net", times: 99 };
+    b0 = mock.bodies.length;
+    const r3 = await aiR(u, "/api/ai/suggest", { purpose: "Đo áp lực công việc", count: 6 });
+    assert.equal(r3.r.status, 200, JSON.stringify(r3.r.data));
+    assert.ok(/chuyển sang Groq/.test(r3.reasons.at(-1)), r3.reasons.join(" | "));
+    assert.ok(mock.bodies.length > b0, "cuối cùng dùng Groq");
+    // file ket qua lon luc chi con Groq: tom tat tu chia phan cho vua 8.000
+    const st = (await expect(u.post("/api/file/analyze/start", { open: 1 }), 200, "bắt đầu")).data;
+    const stats = Array.from({ length: 120 }, (_, i) => ({ id: `c${i}`, question: `Câu hỏi số ${i} về chính sách lương thưởng và môi trường làm việc của công ty`.repeat(3),
+      kind: "likert", answered: 300, mean: 3.4, mean5: 3.4, scale: [1, 5], high_pct: 48, low_pct: 21, dist: [["1", 30, 1], ["2", 40, 2], ["3", 90, 3], ["4", 100, 4], ["5", 40, 5]] }));
+    b0 = mock.bodies.length;
+    const fa = await aiR(u, "/api/file/analyze/summary", { run: st.run, analysis: { n: 300, stats }, themes: {}, purpose: "Đo gắn kết", filename: "lon.xlsx" });
+    assert.equal(fa.r.status, 200, JSON.stringify(fa.r.data));
+    assert.ok(mock.bodies.length - b0 >= 2, "Groq: chia phần rồi gộp");
+    assert.ok(mock.bodies.slice(b0).every(b => b.max_completion_tokens > 0 && estRequest(b.messages[0].content, b.messages[1].content, b.response_format.json_schema.schema) + b.max_completion_tokens <= 7600),
+      "mỗi lần gọi Groq ≤ 7.600 (8.000 trừ 5% dư an toàn)");
+    assert.equal(fa.r.data.provider, "groq", "kết quả ghi đúng model đã dùng");
+
+    // 4) Gemini tro lai binh thuong: tom tat file lon trong 1 lan goi (tran 30.000)
+    clearKv(); mock.gfail = {};
+    const st2 = (await expect(u.post("/api/file/analyze/start", { open: 1 }), 200, "bắt đầu")).data;
+    g0 = mock.gem.length;
+    const fb = await aiR(u, "/api/file/analyze/summary", { run: st2.run, analysis: { n: 300, stats }, themes: {}, purpose: "Đo gắn kết", filename: "lon.xlsx" });
+    assert.equal(fb.r.status, 200); assert.equal(mock.gem.length - g0, 1, "Gemini: cả file trong 1 lần gọi");
+    assert.equal(fb.r.data.provider, "gemini");
+    // nhom chu de: Gemini 3.x duoc dat phan "suy nghi" o muc thap
+    g0 = mock.gem.length;
+    await expect(u.ai("/api/file/analyze/themes", { run: st2.run, question: "Góp ý?", texts: ["Lương thấp quá", "Sếp hay la mắng", "Đồng nghiệp tốt"] }), 200, "nhóm chủ đề");
+    assert.deepEqual(mock.gem[g0][1].generationConfig.thinkingConfig, { thinkingLevel: "low" });
+
+    // 5) 3.5 Lite het han muc ngay -> chuyen ngay (khong thu lai 5 lan), tam bo toi khi duoc cap lai
+    mock.gfail["gemini-3.5-flash-lite"] = { status: 429, times: 99, message: "You exceeded your current quota... * Quota exceeded for metric: generativelanguage.googleapis.com/generate_content_free_tier_requests, limit: 500, model: gemini-3.5-flash-lite, description: Generate content requests per day limit exceeded on Free Tier.\nPlease retry in 4h30m37.1s." };
+    g0 = mock.gem.length;
+    const r5 = await aiR(u, "/api/ai/suggest", { purpose: "Đo mức hài lòng ngày", count: 6 });
+    assert.equal(r5.r.status, 200);
+    assert.equal(r5.reasons.length, 1); assert.ok(/hết hạn mức hôm nay, chuyển sang Gemini \(3\.1-flash-lite\)/.test(r5.reasons[0]), r5.reasons[0]);
+    assert.deepEqual(mock.gem.slice(g0).map(x => x[0]), ["gemini-3.5-flash-lite", "gemini-3.1-flash-lite"]);
+    const down = JSON.parse(db1("SELECT value FROM kv WHERE key = 'down:gemini:gemini-3.5-flash-lite'").value);
+    assert.ok(down.why === "het_han_muc" && down.until - Date.now() / 1000 > 16000, "tạm bỏ tới khi được cấp lại (~4,5 giờ)");
+
+    // 6) Ca 3 model deu khong dung duoc -> bao loi tieng Viet ro rang
+    clearKv(); mock.gfail = { "gemini-3.5-flash-lite": { status: 503, times: 99 }, "gemini-3.1-flash-lite": { status: 503, times: 99 } };
+    mock.fail = { status: 503, message: "Service Unavailable" };
+    const ups = [];
+    let last;
+    for (let k = 0; k < 20; k++) {
+      last = await u.post("/api/ai/suggest", { purpose: "Thử khi mọi model lỗi", count: 6 });
+      if (!last.data.wait) break;
+      ups.push(last.data.reason);
+      if (/Groq/.test(last.data.reason || "") && !mock.fail) mock.fail = { status: 503, message: "Service Unavailable" }; // Groq loi lien tiep
+      await new Promise(ok => setTimeout(ok, last.data.wait * 1000));
+    }
+    assert.equal(last.status, 502, JSON.stringify(last.data));
+    assert.ok(/Groq đang quá tải hoặc gặp sự cố \(đã thử 5 lần\)/.test(last.data.error), last.data.error);
+    mock.fail = null;
+
+    // 7) Thieu khoa Gemini -> chi dung Groq
+    clearKv(); mock.gfail = {};
+    delete env.GEMINI_API_KEY;
+    g0 = mock.gem.length; b0 = mock.bodies.length;
+    await expect(u.ai("/api/ai/suggest", { purpose: "Không có khóa Gemini", count: 6 }), 200, "chỉ Groq");
+    assert.equal(mock.gem.length, g0); assert.ok(mock.bodies.length > b0);
+    env.GEMINI_API_KEY = "g_test";
+
+    // 8) Kiem tra han muc ngay TRUOC khi phan tich file (ca chuoi): khong du -> bao ngay
+    Object.assign(env, { GEMINI_DAILY_CALLS: "3", GROQ_DAILY_CALLS: "2" });
+    env.DB.db.prepare("DELETE FROM kv WHERE key LIKE 'llmday:%'").run();
+    const noBudget = await u.post("/api/file/analyze/start", { open: 5 });
+    assert.equal(noBudget.status, 429, JSON.stringify(noBudget.data));
+    assert.ok(/Hôm nay không đủ hạn mức AI/.test(noBudget.data.error) && /còn 8 lần/.test(noBudget.data.error), noBudget.data.error);
+    await expect(u.post("/api/file/analyze/start", { open: 0 }), 200, "file không có câu mở: đủ hạn mức");
+    delete env.GEMINI_DAILY_CALLS; delete env.GROQ_DAILY_CALLS;
+    ok("Gemini: 3.5 Lite trước; quá tải 5 lần (chờ rồi thử lại) / mất kết nối / hết hạn mức ngày → 3.1 Lite → Groq, tạm bỏ 15 phút, dữ liệu chia lại theo trần của model mới, kiểm tra hạn mức cả chuỗi trước khi phân tích, trang quản trị thấy trạng thái");
+  } finally { restore(); mock.gfail = {}; mock.fail = null; clearKv(); }
 }
 
 async function insightTests() {
@@ -1722,9 +1886,9 @@ async function realRun() {
 
 if (REAL) await realRun(); else {
   await mainTests(); await feedbackTests(); await accountTests(); await emailAuthTests(); await noMailTests(); await deadlineTests(); await guestTests();
-  await taxonomyTests(); await metricTests(); await fileTests(); await insightTests(); await tokenTests();
+  await taxonomyTests(); await metricTests(); await fileTests(); await insightTests(); await tokenTests(); await geminiTests();
   assert.ok(mock.bodies.length > 50);
   assert.deepEqual(mock.over, [], "mọi lần gọi AI trong toàn bộ kiểm thử đều ≤ 8.000 token và có trần phần AI viết ra");
-  ok(`trần token: cả ${mock.bodies.length} lần gọi AI trong kiểm thử đều ≤ 8.000 token`);
+  ok(`trần token: cả ${mock.bodies.length} lần gọi Groq (≤ 8.000 token) và ${mock.gem.length} lần gọi Gemini (≤ 30.000 token) trong kiểm thử đều trong trần`);
 }
 console.log("\nTất cả kiểm thử đều đạt.");

@@ -5,7 +5,7 @@
 // - AI viet danh gia tong quan cho "tat ca phong ban" hoac tung phong ban.
 import { HttpError, json, readJson, now, randomHex, vnDay } from "./http.js";
 import { currentUser, requireUser } from "./auth.js";
-import { llmJson, WaitSignal, Truncated, estRequest, tokenCap, dailyLeft } from "./llm.js";
+import { llmJson, WaitSignal, Truncated, estRequest, tokenCap, chainLeft, activeLlm } from "./llm.js";
 
 export const FB_TOPICS = { quan_ly: "Quản lý", luong_thuong: "Lương thưởng", moi_truong: "Môi trường làm việc",
   dong_nghiep: "Đồng nghiệp", phat_trien: "Phát triển", khac: "Khác" };
@@ -265,7 +265,7 @@ Mỗi mục trong issues/positives/quick_actions và retention_risk có "evidenc
 
 export async function summarizeFeedback(ctx, llm, { letters, stats, isAll, scopeName, boxNames }) {
   // Bot thu trich dan cho toi khi vua tran token cua mot lan goi
-  const cap = await tokenCap(ctx.db, ctx.cfg, llm);
+  const cap = await tokenCap(ctx.db, ctx.cfg, await activeLlm(ctx, llm));   // tran cua model dang dung (Gemini / Groq)
   let sample = pickSample(letters);
   while (sample.length > 3 && estRequest(SUMMARY_SYSTEM, summaryPrompt(stats, isAll, scopeName, sample), SUMMARY_SCHEMA) + SUMMARY_OUT > cap) {
     sample = pickSample(letters, sample.length - 3);
@@ -605,7 +605,7 @@ export async function handleFeedback({ request, env, url, path, method, db, cfg,
       await quota.assert(user, "ana");
       const unscored = letters.filter(l => !hasAiAnalysis(l)).length;
       // Kiem tra han muc AI trong ngay TRUOC khi chay: khong de luot phan tich dung giua chung
-      const need = budgetNeed(unscored, cfg), left = await dailyLeft(db, cfg, llm);
+      const need = budgetNeed(unscored, cfg), left = await chainLeft(db, cfg, llm);   // ca chuoi Gemini -> Groq
       const short = (left.calls !== null && need.calls > left.calls) || (left.tokens !== null && need.tokens > left.tokens);
       if (short) {
         const fit = lettersFit(left, cfg);
@@ -640,7 +640,7 @@ export async function handleFeedback({ request, env, url, path, method, db, cfg,
       const skipped = () => letters.filter(l => !hasAiAnalysis(l) && (tries[l.id] || 0) >= MAX_TRIES).length;
       const todo = eligible();
       if (!todo.length) return json({ scored: 0, failed: 0, remaining: 0, skipped: skipped(), usage: { tokens: 0, calls: 0 } });
-      const batch = fitScoreBatch(todo.slice(0, st.max || SCORE_BATCH), await tokenCap(db, cfg, llm));
+      const batch = fitScoreBatch(todo.slice(0, st.max || SCORE_BATCH), await tokenCap(db, cfg, await activeLlm({ db, cfg }, llm)));
       let res;
       try {
         res = await runStep(db, run, user, quota, (usage) => scoreLetters({ db, cfg, usage }, llm, batch));
@@ -670,7 +670,7 @@ export async function handleFeedback({ request, env, url, path, method, db, cfg,
       { letters, stats, isAll: sc.isAll, scopeName: sc.scopeName, boxNames: sc.boxes.map(x => x.name) }));
     const prev = b.usage || {};
     const { sample, ...rest } = result;
-    const analysis = { at: now(), provider: llm.provider, model: llm.model, scope, scope_name: sc.scopeName, period, period_label: PERIODS[period],
+    const analysis = { at: now(), provider: usage.provider || llm.provider, model: usage.model || llm.model, scope, scope_name: sc.scopeName, period, period_label: PERIODS[period],
       scale: 3, n: stats.n, scored: stats.scored, pending: stats.pending, pct: stats.pct, ...rest,
       usage: { tokens: usage.tokens + (parseInt(prev.tokens, 10) || 0), calls: usage.calls + (parseInt(prev.calls, 10) || 0),
         max_request: Math.max(usage.max_request || 0, parseInt(prev.max_request, 10) || 0) } };

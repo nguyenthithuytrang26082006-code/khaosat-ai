@@ -110,8 +110,16 @@ async function loadOverview() {
   $("repCount").innerHTML = s.open_reports ? `<span class="badge closed">${s.open_reports}</span>` : "";
   const ai = await api("/api/admin/ai");
   $("defQuota").textContent = `${ai.defaults.gen} gợi ý; phân tích: HR ${ai.defaults.ana}, người dùng ${ai.defaults.ana_user}`;
-  $("ai").innerHTML = ai.ok ? `Model đang dùng: <b>${esc(ai.model)}</b> · kết nối tốt · ${ai.models.length} model khả dụng. Gói miễn phí của Groq dùng chung cho mọi người dùng.`
-    : `<span style="color:var(--bad)">Lỗi kết nối Groq: ${esc(ai.error)}</span>`;
+  // Chuoi model AI: dung model dau tien chua bi tam bo; qua tai 5 lan / het han muc ngay thi chuyen sang model tiep theo
+  const name = (c) => (c.provider === "gemini" ? `Gemini ${c.model.replace(/^gemini-/, "")}` : `Groq ${c.model.replace(/^openai\//, "")}`);
+  const state = (c) => !c.ok ? `<span style="color:var(--bad)">lỗi kết nối${c.error ? ": " + esc(c.error) : ""}</span>`
+    : c.down_until ? `<span style="color:var(--warn,#b45309)">tạm bỏ tới ${new Date(c.down_until * 1000).toLocaleTimeString("vi-VN", { hour: "2-digit", minute: "2-digit" })} (${c.why === "het_han_muc" ? "hết hạn mức ngày" : "quá tải"})</span>`
+    : `kết nối tốt${c.left?.calls != null ? ` · còn ${fmtInt(c.left.calls)} lần gọi hôm nay` : ""}`;
+  const active = (ai.chain || []).find(c => c.ok && !c.down_until);
+  $("ai").innerHTML = (ai.chain || []).length ? `Thứ tự dùng AI (lỗi / quá tải / hết hạn mức thì tự chuyển sang model sau):<ol style="margin:6px 0 0 18px">` +
+    ai.chain.map(c => `<li>${c === active ? "<b>" : ""}${esc(name(c))}${c === active ? "</b> (đang dùng)" : ""} · ${state(c)}</li>`).join("") +
+    `</ol><div class="muted">Hạn mức gói miễn phí dùng chung cho mọi người dùng.</div>`
+    : `<span style="color:var(--bad)">Chưa cấu hình AI.</span>`;
 }
 
 async function loadUsers() {

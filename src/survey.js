@@ -6,7 +6,7 @@ import { findSerious, sanitizeSerious, sanitizeByGroup, countByGroup, describeBy
   smallSampleHint, smallSampleNote, newFacts, addFacts, distFacts, verifyNumbers, concentrationOf, describeConcentration, enforceConcentration } from "./guard.js";
 
 const SENTIMENTS = ["tich_cuc", "tieu_cuc", "trung_lap"];
-const BATCH = 50;             // toi da so y kien (da gop trung) moi lan gui LLM; y kien dai thi lo nho hon de vua tran token
+const BATCH = 120;            // toi da so y kien (da gop trung) moi lan gui LLM: thuong ca cau hoi trong 1 lan; vuot tran token thi chia lo
 const MAX_ANSWER_CHARS = 300; // cat y kien qua dai truoc khi gui LLM
 export const MIN_GROUP = 8;   // nhom < 8 nguoi: chi hien so lieu, khong ket luan
 
@@ -156,25 +156,28 @@ const THEME_OUT = 3000, THEME_MIN_OUT = 1500;   // phan model viet ra moi lo (ch
 const MERGE_OUT = 2500, MERGE_MIN_OUT = 1200;
 const themeLine = (e, i) => `[${i}] ${e.text}` + (e.idx.length > 1 ? ` (x${e.idx.length} người)` : "");
 
-function themesPrompt(purpose, question, listing, n) {
+// known: ten cac chu de da co (lan gui lai y kien bi bo sot) -> AI uu tien xep vao dung cac chu de nay
+function themesPrompt(purpose, question, listing, n, known = []) {
   const [lo, hi] = themeRange(n);
   return `Mục đích khảo sát: ${purpose}
 Câu hỏi: ${question}
-Các ý kiến (số trong ngoặc vuông là mã; "(x3 người)" nghĩa là 3 người trả lời giống nhau):
+${known.length ? `Các chủ đề đã có: ${known.join("; ")}.\n` : ""}Các ý kiến (số trong ngoặc vuông là mã; "(x3 người)" nghĩa là 3 người trả lời giống nhau):
 ${listing}
 
 Yêu cầu:
-- Gộp thành ${lo}-${hi} chủ đề LỚN. Gộp các ý gần nghĩa vào cùng chủ đề (vd. "giá đắt" và "không đáng tiền" cùng thuộc chủ đề giá cả).
+${known.length ? `- Xếp từng ý kiến vào chủ đề đã có phù hợp (dùng ĐÚNG tên chủ đề ở trên). Chỉ tạo chủ đề mới (tối đa ${hi}) khi ý kiến không hợp chủ đề nào.`
+    : `- Gộp thành ${lo}-${hi} chủ đề LỚN. Gộp các ý gần nghĩa vào cùng chủ đề (vd. "giá đắt" và "không đáng tiền" cùng thuộc chủ đề giá cả).`}
 - "name": 2-6 từ. "description": 1 câu ngắn (tối đa 15 từ) mô tả chủ đề.
 - Ý kiến lẻ không hợp chủ đề nào: đưa vào chủ đề tên "Khác". Riêng ý kiến lẻ nhưng NGHIÊM TRỌNG (ảnh hưởng sức khỏe, an toàn, quyền lợi) thì giữ thành chủ đề riêng.
 - "ids": mã các ý kiến thuộc chủ đề. Một ý kiến nói nhiều ý có thể thuộc nhiều chủ đề. Không bỏ sót ý kiến nào.`;
 }
 
-async function themesForBatch(ctx, llm, purpose, question, entries, offset) {
-  const listing = entries.map((e, i) => themeLine(e, offset + i)).join("\n");
-  const out = await llmJson(ctx, llm, THEME_SYSTEM, themesPrompt(purpose, question, listing, entries.length), THEMES_SCHEMA,
+// pos: vi tri cac y kien (trong uniq) gui lan nay; ma [i] = vi tri trong uniq
+async function themesFor(ctx, llm, purpose, question, uniq, pos, known = []) {
+  const listing = pos.map(i => themeLine(uniq[i], i)).join("\n");
+  const out = await llmJson(ctx, llm, THEME_SYSTEM, themesPrompt(purpose, question, listing, pos.length, known), THEMES_SCHEMA,
     { temperature: 0.2, effort: "low", maxOut: THEME_OUT, minOut: THEME_MIN_OUT });
-  const valid = new Set(entries.map((_, i) => offset + i));
+  const valid = new Set(pos);
   const themes = [];
   for (const t of out.themes || []) {
     const ids = [...new Set((t.ids || []).filter(i => Number.isInteger(i) && valid.has(i)))].sort((a, b) => a - b);
@@ -198,15 +201,28 @@ export function packBatches(lengths, room, max = BATCH) {
 }
 
 // Lo bi cat ngang (AI viet cham tran) hoac qua lon -> chia doi va goi lai, khong bo y kien nao
-async function themesSafe(ctx, llm, purpose, question, uniq, offset, count) {
+async function themesSafe(ctx, llm, purpose, question, uniq, pos, known = []) {
   try {
-    return await themesForBatch(ctx, llm, purpose, question, uniq.slice(offset, offset + count), offset);
+    return await themesFor(ctx, llm, purpose, question, uniq, pos, known);
   } catch (e) {
-    if (!(e instanceof Truncated || e instanceof TooLarge) || count < 2) throw e;
-    const half = Math.ceil(count / 2);
-    return [...await themesSafe(ctx, llm, purpose, question, uniq, offset, half),
-      ...await themesSafe(ctx, llm, purpose, question, uniq, offset + half, count - half)];
+    if (!(e instanceof Truncated || e instanceof TooLarge) || pos.length < 2) throw e;
+    const half = Math.ceil(pos.length / 2);
+    return [...await themesSafe(ctx, llm, purpose, question, uniq, pos.slice(0, half), known),
+      ...await themesSafe(ctx, llm, purpose, question, uniq, pos.slice(half), known)];
   }
+}
+
+// Gop chu de trung ten (khong phan biet hoa thuong, dau cau): hop danh sach y kien
+export function unionByName(themes) {
+  const key = (n) => n.normalize("NFC").toLowerCase().replace(/[^\p{L}\p{N}]+/gu, " ").trim();
+  const map = new Map(), out = [];
+  for (const t of themes) {
+    const k = key(t.name), prev = map.get(k);
+    if (!prev) { const c = { ...t, ids: [...t.ids] }; map.set(k, c); out.push(c); continue; }
+    prev.ids = [...new Set([...prev.ids, ...t.ids])].sort((a, b) => a - b);
+    if (!prev.description && t.description) prev.description = t.description;
+  }
+  return out;
 }
 
 const MERGE_SYSTEM = "Bạn là nhà phân tích dữ liệu khảo sát. Viết tiếng Việt có dấu.";
@@ -255,12 +271,28 @@ async function mergeAll(ctx, llm, question, themes) {
 // Mot buoc phan tich: nhom chu de cho 1 cau hoi mo
 export async function analyzeOpenText(ctx, llm, purpose, question, texts) {
   const { uniq, skipped } = prepareTexts(texts);
-  // Cho trong cho danh sach y kien = tran token - phan viet ra - loi dan (tinh voi so chu de lon nhat cho an toan)
+  // Cho trong cho danh sach y kien = tran token - phan viet ra - loi dan (tinh voi so chu de lon nhat cho an toan).
+  // Thuong ca cau hoi vua 1 lan goi (AI thay het y kien cung luc -> chia chu de nhat quan); qua tran thi chia lo roi gop.
   const room = await promptRoom(ctx, llm, THEME_SYSTEM, THEMES_SCHEMA, THEME_OUT) - themesPrompt(purpose, question, "", BATCH).length - 100;
-  const batches = packBatches(uniq.map((e, i) => themeLine(e, i).length), room);
+  const lens = uniq.map((e, i) => themeLine(e, i).length);
+  const batches = packBatches(lens, room);
   let themes = [];
-  for (const [off, count] of batches) themes.push(...await themesSafe(ctx, llm, purpose, question, uniq, off, count));
-  if (batches.length > 1 && themes.length > 1) themes = await mergeAll(ctx, llm, question, themes);
+  for (const [off, count] of batches) themes.push(...await themesSafe(ctx, llm, purpose, question, uniq, Array.from({ length: count }, (_, k) => off + k)));
+  themes = unionByName(themes);
+  // AI bo sot y kien (khong xep vao chu de nao) -> gui lai MOT lan rieng cac y kien do, kem ten chu de da co
+  const covered = new Set(themes.flatMap(t => t.ids));
+  const missing = uniq.map((_, i) => i).filter(i => !covered.has(i));
+  let resent = 0;
+  if (missing.length && themes.length) {
+    const known = themes.map(t => t.name).slice(0, 20);
+    const room2 = room - known.join("; ").length - 300;
+    for (const [off, count] of packBatches(missing.map(i => lens[i]), room2)) {
+      themes.push(...await themesSafe(ctx, llm, purpose, question, uniq, missing.slice(off, off + count), known));
+    }
+    themes = unionByName(themes);
+    resent = missing.length;
+  }
+  if ((batches.length > 1 && themes.length > 1) || themes.length > 7) themes = await mergeAll(ctx, llm, question, themes);
   // Dem nguoi va lay trich dan nguyen van bang code -> khong the bi "bia"
   // idx = vi tri cac y kien (trong mang texts) thuoc chu de -> dung de dem theo nhom (phong ban...)
   const result = themes.map(t => {
@@ -270,7 +302,8 @@ export async function analyzeOpenText(ctx, llm, purpose, question, texts) {
   });
   result.sort((a, b) => (a.name.toLowerCase() === "khác") - (b.name.toLowerCase() === "khác") || b.count - a.count);
   // Y kien nghiem trong tim bang tu khoa (khong phu thuoc AI)
-  return { themes: result, no_content: skipped, serious: findSerious(texts) };
+  const left = uniq.length - new Set(themes.flatMap(t => t.ids)).size;
+  return { themes: result, no_content: skipped, serious: findSerious(texts), ...(resent ? { resent } : {}), ...(left > 0 ? { unassigned: left } : {}) };
 }
 
 const cleanIdx = (a) => (Array.isArray(a) ? [...new Set(a.filter(i => Number.isInteger(i) && i >= 0 && i < 100000))].slice(0, 5000) : null);
@@ -501,7 +534,7 @@ Nếu dữ liệu không đủ để kết luận điều gì, hãy nói rõ "kh
   const valid = [...stats.map(st => st.id), ...stats.flatMap(st => (st.themes || []).map(t => t.code)), ...serious.map(s => s.code)];
   summary = cleanSummary(summary, valid, hr);
   guardSummary(summary, { n, serious, facts: surveyFacts(stats, n, segments), hr, conc: concList(stats, n, segments) });
-  return { at: Date.now() / 1000, provider: llm.provider, model: llm.model, n, threshold: notableThreshold(n),
+  return { at: Date.now() / 1000, provider: ctx.usage?.provider || llm.provider, model: ctx.usage?.model || llm.model, n, threshold: notableThreshold(n),
     decision, hr, stats, segments, summary };
 }
 

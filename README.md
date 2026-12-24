@@ -113,11 +113,25 @@ Xem `docs/TICH_HOP.md` (nguồn gốc từng chức năng, lỗi đã sửa, k�
 - Số liệu (tỷ lệ % từng mức, theo phòng ban / chủ đề / tuần) do code tính từ mức của từng thư. Điểm 5 mức cũ được đổi tự động một lần: 1–2 → Không hài lòng, 3 → Bình thường, 4–5 → Hài lòng.
 - Mỗi lần gọi AI: phần gửi đi (ước lượng 2,5 ký tự/token, phía an toàn) + phần AI viết ra (`max_completion_tokens`) ≤ `LLM_TOKEN_CAP` (8.000). Lô thư tự thu nhỏ theo độ dài thư. Trước khi chạy, hệ thống kiểm tra hạn mức trong ngày (`GROQ_DAILY_TOKENS`, `GROQ_DAILY_CALLS`, số lần gọi còn lại Groq báo về) và báo ngay nếu không đủ.
 
-### Trần 8.000 token cho MỌI lần gọi AI (gói Groq miễn phí)
+### Nhà cung cấp AI: Gemini Flash Lite → Gemini 3.1 Flash Lite → Groq
 
-- Mọi lần gọi AI (gợi ý câu hỏi, tạo khảo sát từ file, nhóm chủ đề câu mở, tóm tắt kết quả, phân tích file, so sánh, gợi ý nhãn, hộp thư) đều có `max_completion_tokens` và được kiểm tra trước khi gửi: phần gửi đi (ước lượng) + phần AI viết ra ≤ `LLM_TOKEN_CAP`. Không bao giờ gửi yêu cầu mà Groq sẽ từ chối (lỗi 413).
+- Mặc định (`wrangler.toml`): `LLM_PROVIDER = "gemini"`, `GEMINI_MODEL = "gemini-3.5-flash-lite"`, `GEMINI_FALLBACK_MODEL = "gemini-3.1-flash-lite"`, dự phòng cuối là Groq (`GROQ_MODEL`). Cần secret `GEMINI_API_KEY` (và `GROQ_API_KEY`) trên Cloudflare Pages; thiếu khóa Gemini thì chỉ dùng Groq.
+- Gói Gemini miễn phí (project KhaoSatAI): Flash Lite 15 lần/phút, 250.000 token/phút, **500 lần/ngày mỗi model**. Gemini 3.x Flash (không Lite) chỉ 20 lần/ngày và hay quá tải nên không dùng.
+- Mỗi model: quá tải (503), lỗi máy chủ (500/502/504), treo quá 60 giây hoặc mất kết nối → chờ 5, 10, 15, 20 giây rồi thử lại (`LLM_RETRY_WAITS`); lỗi lần thứ 5 liên tiếp → tạm bỏ model 15 phút (`LLM_DOWN_MINUTES`) và chuyển sang model sau. Hết hạn mức ngày → tạm bỏ tới khi được cấp lại, chuyển ngay. Trạng thái lưu ở bảng `kv` (`fail:*`, `down:*`), xem được ở trang Quản trị.
+- Khi chuyển model, trình duyệt gọi lại bước đang làm; dữ liệu được chia lại theo trần của model mới (Gemini 30.000 token/lần, Groq 8.000), các phần đã xong lấy lại từ bộ nhớ tạm.
+- Trước khi phân tích (file kết quả, khảo sát trên web, hộp thư) hệ thống kiểm tra hạn mức ngày của cả chuỗi và báo ngay nếu không đủ.
+- Gói Gemini miễn phí: Google có thể dùng nội dung gửi lên để cải thiện sản phẩm (đã ghi ở trang Quyền riêng tư). Dữ liệu nhân sự thật nên dùng gói trả phí.
+
+### Đọc file kết quả có dòng tên phần / tiêu đề bảng
+
+- Dòng 1 chỉ có vài ô chữ (vd. "A. CÂU HỎI GẠN LỌC" trong ô gộp, hoặc "KẾT QUẢ KHẢO SÁT 2026") và dòng ngay dưới có chữ ở gần đủ các cột → dòng dưới là tiêu đề (`parseTable` trong `public/assets/fileimport.js`). Tên phần chỉ thành nhóm câu hỏi khi các câu chấm điểm chia ra từ 2 phần trở lên.
+- Câu chọn có tiêu đề giống câu mở ("Điều gì…", "Lý do…") nhưng chỉ có vài đáp án ngắn lặp lại vẫn là câu chọn (code đếm chính xác, không gửi AI).
+
+### Trần token cho MỌI lần gọi AI
+
+- Mọi lần gọi AI (gợi ý câu hỏi, tạo khảo sát từ file, nhóm chủ đề câu mở, tóm tắt kết quả, phân tích file, so sánh, gợi ý nhãn, hộp thư) đều có trần phần AI viết ra và được kiểm tra trước khi gửi: phần gửi đi (ước lượng) + phần AI viết ra ≤ 95% trần của model đang dùng (Groq `LLM_TOKEN_CAP` 8.000, Gemini `GEMINI_TOKEN_CAP` 30.000). Không bao giờ gửi yêu cầu mà nhà cung cấp sẽ từ chối (lỗi 413).
 - Dữ liệu lớn không bị bỏ, chỉ xử lý thành nhiều lần gọi (`src/fit.js`):
-  - Ý kiến câu mở: chia lô theo độ dài ý kiến (tối đa 50 ý kiến/lô); lô bị cắt ngang thì chia đôi gọi lại; nhiều chủ đề thì gộp theo nhiều vòng.
+  - Ý kiến câu mở: thường cả câu hỏi trong 1 lần gọi (tối đa 120 ý kiến, vượt trần thì chia lô theo độ dài); lô bị cắt ngang thì chia đôi gọi lại; ý kiến AI chưa xếp vào chủ đề nào được gửi lại 1 lần (kèm tên chủ đề đã có); nhiều chủ đề thì gộp theo nhiều vòng.
   - Tóm tắt kết quả (khảo sát trên web và file tải lên): thử bản mô tả đầy đủ → bản gọn → bản rất gọn; vẫn không vừa thì AI nhận xét từng phần câu hỏi rồi viết nhận xét tổng từ các nhận xét đó. Con số vẫn do code tính và được đối chiếu như cũ.
   - Tạo khảo sát từ file Word/PDF dài: chia văn bản thành nhiều phần (cắt trước câu hỏi mới, không tách câu hỏi khỏi các lựa chọn), ghép câu hỏi và bỏ câu trùng.
 - Một bước gọi AI nhiều lần thì mỗi lần thường phải chờ ~1 phút (8.000 token/phút). Kết quả từng lần được lưu tạm 1 giờ (bảng `kv`, khóa `aic:`), nên khi trình duyệt chờ xong và gọi lại, các lần đã xong không bị gọi lại.

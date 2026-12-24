@@ -161,21 +161,49 @@
   }
 
   // Dong dau = tieu de (cau hoi), cac dong sau = moi dong mot nguoi tra loi
+  // Dong tieu de that: thuong la dong 1. Mot so file co dong ten phan / tieu de bang o tren (vd. "A. CÂU HỎI GẠN LỌC" trong o gop,
+  // chi vai o co chu) -> lay dong ben duoi lam tieu de. Dong tieu de: co chu o gan du cac cot, hau het khong phai so, it trung nhau.
+  const filled = (r) => r.filter(c => c !== "").length;
+  function headerLike(r, width) {
+    const v = r.filter(c => c !== "").map(String);
+    if (v.length < Math.max(2, 0.6 * width)) return false;
+    return v.filter(x => !isNum(x)).length >= 0.9 * v.length && new Set(v.map(nrm)).size >= 0.9 * v.length;
+  }
+  function findHeader(rows, width) {
+    for (let h = 1; h < Math.min(4, rows.length - 1); h++) {
+      const fh = filled(rows[h]);
+      if (!headerLike(rows[h], width)) continue;
+      // moi dong phia tren phai "thua" (it hon mot nua so o cua dong tieu de) va chi co chu, khong co so lieu
+      if (rows.slice(0, h).every(r => filled(r) <= 0.5 * fh && r.every(c => c === "" || !isNum(c)))) return h;
+      return 0;
+    }
+    return 0;
+  }
+
   function parseTable(aoa) {
-    const rows = (aoa || []).map(r => (Array.isArray(r) ? r : []).map(cell));
+    let rows = (aoa || []).map(r => (Array.isArray(r) ? r : []).map(cell));
     while (rows.length && rows[0].every(c => c === "")) rows.shift();
     if (rows.length < 2) throw new Error("File cần có dòng tiêu đề (các câu hỏi) ở dòng đầu và ít nhất 1 dòng trả lời bên dưới.");
     let width = 0;
     for (const r of rows) if (r.length > width) width = r.length;
     const pad = (r) => Array.from({ length: width }, (_, j) => (r[j] === undefined ? "" : r[j]));
-    const head = pad(rows[0]), data = rows.slice(1).map(pad).filter(r => r.some(c => c !== ""));
+    rows = rows.map(pad);
+    const h = filled(rows[0]) <= 0.5 * width ? findHeader(rows, width) : 0;
+    // Ten phan (dong ngay tren dong tieu de, o gop -> chi o dau co chu): keo sang phai cho cac cot thuoc phan do
+    let sect = null;
+    if (h > 0 && filled(rows[h - 1]) > 0) {
+      let cur = ""; sect = rows[h - 1].map(c => (c !== "" ? (cur = String(c).trim()) : cur));
+    }
+    const head = rows[h], data = rows.slice(h + 1).filter(r => r.some(c => c !== ""));
     if (!data.length) throw new Error("Không thấy dòng trả lời nào bên dưới dòng tiêu đề.");
-    const keep = head.map((h, j) => h !== "" || data.some(r => r[j] !== ""));
-    const headers = head.map((h, j) => (h === "" ? `Cột ${j + 1}` : String(h))).filter((_, j) => keep[j]);
+    const keep = head.map((x, j) => x !== "" || data.some(r => r[j] !== ""));
+    const headers = head.map((x, j) => (x === "" ? `Cột ${j + 1}` : String(x))).filter((_, j) => keep[j]);
     const out = data.map(r => r.filter((_, j) => keep[j]));
     if (headers.length > LIMITS.cols) throw new Error(`File có ${headers.length} cột, tối đa ${LIMITS.cols} cột.`);
     if (out.length > LIMITS.rows) throw new Error(`File có ${out.length} dòng trả lời, tối đa ${LIMITS.rows} dòng.`);
-    return { headers, rows: out };
+    const t = { headers, rows: out };
+    if (h > 0) { t.headerRow = h + 1; if (sect) t.sections = sect.filter((_, j) => keep[j]); }
+    return t;
   }
 
   // ------------------------------------------------------------- nhan dien cot ----
@@ -303,7 +331,9 @@
     if (parts.filter(p => p.length > 1).length / n >= 0.15 && tokSet.size >= 2 && tokSet.size <= 30
       && tok.length / tokSet.size >= 2 && set.size > tokSet.size) return set_("multi", "Nhiều lựa chọn trong một ô");
     const avgLen = strs.reduce((s, x) => s + x.length, 0) / n;
-    if (OPEN_RE.test(nrm(header)) && set.size >= 3 && avgLen >= 8) return set_("text", "Câu trả lời tự do (tiêu đề dạng câu hỏi mở)");
+    // Tieu de giong cau mo ("Điều gì…", "Lý do…") nhung chi co vai dap an ngan lap lai nhieu lan -> van la cau chon (vd. "Hiếm khi / Thường xuyên")
+    const fewRepeated = set.size <= 12 && n / set.size >= 5 && avgLen <= 40;
+    if (OPEN_RE.test(nrm(header)) && set.size >= 3 && avgLen >= 8 && !fewRepeated) return set_("text", "Câu trả lời tự do (tiêu đề dạng câu hỏi mở)");
     if (set.size <= 25 && set.size <= Math.max(3, n * 0.5) && avgLen <= 80) return set_("choice", "Chọn một đáp án");
     return set_("text", "Câu trả lời tự do");
   }
@@ -355,6 +385,13 @@
       const m = re.exec(c.header);
       if (m && m[1].trim() && cnt.get(m[1].trim()) >= 2) { c.group = stripNum(m[1].trim()); c.label = stripNum(m[2].trim()); }
       else c.label = stripNum(c.header);
+    }
+    // Ten phan o dong tren tieu de: chi dung lam nhom cau hoi khi cac cau cham diem chia ra tu 2 phan tro len
+    // (vd. "Phần A – Lương", "Phần B – Quản lý"). Neu ca thang do nam chung mot phan (vd. "B. CÂU HỎI THANG ĐO")
+    // thi nhom do trung voi diem chung va lam mat so sanh theo tung cau -> bo qua.
+    if (table.sections) {
+      const scoredSec = new Set(cols.filter(c => (c.kind === "likert" || c.kind === "numeric") && table.sections[c.idx]).map(c => table.sections[c.idx]));
+      if (scoredSec.size >= 2) for (const c of cols) if (!c.group && table.sections[c.idx]) c.group = stripNum(table.sections[c.idx]);
     }
     // Cot trung tieu de: trung ca du lieu -> bo cot sau; chi trung tieu de -> danh dau "(lan 2)" de khong lan
     const seen = new Map();

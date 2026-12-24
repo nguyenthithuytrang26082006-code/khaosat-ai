@@ -36,7 +36,11 @@ async function aiStep(path, body, onStatus) {
     const r = await api(path, body);
     if (!r.wait) return { r, waited };
     if (r.wait > 300 || waited + r.wait > 1800) throw new Error(`${r.label}: phải chờ giới hạn quá lâu, hãy thử lại sau ít phút.`);
-    for (let left = r.wait; left > 0; left--) { onStatus?.(`Đang chờ giới hạn tốc độ của ${r.label}… còn ${left} giây (dữ liệu lớn nên AI xử lý theo từng phần)`); await sleep(1000); }
+    // reason: AI qua tai / dang chuyen sang model du phong; khong co -> cho gioi han toc do
+    for (let left = r.wait; left > 0; left--) {
+      onStatus?.(r.reason ? `${r.reason}… còn ${left} giây` : `Đang chờ giới hạn tốc độ của ${r.label}… còn ${left} giây (dữ liệu lớn nên AI xử lý theo từng phần)`);
+      await sleep(1000);
+    }
     waited += r.wait;
   }
 }

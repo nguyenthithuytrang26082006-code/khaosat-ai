@@ -1,7 +1,8 @@
 // Kiem thu cac ham giu moi lan goi AI trong tran token (chia phan, thu gon) va lam sach thong bao loi
 import assert from "node:assert/strict";
 import { splitText, packParts, spreadCols } from "../src/fit.js";
-import { packBatches, describeStatsParts } from "../src/survey.js";
+import { packBatches, describeStatsParts, unionByName } from "../src/survey.js";
+import "../public/assets/fileimport.js";
 import { describeFileParts, describeFileStats, sanitizeFileStats } from "../src/fileanalysis.js";
 import { cleanDetail } from "../src/llm.js";
 
@@ -25,9 +26,9 @@ assert.ok(longParts.every(p => p.length <= 300));
 ok("splitText: phần nào cũng vừa trần, giữ tên file, cắt trước câu hỏi mới, không mất dòng");
 
 assert.deepEqual(packBatches([10, 10, 10, 500, 10], 40), [[0, 3], [3, 1], [4, 1]], "ý kiến quá dài đứng một mình");
-assert.deepEqual(packBatches(Array(120).fill(5), 1e9).map(b => b[1]), [50, 50, 20], "tối đa 50 ý kiến một lô");
+assert.deepEqual(packBatches(Array(300).fill(5), 1e9).map(b => b[1]), [120, 120, 60], "tối đa 120 ý kiến một lô (thường cả câu hỏi trong 1 lần gọi)");
 assert.deepEqual(packParts(["aaaa", "bbbb", "cc"], 10), [["aaaa", "bbbb"], ["cc"]]);
-ok("packBatches/packParts: chia lô theo độ dài, tối đa 50 ý kiến");
+ok("packBatches/packParts: chia lô theo độ dài, tối đa 120 ý kiến");
 
 // spreadCols: chi giu cot chenh lech ro nhat, gia tri lay nguyen tu du lieu
 const cols = [{ id: "a" }, { id: "b" }, { id: "c" }];
@@ -55,4 +56,45 @@ const raw = "Request too large for model `openai/gpt-oss-120b` in organization `
 const c = cleanDetail(raw);
 assert.ok(!/org_|on_demand|Upgrade|console\.groq/.test(c) && /Limit 8000, Requested 8852/.test(c), c);
 ok("cleanDetail: bỏ mã tổ chức, gói dịch vụ, quảng cáo nâng cấp khỏi thông báo lỗi");
+const g = cleanDetail("You exceeded your current quota, please check your plan. Please set up billing to upgrade to the paid tier at https://aistudio.google.com/billing.");
+assert.ok(g.includes("upgrade to the paid tier at https://aistudio.google.com/billing"), "không cắt nhầm lỗi của Google: " + g);
+ok("cleanDetail: giữ nguyên thông báo lỗi của Google (chỉ bỏ quảng cáo của Groq)");
+
+// unionByName: chu de trung ten (khac hoa thuong / dau cau) -> hop y kien
+const u = unionByName([{ name: "Lương thấp", description: "", sentiment: "tieu_cuc", ids: [0, 2] }, { name: "lương thấp.", description: "Lương thấp hơn thị trường", sentiment: "tieu_cuc", ids: [2, 5] },
+  { name: "Đồng nghiệp", description: "Tốt", sentiment: "tich_cuc", ids: [1] }]);
+assert.deepEqual(u.map(t => [t.name, t.ids]), [["Lương thấp", [0, 2, 5]], ["Đồng nghiệp", [1]]]);
+assert.equal(u[0].description, "Lương thấp hơn thị trường");
+ok("unionByName: gộp chủ đề trùng tên khi gửi lại ý kiến bị bỏ sót");
+
+// Doc tieu de: dong ten phan (o gop, vai o co chu) o tren -> lay dong cau hoi ben duoi; file thuong khong doi
+const FI = globalThis.FileImport;
+const banner = ["", "", "A. GẠN LỌC", "", "B. THANG ĐO", "", ""];
+const head = ["Dấu thời gian", "Mã nhân viên", "Bạn làm ở FPT?", "Phòng ban", "Tôi hài lòng với lương", "Tôi được ghi nhận", "Góp ý thêm"];
+const body = Array.from({ length: 12 }, (_, i) => [`2026-01-0${(i % 9) + 1}`, `NV0${10 + i}`, "Có", i % 2 ? "Kỹ thuật" : "Kinh doanh", 1 + (i % 5), 1 + ((i + 2) % 5), `Ý kiến số ${i} về công việc`]);
+const t1 = FI.parseTable([banner, head, ...body]);
+assert.equal(t1.headerRow, 2); assert.deepEqual(t1.headers, head); assert.equal(t1.rows.length, 12, "không tính dòng câu hỏi là người trả lời");
+const c1 = FI.infer(t1);
+assert.equal(c1[1].kind, "skip", "Mã nhân viên bị loại"); assert.equal(c1[0].kind, "skip", "Dấu thời gian bị loại");
+assert.ok(c1.every(c => !c.group), "cả thang đo nằm chung 1 phần -> không dùng tên phần làm nhóm");
+// 2 phan cham diem khac nhau -> dung lam nhom cau hoi
+const banner2 = ["", "", "", "", "Phần A – Lương", "Phần B – Ghi nhận", ""];
+const c2 = FI.infer(FI.parseTable([banner2, head, ...body]));
+assert.deepEqual([c2[4].group, c2[5].group], ["Phần A – Lương", "Phần B – Ghi nhận"]);
+// dong tieu de bang (1 o) o tren -> van tim ra tieu de
+const t3 = FI.parseTable([["KẾT QUẢ KHẢO SÁT 2026"], head, ...body]);
+assert.equal(t3.headerRow, 2); assert.equal(t3.rows.length, 12);
+// file binh thuong (dong 1 la tieu de) khong doi; file dong 1 thua nhung dong 2 la so lieu -> khong doan bua
+const t4 = FI.parseTable([head, ...body]);
+assert.ok(!t4.headerRow && t4.rows.length === 12);
+const t5 = FI.parseTable([["Câu 1", "", "", "", "", "", ""], ...body]);
+assert.ok(!t5.headerRow && t5.headers[0] === "Câu 1", "dòng 2 có số liệu -> không phải tiêu đề");
+ok("đọc tiêu đề: bỏ dòng tên phần / tiêu đề bảng ở trên, loại mã nhân viên, tên phần chỉ thành nhóm khi chia ≥2 phần chấm điểm; file thường không đổi");
+
+// Cau chon co tieu de giong cau mo ("Điều gì…") nhung chi vai dap an lap lai -> van la cau chon
+const opts = ["Văn hóa tổ chức", "Sự ghi nhận", "Công việc có ý nghĩa"];
+const t6 = FI.parseTable([["Điều gì khiến bạn gắn kết nhất?", "Góp ý thêm cho công ty"], ...Array.from({ length: 30 }, (_, i) => [opts[i % 3], `Ý kiến riêng số ${i}: mong công ty cải thiện chế độ`])]);
+const c6 = FI.infer(t6);
+assert.deepEqual(c6.map(c => c.kind), ["choice", "text"]);
+ok("câu chọn có tiêu đề giống câu mở (vài đáp án lặp lại) vẫn là câu chọn; câu mở thật vẫn là câu mở");
 console.log("Kiểm thử chia phần vừa trần token đều đạt.");
