@@ -90,6 +90,10 @@ export function validateQuestions(input) {
       item.label_by = q.label_by === "ai" ? "ai" : "owner";
       if (q.reverse && REVERSIBLE.includes(type) && q.metric !== "demo" && q.metric !== "none") item.reverse = true; // cau dao chieu (phat bieu tieu cuc)
     }
+    // tieu chi con cua chu de (AI hoac nguoi dung xep o trang So sanh; ma kiem tra theo chu de luc tinh diem)
+    if (NUMERIC_TYPES.includes(type) && typeof q.crit === "string" && /^[a-z_]{2,30}$/.test(q.crit)) {
+      item.crit = q.crit; item.crit_by = q.crit_by === "nguoi" ? "nguoi" : "ai";
+    }
     return item;
   });
 }

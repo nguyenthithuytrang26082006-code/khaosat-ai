@@ -208,7 +208,9 @@
 
   // ------------------------------------------------------------- nhan dien cot ----
   const LIK = {
+    // thang tan suat: Chua tung / Chua bao gio (1) - Hiem khi (2) - Thinh thoang (3) - Thuong xuyen (4) - Rat thuong xuyen / Luon luon (5)
     1: ["hoan toan khong dong y", "rat khong dong y", "hoan toan khong hai long", "rat khong hai long", "khong bao gio", "rat khong quan trong", "rat khong thuong xuyen",
+      "chua tung", "chua bao gio", "chua lan nao", "khong lan nao",
       "strongly disagree", "very dissatisfied", "never", "rat thap", "rat te", "rat kem", "rat yeu", "rat khong tot"],
     2: ["khong dong y", "khong hai long", "hiem khi", "khong quan trong", "it quan trong", "disagree", "dissatisfied", "rarely", "thap", "te", "kem", "yeu", "khong tot", "it khi"],
     3: ["phan van", "trung lap", "binh thuong", "khong y kien", "khong co y kien", "thinh thoang", "neutral", "sometimes", "trung binh", "tam duoc", "tam on", "khong chac", "tuong doi"],

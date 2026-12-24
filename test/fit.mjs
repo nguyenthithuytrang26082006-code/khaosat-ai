@@ -5,6 +5,7 @@ import { packBatches, describeStatsParts, unionByName } from "../src/survey.js";
 import "../public/assets/fileimport.js";
 import { describeFileParts, describeFileStats, sanitizeFileStats } from "../src/fileanalysis.js";
 import { cleanDetail, toGeminiSchema } from "../src/llm.js";
+import { validateQuestions } from "../src/questions.js";
 
 const ok = (m) => console.log("  ✓", m);
 console.log("== Chia phần vừa trần token");
@@ -102,4 +103,15 @@ const gsch = toGeminiSchema({ type: "object", additionalProperties: false, requi
 assert.deepEqual(gsch, { type: "OBJECT", required: ["type", "changes"],
   properties: { type: { type: "STRING", enum: ["a", "b"] }, changes: { type: "ARRAY", items: { type: "OBJECT", required: ["text"], properties: { text: { type: "STRING" } } } } } });
 ok("khuôn JSON gửi Gemini: bỏ additionalProperties ở mọi cấp, kiểu viết hoa, giữ nguyên tên trường (kể cả trường tên \"type\") và giá trị enum");
+// Thang tan suat (HR-SAT): "Chưa từng" ~25% cau tra loi -> truoc day duoi nguong 80% nen bi doc la cau chon (nam khac lai doc la thang 4 muc)
+const FREQ = ["Chưa từng", "Hiếm khi", "Thỉnh thoảng", "Thường xuyên", "Rất thường xuyên"];
+const t7 = FI.parseTable([["Bạn gặp tình trạng phải làm lại việc ở mức nào?"], ...Array.from({ length: 100 }, (_, i) => [FREQ[i < 26 ? 0 : 1 + (i % 4)]])]);
+const c7 = FI.infer(t7)[0];
+assert.equal(c7.kind, "likert"); assert.equal(c7.likert.scores.size, 5, "đủ 5 mức");
+assert.deepEqual(FREQ.map(f => c7.likert.scores.get(f)), [1, 2, 3, 4, 5]);
+ok("thang tần suất Chưa từng → Rất thường xuyên: luôn nhận là thang 5 mức (trước đây lúc là câu chọn, lúc chỉ 4 mức)");
+const vq = validateQuestions([{ id: "q1", question: "Không gian làm việc", type: "rating", crit: "khong_gian", crit_by: "ai" },
+  { id: "q2", question: "Góp ý", type: "open_text", crit: "khong_gian" }, { id: "q3", question: "Thiết bị", type: "scale", crit: "Bad Key!", crit_by: "nguoi" }]);
+assert.deepEqual(vq.map(q => [q.crit, q.crit_by]), [["khong_gian", "ai"], [undefined, undefined], [undefined, undefined]]);
+ok("lưu bản nháp giữ tiêu chí con của câu cho điểm (bỏ ở câu mở, bỏ mã sai)");
 console.log("Kiểm thử chia phần vừa trần token đều đạt.");
