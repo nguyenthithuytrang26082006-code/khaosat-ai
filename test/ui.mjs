@@ -50,6 +50,7 @@ globalThis.fetch = async (url, init = {}) => {
       { question: "Bạn học năm mấy?", type: "single_choice", options: ["Năm 1", "Năm 2"], scale_min_label: "", scale_max_label: "" },
       { question: "Chấm điểm chất lượng", type: "rating", options: [], scale_min_label: "", scale_max_label: "" }] }
     : p.themes ? { themes: [{ name: "Giá cả", description: "Giá cao", sentiment: "tieu_cuc", ids: [0] }] }
+    : p.assign ? { assign: [...prompt.matchAll(/^\[(\d+)\] /gm)].map(([, i]) => ({ i: +i, crit: p.assign.items.properties.crit.enum[0] })) }
     : { retention_risk: { level: "trung_binh", reason: "Một số người chưa chắc gắn bó", evidence: ["q1"] }, quick_actions: [],
         summary: "Tóm tắt kiểm thử.", limitations: "", highlights: [{ text: "Giá cao", evidence: ["C1"] }], issues: [], positives: [], notable: [], recommendations: [] };
   return Response.json({ choices: [{ message: { content: JSON.stringify(out) } }], usage: { total_tokens: 500 } });
@@ -784,6 +785,34 @@ assert.match(alice.text("#cpHidden"), /Điểm gắn kết/);
 assert.ok(!cpRows.slice(1, -1).some(r => /Điểm gắn kết|Tỷ lệ phản hồi/.test(r.textContent)), "chỉ số trống không hiện thành dòng");
 assert.match(alice.text("#tBody"), /Kỳ 2025.*Kỳ 2026/, "kỳ lấy từ năm trong tên");
 assert.ok(alice.$("#lineScore .lnc svg") && !alice.$("#lineRate").textContent.trim(), "nhóm tỷ lệ không có dữ liệu thì ẩn cả nhóm");
+// Tieu chi con: chua xep -> nut AI; bam -> dong tieu chi "↳ Giờ làm & làm thêm giờ" (2 cau) + bieu do tieu chi
+assert.match(alice.text("#critBox"), /Tiêu chí con của chủ đề: Giờ làm & làm thêm giờ · Tôn trọng thời gian cá nhân/);
+assert.match(alice.text("#critBox"), /2 câu cho điểm .* chưa được xếp vào tiêu chí con/);
+alice.click("#btnCrit");
+await alice.waitFor(() => alice.$("#tBody .cp-crit"), "dòng tiêu chí con sau khi AI xếp câu");
+assert.match(alice.text("#tBody .cp-crit"), /↳ Giờ làm & làm thêm giờ\s*2 câu/);
+assert.ok(alice.$("#lineCrit .lnc svg"), "biểu đồ theo tiêu chí con");
+assert.match(alice.text("#critBox"), /Đã xếp 2\/2 câu \(2 câu do AI xếp\)/);
+// Xem / sua: doi cau "hài lòng với thời gian" sang "Nghỉ ngơi & nghỉ phép" -> 2 dong tieu chi, moi dong 1 cau
+alice.click("#btnCritEdit");
+const sels = [...alice.d.querySelectorAll("#critEdit select[data-crit]")];
+assert.equal(sels.length, 2, "liệt kê câu có ở mọi khảo sát");
+const selH = sels.find(x => /hài lòng/.test(x.closest("tr").textContent));
+selH.value = "nghi_ngoi"; selH.dispatchEvent(new alice.w.Event("change", { bubbles: true }));
+alice.click("#critSave");
+await alice.waitFor(() => alice.d.querySelectorAll("#tBody .cp-crit").length === 2, "lưu cách xếp → 2 tiêu chí");
+assert.deepEqual([...alice.d.querySelectorAll("#tBody .cp-crit")].map(r => r.textContent.replace(/\s+/g, " ").match(/↳ ([^0-9]+?)\s*1 câu/)?.[1].trim()), ["Giờ làm & làm thêm giờ", "Nghỉ ngơi & nghỉ phép"]);
+assert.match(alice.text("#critBox"), /1 câu bạn đã sửa/);
+// Sua ky / so nguoi duoc moi cua khao sat da dang: nut ✎ duoi ten khao sat
+alice.click('#tBody [data-info="0"]');
+assert.equal(alice.$("#infoDlg").open, true); assert.equal(alice.$("#iPeriod").value, "2025", "điền sẵn kỳ hiện tại");
+alice.type("#iInvited", "8");
+alice.click("#iSave");
+await alice.waitFor(() => /Tỷ lệ phản hồi/.test(alice.text("#tBody").replace(/Không hiển thị.*$/, "")), "có số người mời → hiện tỷ lệ phản hồi");
+assert.match(alice.text("#tBody"), /mời 8/); assert.equal(alice.$("#infoDlg").open, false);
+alice.click('#tBody [data-info="1"]'); alice.type("#iPeriod", "13/2026"); alice.click("#iSave");
+await alice.waitFor(() => alice.text("#iErr"), "kỳ sai → báo lỗi trong hộp thoại");
+assert.match(alice.text("#iErr"), /Kỳ khảo sát phải có dạng/); alice.click("#iCancel");
 const pickItems = [...alice.d.querySelectorAll("#qPick .pk-it")];
 assert.equal(pickItems.length, 3, "3 câu cho điểm (ghép câu giống nội dung dù khác vị trí, dấu câu)");
 assert.equal(alice.d.querySelectorAll("#qChart .lc-key").length, 2, "mặc định: các câu có ở cả 2 khảo sát");
@@ -804,7 +833,7 @@ assert.match(alice.text("#qChart .lc-tip"), /\(C\d\)/, "tooltip có mã câu"); 
 alice.click("#qPick .pk-clear");
 assert.match(alice.text("#qChart"), /Chọn ít nhất một câu hỏi/);
 assert.ok(!alice.text("#result").includes("undefined") && !alice.text("#result").includes("NaN"));
-ok("so sánh khảo sát: chỉ số chính của chủ đề ở dòng đầu, ẩn chỉ số trống (ghi lý do), kỳ theo năm trong tên; biểu đồ đường theo từng câu hỏi (ghép đúng nội dung, chọn/tìm câu, câu thiếu được báo rõ, tooltip có mã câu)");
+ok("so sánh khảo sát: chỉ số chính của chủ đề ở dòng đầu, ẩn chỉ số trống (ghi lý do), kỳ theo năm trong tên; AI xếp câu vào tiêu chí con + sửa tay; sửa kỳ / số người mời bằng nút ✎; biểu đồ đường theo từng câu hỏi (ghép đúng nội dung, chọn/tìm câu, câu thiếu được báo rõ, tooltip có mã câu)");
 
 const errs = [alice, bob, admin, guest, dung, hrB].flatMap(b => b.errors);
 assert.deepEqual(errs, [], "không có lỗi JavaScript trên trang");

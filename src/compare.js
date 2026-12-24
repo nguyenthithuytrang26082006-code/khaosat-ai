@@ -5,6 +5,7 @@ import { TOPICS, TOPIC_INFO, METRICS, NUMERIC_TYPES, periodFromTitle, periodLabe
 import { MIN_GROUP } from "./survey.js";
 import { surveyMetrics, score5 } from "./metrics.js";
 import { llmJson } from "./llm.js";
+import { critList, critChoices, suggestCriteria, CRIT_CHUNG, CRIT_KHAC } from "./criteria.js";
 
 export const MAX_COMPARE = 6;
 const TOTAL_CAP = 8000;
@@ -21,6 +22,7 @@ const EMPTY_WHY = {
   sat: "không có câu hỏi về mức hài lòng (hoặc chưa gắn nhãn chỉ số)", eng: "không có câu hỏi về gắn kết (hoặc chưa gắn nhãn chỉ số)",
   turnover: "không có câu hỏi về ý định nghỉ việc (hoặc chưa gắn nhãn chỉ số)", rate: "chưa nhập “Số người được mời”",
   topic: "các khảo sát không có câu cho điểm nào giống nhau",
+  crit: "chưa có câu nào (có ở mọi khảo sát) thuộc tiêu chí này",
 };
 const DEFS = [
   { key: "topic", label: "Điểm chung của chủ đề", unit: "/5", better: 1, eps: 0.05, get: r => r.topic_index ?? null, needs: null },
@@ -64,7 +66,8 @@ function change(a, b, def) {
   return { delta, dir, good: dir === "flat" || def.key === "n" ? null : (delta > 0) === (def.better > 0) };
 }
 
-export async function buildCompare(db, user, idsRaw) {
+// Nap cac khao sat duoc chon (kiem tra so luong, quyen, ban nhap, cung chu de), xep theo ky khao sat
+async function loadSelected(db, user, idsRaw) {
   const ids = [...new Set(String(idsRaw || "").split(",").map(x => x.trim()).filter(Boolean))];
   if (ids.length < 2) throw new HttpError(400, "Hãy chọn ít nhất 2 khảo sát để so sánh.");
   if (ids.length > MAX_COMPARE) throw new HttpError(400, `Chỉ so sánh tối đa ${MAX_COMPARE} khảo sát một lần.`);
@@ -83,7 +86,24 @@ export async function buildCompare(db, user, idsRaw) {
     const period = s.period || periodFromTitle(s.title);
     return { ...s, questions: JSON.parse(s.questions), period, period_src: s.period ? "nhap" : period ? "ten" : null, sortAt: periodTs(period) ?? (s.published_at || s.created) };
   }).sort((a, b) => a.sortAt - b.sortAt || (a.published_at || a.created) - (b.published_at || b.created) || a.rid - b.rid);
+  return { topic, sv };
+}
 
+// Tieu chi con cua tung cau (theo noi dung cau): lay tu cac khao sat, khao sat moi nhat uu tien; xep khac nhau giua cac ky -> bao
+function critMap(sv, topic) {
+  const valid = new Set((critChoices(topic) || []).map(c => c.key));
+  const map = {}, conflicts = new Set();
+  for (const s of sv) for (const q of s.questions) {
+    if (!NUMERIC_TYPES.includes(q.type) || !valid.has(q.crit)) continue;
+    const k = questionKey(q);
+    if (map[k] && map[k].crit !== q.crit) conflicts.add(k);
+    map[k] = { crit: q.crit, by: q.crit_by === "nguoi" ? "nguoi" : "ai" };
+  }
+  return { map, conflicts, valid };
+}
+
+export async function buildCompare(db, user, idsRaw) {
+  const { topic, sv } = await loadSelected(db, user, idsRaw);
   const per = Math.floor(TOTAL_CAP / sv.length);
   let truncated = false;
   const rows = [];
@@ -102,7 +122,17 @@ export async function buildCompare(db, user, idsRaw) {
   // Chi so chinh cua chu de: chi tinh cac cau cho diem co o MOI khao sat (dung cung bo cau -> so sanh truc tiep duoc)
   const scored = sv.map(s => Object.keys(s.qscores).filter(k => s.qscores[k].v !== null));
   const allKeys = new Set(scored.flat()), common = [...allKeys].filter(k => scored.every(l => l.includes(k)));
-  rows.forEach((r, i) => { r.topic_index = common.length ? r2(avg(common.map(k => sv[i].qscores[k].v))) : null; });
+  const { map: crit, conflicts } = critMap(sv, topic), list = critList(topic);
+  const excluded = common.filter(k => crit[k]?.crit === CRIT_KHAC), topicKeys = common.filter(k => crit[k]?.crit !== CRIT_KHAC);
+  const meanOf = (i, keys) => (keys.length ? r2(avg(keys.map(k => sv[i].qscores[k].v))) : null);
+  rows.forEach((r, i) => { r.topic_index = meanOf(i, topicKeys); });
+  // Tieu chi con: chi hien khi da xep it nhat 1 cau chung (chua xep -> trang so sanh hien nut "AI xep cau vao tieu chi")
+  const labeled = common.filter(k => crit[k]).length;
+  const critDefs = list && labeled ? [...list, { key: CRIT_CHUNG, label: "Đánh giá chung" }].map(c => {
+    const keys = common.filter(k => crit[k]?.crit === c.key);
+    rows.forEach((r, i) => { (r.crit ||= {})[c.key] = meanOf(i, keys); });
+    return { key: `crit:${c.key}`, label: c.label, unit: "/5", better: 1, eps: 0.05, get: r => r.crit?.[c.key] ?? null, needs: null, group: "crit", nkeys: keys.length };
+  }) : [];
 
   const warnings = [];
   const noPeriod = rows.filter(r => !r.period);
@@ -110,7 +140,7 @@ export async function buildCompare(db, user, idsRaw) {
     warnings.push(`${noPeriod.map(r => r.code || r.title).join(", ")} chưa có kỳ khảo sát (không nhập kỳ, tên không ghi năm) nên được xếp theo lúc đăng/lưu; thứ tự các kỳ có thể chưa đúng.`);
   if (rows.some(r => r.n < MIN_GROUP)) warnings.push(`Có khảo sát dưới ${MIN_GROUP} người trả lời: chênh lệch có thể chỉ do ngẫu nhiên, không đủ cơ sở kết luận.`);
   if (truncated) warnings.push(`Dữ liệu rất lớn nên chỉ tính ${per} phản hồi đầu tiên của mỗi khảo sát.`);
-  const metrics = DEFS.map(def => {
+  const metrics = [DEFS[0], ...critDefs, ...DEFS.slice(1)].map(def => {
     const values = rows.map(r => ({ id: r.id, code: r.code, v: def.get(r) }));
     const present = values.filter(x => x.v !== null);
     const w = [];
@@ -123,14 +153,16 @@ export async function buildCompare(db, user, idsRaw) {
     if (def.key === "rate" && present.length < rows.length) w.push("Hãy nhập “Số người được mời” cho mọi khảo sát để so sánh tỷ lệ phản hồi.");
     if (def.key === "topic" && present.length && allKeys.size > common.length)
       w.push(`Chỉ tính ${common.length} câu cho điểm có ở mọi khảo sát; ${allKeys.size - common.length} câu chỉ có ở một số khảo sát không được tính.`);
+    if (def.key === "topic" && excluded.length) w.push(`${excluded.length} câu được xếp “Không thuộc tiêu chí nào” không được tính vào điểm chung.`);
     const steps = [];
     for (let i = 1; i < values.length; i++) { const c = change(values[i - 1].v, values[i].v, def); steps.push(c ? { from: values[i - 1].code, to: values[i].code, ...c } : null); }
     const first = present[0], last = present[present.length - 1];
     const overall = present.length >= 2 ? { from: first.code, to: last.code, ...change(first.v, last.v, def) } : null;
     const label = def.key === "topic" ? (TOPIC_MAIN[topic] || def.label) : def.label;
-    const hint = def.key === "topic" && common.length ? `Trung bình ${common.length} câu cho điểm có ở cả ${rows.length} khảo sát (câu đảo chiều đã đảo điểm)` : null;
-    return { key: def.key, label, hint, unit: def.unit, higher_better: def.better > 0, values, steps, overall, comparable, warnings: w,
-      empty: !present.length, empty_why: !present.length ? EMPTY_WHY[def.key] || null : null };
+    const hint = def.key === "topic" && topicKeys.length ? `Trung bình ${topicKeys.length} câu cho điểm có ở cả ${rows.length} khảo sát (câu đảo chiều đã đảo điểm)`
+      : def.group === "crit" && def.nkeys ? `${def.nkeys} câu` : null;
+    return { key: def.key, label, hint, unit: def.unit, higher_better: def.better > 0, values, steps, overall, comparable, warnings: w, group: def.group || null,
+      empty: !present.length, empty_why: !present.length ? EMPTY_WHY[def.group || def.key] || null : null };
   });
   // Tung cau hoi (theo thu tu xuat hien), moi khao sat mot gia tri; null = khao sat do khong co cau tuong duong
   const qkeys = [];
@@ -143,10 +175,56 @@ export async function buildCompare(db, user, idsRaw) {
     });
     const present = values.filter(Boolean).length;
     return { key: k, label: first.label, type: first.type, type_label: TYPE_LABEL[first.type] || first.type, present,
+      crit: crit[k]?.crit || null, crit_by: crit[k]?.by || null,
       missing: sv.filter(s => !s.qscores[k]).map(s => s.code || s.title), values };
   });
-  return { topic, topic_label: TOPICS[topic], field_label: TOPIC_INFO[topic]?.field_label || "", min_group: MIN_GROUP, warnings, truncated,
+  if (conflicts.size) warnings.push(`${conflicts.size} câu được xếp vào tiêu chí con khác nhau giữa các kỳ; đang dùng cách xếp của kỳ gần nhất. Hãy kiểm tra ở “Xem / sửa câu thuộc từng tiêu chí”.`);
+  const criteria = { available: !!list, choices: (critChoices(topic) || []).map(({ key, label }) => ({ key, label })), total: common.length, labeled,
+    ai: common.filter(k => crit[k]?.by === "ai").length, manual: common.filter(k => crit[k]?.by === "nguoi").length };
+  return { topic, topic_label: TOPICS[topic], field_label: TOPIC_INFO[topic]?.field_label || "", min_group: MIN_GROUP, warnings, truncated, criteria,
     surveys: rows.map(({ sig, ...r }) => r), metrics, questions };
+}
+
+// Xep cau cho diem vao tieu chi con cho TAT CA khao sat dang so sanh (cau cung noi dung -> cung tieu chi, nhat quan giua cac ky).
+//  labels = { questionKey: maTieuChi } -> nguoi dung sua (crit_by "nguoi"); khong co -> AI xep cac cau chua co tieu chi.
+//  AI khong de len cach xep nguoi dung da sua; cau da co tieu chi o mot ky thi cac ky khac dung lai, khong hoi AI.
+export async function setCriteria(ctx, llm, user, idsRaw, labels) {
+  const { topic, sv } = await loadSelected(ctx.db, user, idsRaw);
+  if (!critList(topic)) throw new HttpError(400, "Chủ đề này chưa có bộ tiêu chí con.");
+  const { map, valid } = critMap(sv, topic);
+  const assign = {};
+  let by = "nguoi", asked = 0;
+  if (labels && typeof labels === "object") {
+    for (const [k, c] of Object.entries(labels)) if (valid.has(c)) assign[k] = c;
+    if (!Object.keys(assign).length) throw new HttpError(400, "Không có tiêu chí hợp lệ để lưu.");
+  } else {
+    by = "ai";
+    const need = new Map();
+    for (const s of sv) for (const q of s.questions) {
+      if (!NUMERIC_TYPES.includes(q.type)) continue;
+      const k = questionKey(q);
+      if (!map[k] && !need.has(k)) need.set(k, q.question);
+    }
+    asked = need.size;
+    const ai = need.size ? await suggestCriteria(ctx, llm, topic, [...need].map(([key, question]) => ({ key, question }))) : {};
+    for (const [k, v] of Object.entries(map)) assign[k] = v.crit;
+    Object.assign(assign, ai);
+  }
+  let changed = 0;
+  for (const s of sv) {
+    let dirty = false;
+    for (const q of s.questions) {
+      if (!NUMERIC_TYPES.includes(q.type)) continue;
+      const k = questionKey(q), c = assign[k];
+      if (!c) continue;
+      if (by === "ai" && valid.has(q.crit)) continue;            // AI chi dien cau chua co tieu chi
+      const qb = by === "ai" ? (map[k]?.by || "ai") : "nguoi";
+      if (q.crit === c && q.crit_by === qb) continue;
+      q.crit = c; q.crit_by = qb; dirty = true; changed++;
+    }
+    if (dirty) await ctx.db.prepare("UPDATE surveys SET questions = ? WHERE id = ?").bind(JSON.stringify(s.questions), s.id).run();
+  }
+  return { asked, changed };
 }
 
 const SUMMARY_SCHEMA = {

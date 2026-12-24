@@ -10,7 +10,7 @@ import { loadTaxonomy, nextCode, codePrefix, adminTaxonomy } from "./taxonomy.js
 import { buildDashboard, MAX_RESPONSES } from "./dashboard.js";
 import { autoMetric } from "./metrics.js";
 import { suggestLabels } from "./labels.js";
-import { buildCompare, compareSummary } from "./compare.js";
+import { buildCompare, compareSummary, setCriteria } from "./compare.js";
 import { validateQuestions, REVERSIBLE } from "./questions.js";
 import { config, listModels, LLMError, WaitSignal, chainLeft, chainOf, dailyLeft } from "./llm.js";
 import { suggestQuestions, computeStats, analyzeOpenText, summarize } from "./survey.js";
@@ -818,6 +818,19 @@ async function route(request, env) {
 
   if (path === "/api/dashboard" && method === "GET") return json(await buildDashboard(db, user, url.searchParams));
   if (path === "/api/compare" && method === "GET") return json(await buildCompare(db, user, url.searchParams.get("ids")));
+  // Xep cau cho diem vao tieu chi con cua chu de, cho moi khao sat dang so sanh: { ids, labels? }
+  //  co labels -> nguoi dung sua (khong ton luot); khong co -> AI xep cac cau chua co tieu chi (1 luot goi y)
+  if (path === "/api/compare/criteria" && method === "POST") {
+    const b = await readJson(request);
+    const ids = Array.isArray(b.ids) ? b.ids.join(",") : "";
+    if (b.labels) return json({ ok: true, ...(await setCriteria({ db, cfg }, llm, user, ids, b.labels)) });
+    await buildCompare(db, user, ids);   // kiem tra quyen / cung chu de truoc khi tinh luot
+    await assertQuota(db, env, user, "gen");
+    const usage = { tokens: 0, calls: 0 };
+    const r = await setCriteria({ db, cfg, usage, cache: `cr${user.id}` }, llm, user, ids, null);
+    if (usage.calls) await addUsage(db, user.id, "gen", 1, usage.tokens);
+    return json({ ok: true, ...r, quota: await quotaInfo(db, env, user) });
+  }
   if (path === "/api/compare/summary" && method === "POST") {
     const b = await readJson(request);
     const data = await buildCompare(db, user, Array.isArray(b.ids) ? b.ids.join(",") : "");
@@ -844,6 +857,16 @@ async function route(request, env) {
       const { search_text, owner_locked, ...rest } = s;
       return json({ ...rest, ...withTaxo(rest), rate: s.invited ? Math.min(100, Math.round(100 * (await countResponses(db, id)) / s.invited)) : null, responses: await countResponses(db, id), versions,
         version: versions.find(v => v.id === id)?.version || 1, is_owner: isOwner(user, s), analysis: a ? JSON.parse(a.data) : null });
+    }
+
+    // Ky khao sat + so nguoi duoc moi: sua duoc ca khi khao sat da dang / da dong / luu tu file (khong dong toi cau hoi, cau tra loi)
+    if (method === "POST" && action === "info") {
+      assertManage(user, s);
+      const b = await readJson(request);
+      const meta = validateMeta(Object.fromEntries(["invited", "period"].filter(k => k in b).map(k => [k, b[k]])));
+      if (!Object.keys(meta).length) throw new HttpError(400, "Không có thông tin nào để lưu.");
+      await db.prepare(`UPDATE surveys SET ${Object.keys(meta).map(k => `${k} = ?`).join(", ")} WHERE id = ?`).bind(...Object.values(meta), id).run();
+      return json({ ok: true, ...meta });
     }
 
     if (method === "POST" && action === "rename") {

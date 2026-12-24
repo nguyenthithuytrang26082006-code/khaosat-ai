@@ -78,6 +78,12 @@ function fakeResult(props, prompt = "") {
       { question: "Chọn món", type: "dropdown", options: ["Cơm"], scale_min_label: "", scale_max_label: "" },
       { question: "Bạn muốn cải thiện gì?", type: "open_text", options: [], scale_min_label: "", scale_max_label: "" }] };
   }
+  if (props.assign) { // xep cau vao tieu chi con: theo tu khoa; kem 1 so thu tu la + 1 ma la (code phai bo qua)
+    const keys = props.assign.items.properties.crit.enum || [];
+    const pick = (t) => /không gian|thiết bị/i.test(t) ? "khong_gian" : /đồng nghiệp|hỗ trợ/i.test(t) ? "hop_tac" : /nhìn chung/i.test(t) ? "chung" : keys[0];
+    const lines = [...prompt.matchAll(/^\[(\d+)\] (.*)$/gm)];
+    return { assign: [...lines.map(([, i, t]) => ({ i: +i, crit: pick(t) })), { i: 999, crit: "hop_tac" }, { i: 1, crit: "bogus" }] };
+  }
   if (props.labels) {
     return { labels: [{ id: "q2", metric: "sat", reverse: false }, { id: "q3", metric: "turnover", reverse: true }, { id: "zz", metric: "sat", reverse: false },
       { id: "q1", metric: "demo", reverse: true }, { id: "q4", metric: "bogus", reverse: false }, { id: "q2", metric: "eng", reverse: false }] };
@@ -1460,6 +1466,55 @@ async function metricTests() {
   assert.ok(pw.includes("Điểm môi trường làm việc") && pw.includes("kỳ 2024") && !pw.includes("Điểm hài lòng ("), "bỏ chỉ số không có dữ liệu, có kỳ khảo sát");
   ok("so sánh theo chủ đề: chỉ số chính của chủ đề (TB các câu chung), xếp theo kỳ khảo sát (nhập khi lưu / năm trong tên) thay vì lúc lưu, chỉ số trống có lý do và không gửi cho AI");
 
+  // ---- Dot 2: tieu chi con theo chu de. AI xep cau cho MOI ky (cau giong noi dung gop lai: 1 lan goi, 1 luot goi y)
+  const ids3 = [w26.id, w24.id, w25.id].join(",");
+  let cr = (await own.get(`/api/compare?ids=${ids3}`)).data;
+  assert.deepEqual([cr.criteria.available, cr.criteria.total, cr.criteria.labeled], [true, 2, 0]);
+  assert.ok(!cr.metrics.some(m => m.group === "crit"), "chưa xếp câu → chưa có dòng tiêu chí");
+  assert.ok(cr.criteria.choices.some(c => c.key === "khong_gian" && c.label === "Không gian, thiết bị & an toàn"));
+  const gen0 = (await own.get("/api/my/quota")).data.gen.used, b0c = mock.bodies.length;
+  const rc = (await expect(own.post("/api/compare/criteria", { ids: ids3.split(",") }), 200, "AI xếp câu vào tiêu chí")).data;
+  assert.equal(mock.bodies.length - b0c, 1, "1 lần gọi AI cho cả 3 kỳ");
+  assert.deepEqual([rc.asked, rc.changed], [2, 6], "2 câu × 3 khảo sát");
+  assert.equal((await own.get("/api/my/quota")).data.gen.used, gen0 + 1, "tốn 1 lượt gợi ý");
+  assert.deepEqual(JSON.parse(db1("SELECT questions FROM surveys WHERE id = ?", w24.id).questions).map(q => [q.crit, q.crit_by]), [["khong_gian", "ai"], ["hop_tac", "ai"]]);
+  cr = (await own.get(`/api/compare?ids=${ids3}`)).data;
+  assert.deepEqual([cr.criteria.labeled, cr.criteria.ai], [2, 2]);
+  const KG = cr.metrics.find(m => m.key === "crit:khong_gian"), HT = cr.metrics.find(m => m.key === "crit:hop_tac");
+  assert.equal(KG.label, "Không gian, thiết bị & an toàn"); assert.deepEqual(KG.values.map(v => v.v), [2, 4, 3]); assert.equal(KG.hint, "1 câu");
+  assert.deepEqual(HT.values.map(v => v.v), [2, 3, 4]); assert.equal(HT.overall.delta, 2); assert.equal(HT.group, "crit");
+  assert.ok(cr.metrics.find(m => m.key === "crit:thong_tin").empty, "tiêu chí chưa có câu nào → trống (ẩn)");
+  const ord = cr.metrics.map(m => m.key);
+  assert.ok(ord.indexOf("topic") < ord.indexOf("crit:khong_gian") && ord.indexOf("crit:chung") < ord.indexOf("sat"), "tiêu chí con ngay sau chỉ số chính");
+  const b1c = mock.bodies.length;
+  assert.equal((await expect(own.post("/api/compare/criteria", { ids: ids3.split(",") }), 200, "chạy lại")).data.asked, 0, "không còn câu chưa xếp");
+  assert.equal(mock.bodies.length, b1c, "không gọi AI lại");
+  // Sua tay: cau "Đồng nghiệp…" -> "khac" (khong tinh vao diem chung); AI chay lai khong de len
+  const k2 = cr.questions.find(q => /Đồng nghiệp/.test(q.label)).key;
+  await expect(own.post("/api/compare/criteria", { ids: ids3.split(","), labels: { [k2]: "khac" } }), 200, "sửa tay");
+  await expect(own.post("/api/compare/criteria", { ids: ids3.split(","), labels: { [k2]: "bogus" } }), 400, "mã tiêu chí lạ");
+  await expect(own.post("/api/compare/criteria", { ids: ids3.split(",") }), 200, "AI chạy lại");
+  cr = (await own.get(`/api/compare?ids=${ids3}`)).data;
+  const T3 = cr.metrics.find(m => m.key === "topic");
+  assert.deepEqual(T3.values.map(v => v.v), [2, 4, 3], "câu “Không thuộc tiêu chí nào” không tính vào điểm chung");
+  assert.ok(T3.warnings.some(w => /1 câu được xếp “Không thuộc tiêu chí nào”/.test(w)), T3.warnings.join(" | "));
+  assert.deepEqual([cr.criteria.manual, cr.questions.find(q => q.key === k2).crit_by, cr.questions.find(q => q.key === k2).crit], [1, "nguoi", "khac"], "AI không đè cách xếp của người dùng");
+  await expect(other.post("/api/compare/criteria", { ids: ids3.split(",") }), 403, "người khác");
+  const kA = (await own.post("/api/surveys/import", { title: "Khác A", topic: "khac", questions: IQW, rows: rowsW(3, 3) })).data;
+  const kB = (await own.post("/api/surveys/import", { title: "Khác B", topic: "khac", questions: IQW, rows: rowsW(4, 4) })).data;
+  await expect(own.post("/api/compare/criteria", { ids: [kA.id, kB.id] }), 400, "chủ đề chưa có bộ tiêu chí con");
+  assert.equal((await own.get(`/api/compare?ids=${kA.id},${kB.id}`)).data.criteria.available, false);
+  // Sua ky khao sat / so nguoi duoc moi SAU khi da luu (khao sat da dong)
+  await expect(own.post(`/api/surveys/${w24.id}/info`, { invited: 20, period: "2023" }), 200, "sửa kỳ + số người mời");
+  await expect(own.post(`/api/surveys/${w24.id}/info`, { period: "13/2024" }), 400, "kỳ sai");
+  await expect(own.post(`/api/surveys/${w24.id}/info`, {}), 400, "không có gì để lưu");
+  await expect(other.post(`/api/surveys/${w24.id}/info`, { invited: 5 }), 403, "người khác");
+  cr = (await own.get(`/api/compare?ids=${ids3}`)).data;
+  assert.deepEqual(cr.surveys.map(x => x.period_label), ["2023", "06/2025", "2026"]);
+  const RT = cr.metrics.find(m => m.key === "rate");
+  assert.equal(RT.empty, false); assert.deepEqual(RT.values.map(v => v.v), [50, null, null], "10/20 người");
+  ok("tiêu chí con theo chủ đề: AI xếp câu cho mọi kỳ (1 lần gọi, 1 lượt), điểm từng tiêu chí, sửa tay không bị AI đè, câu “không thuộc” không tính điểm chung, chủ đề chưa có bộ tiêu chí; sửa kỳ / số người mời sau khi lưu");
+
   // ---- dashboard: nhan thay tu khoa, chua co phan hoi, khong dem trung
   const dd = (await own.get(`/api/dashboard?code=${c1.code}`)).data;
   assert.equal(dd.level1.satisfaction.mean5, 3.5); assert.equal(dd.level1.turnover.rate, 60);
@@ -1799,6 +1854,11 @@ async function geminiTests() {
     assert.equal(mock.bodies.length, b0, "không phải chuyển sang Groq");
     assert.ok(mock.gem.length - g0 >= 2 && mock.gem.slice(g0).every(x => !JSON.stringify(x[1].generationConfig.responseSchema).includes("additionalProperties")),
       "khuôn gửi Gemini không có additionalProperties");
+    // xep cau vao tieu chi con qua Gemini (khuon co enum + so nguyen)
+    g0 = mock.gem.length; b0 = mock.bodies.length;
+    const gc = (await expect(adm.post("/api/compare/criteria", { ids: [ga.id, gb.id] }), 200, "AI xếp tiêu chí bằng Gemini")).data;
+    assert.ok(gc.asked === 2 && gc.changed === 4, JSON.stringify(gc)); assert.equal(mock.bodies.length, b0, "không phải chuyển sang Groq");
+    assert.equal(mock.gem.length - g0, 1);
 
     // 5) 3.5 Lite het han muc ngay -> chuyen ngay (khong thu lai 5 lan), tam bo toi khi duoc cap lai
     mock.gfail["gemini-3.5-flash-lite"] = { status: 429, times: 99, message: "You exceeded your current quota... * Quota exceeded for metric: generativelanguage.googleapis.com/generate_content_free_tier_requests, limit: 500, model: gemini-3.5-flash-lite, description: Generate content requests per day limit exceeded on Free Tier.\nPlease retry in 4h30m37.1s." };
