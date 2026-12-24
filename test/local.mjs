@@ -1421,6 +1421,44 @@ async function metricTests() {
   assert.ok(prompt.includes("3.5/5") && prompt.includes("60%"), "AI chỉ nhận số liệu đã tính");
   await expect(other.post("/api/compare/summary", { ids: [c1.id, c2.id] }), 403, "người khác");
   ok("so sánh nhiều khảo sát: cùng chủ đề, tăng/giảm đúng chiều tốt/xấu, tỷ lệ phản hồi, cảnh báo thang đo khác & mẫu nhỏ, phân quyền, AI tóm tắt chỉ từ số liệu đã tính");
+  // Chi so chinh cua chu de (TB cac cau cho diem co o moi khao sat): gan_ket -> "Điểm gắn kết với tổ chức" = TB(q1, q2)
+  const TM = cmp.metrics[0];
+  assert.equal(TM.key, "topic"); assert.equal(TM.label, "Điểm gắn kết với tổ chức");
+  assert.deepEqual(TM.values.map(v => v.v), [3.25, 4.25], "TB 2 câu cho điểm: (3,5+3)/2 và (4,5+4)/2");
+  assert.equal(TM.overall.delta, 1); assert.equal(TM.overall.good, true); assert.ok(TM.comparable && /2 câu cho điểm có ở cả 2 khảo sát/.test(TM.hint), TM.hint);
+  assert.ok(cmp.metrics.every(m => m.empty === false), "c1, c2 có đủ dữ liệu mọi chỉ số");
+
+  // Luu tu file KHONG theo thu tu thoi gian (2026 luu truoc): so sanh xep theo KY (nhap khi luu, hoac nam trong ten)
+  const IQW = [{ id: "q1", question: "Nơi làm việc được bố trí đủ không gian", type: "rating" }, { id: "q2", question: "Đồng nghiệp hỗ trợ nhau khi cần", type: "rating" }];
+  const impW = async (title, rows, extra = {}) => (await expect(own.post("/api/surveys/import", { title, topic: "moi_truong", filename: title + ".xlsx",
+    questions: extra.questions || IQW, rows, ...extra }), 200, "lưu từ file " + title)).data;
+  const rowsW = (a, b) => Array.from({ length: 10 }, () => ({ q1: a, q2: b }));
+  const w26 = await impW("HR-WEN_2026", rowsW(3, 4)), w24 = await impW("HR-WEN_2024", rowsW(2, 2)), w25 = await impW("Môi trường kỳ giữa", rowsW(4, 3), { period: "6/2025" });
+  assert.equal(db1("SELECT period FROM surveys WHERE id = ?", w25.id).period, "2025-06", "kỳ nhập tay được chuẩn hóa");
+  await expect(own.post("/api/surveys/import", { title: "Sai kỳ", topic: "moi_truong", questions: IQW, rows: rowsW(3, 3), period: "13/2024" }), 400, "kỳ sai định dạng");
+  const cw = (await expect(own.get(`/api/compare?ids=${w26.id},${w24.id},${w25.id}`), 200, "so sánh 3 kỳ")).data;
+  assert.deepEqual(cw.surveys.map(x => x.title), ["HR-WEN_2024", "Môi trường kỳ giữa", "HR-WEN_2026"], "xếp theo kỳ, không theo lúc lưu");
+  assert.deepEqual(cw.surveys.map(x => [x.period_label, x.period_src]), [["2024", "ten"], ["06/2025", "nhap"], ["2026", "ten"]]);
+  const TW = cw.metrics.find(m => m.key === "topic");
+  assert.equal(TW.label, "Điểm môi trường làm việc"); assert.deepEqual(TW.values.map(v => v.v), [2, 3.5, 3.5]);
+  assert.equal(TW.overall.delta, 1.5); assert.equal(TW.overall.dir, "up"); assert.equal(TW.overall.good, true, "2024 → 2026 tăng (trước đây bị xếp ngược thành giảm)");
+  for (const k of ["sat", "eng", "turnover", "rate"]) { const m = cw.metrics.find(x => x.key === k); assert.ok(m.empty && m.empty_why, `${k}: trống + có lý do`); }
+  assert.equal(cw.metrics.find(m => m.key === "n").empty, false);
+  assert.ok(!cw.warnings.some(w => /chưa có kỳ/.test(w)));
+  // Khao sat khong co ky (ten khong ghi nam) + co them 1 cau: canh bao thu tu, diem chung chi tinh cau chung
+  const wNo = await impW("Môi trường làm việc", Array.from({ length: 10 }, () => ({ q1: 5, q2: 5, q3: 1 })),
+    { questions: [...IQW, { id: "q3", question: "Thiết bị làm việc đáp ứng nhu cầu", type: "rating" }] });
+  const cw2 = (await own.get(`/api/compare?ids=${wNo.id},${w24.id}`)).data;
+  assert.ok(cw2.warnings.some(w => w.includes(wNo.code) && /chưa có kỳ/.test(w)), cw2.warnings.join(" | "));
+  const TW2 = cw2.metrics.find(m => m.key === "topic");
+  assert.deepEqual(TW2.values.map(v => v.v), [2, 5], "chỉ tính 2 câu chung (bỏ câu chỉ có ở 1 khảo sát)");
+  assert.ok(TW2.warnings.some(w => /Chỉ tính 2 câu .* 1 câu chỉ có ở một số khảo sát/.test(w)), TW2.warnings.join(" | "));
+  // AI tom tat: khong gui chi so trong, khao sat ghi ky
+  mock.prompts.length = 0;
+  await expect(own.post("/api/compare/summary", { ids: [w26.id, w24.id, w25.id] }), 200, "AI tóm tắt 3 kỳ");
+  const pw = mock.prompts.at(-1);
+  assert.ok(pw.includes("Điểm môi trường làm việc") && pw.includes("kỳ 2024") && !pw.includes("Điểm hài lòng ("), "bỏ chỉ số không có dữ liệu, có kỳ khảo sát");
+  ok("so sánh theo chủ đề: chỉ số chính của chủ đề (TB các câu chung), xếp theo kỳ khảo sát (nhập khi lưu / năm trong tên) thay vì lúc lưu, chỉ số trống có lý do và không gửi cho AI");
 
   // ---- dashboard: nhan thay tu khoa, chua co phan hoi, khong dem trung
   const dd = (await own.get(`/api/dashboard?code=${c1.code}`)).data;
