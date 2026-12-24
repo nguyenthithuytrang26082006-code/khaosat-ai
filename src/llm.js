@@ -27,6 +27,9 @@ export class Unavailable extends LLMError {}
 // Loi cau hinh cua mot model: khoa sai / bi thu hoi (401, 400 "API key not valid"), project khong duoc dung (403),
 // model khong con (404). Thu lai khong co ich -> chuyen ngay sang model sau.
 export class Misconfigured extends LLMError {}
+// Gemini tu choi vi tri cua may goi toi (400 "User location is not supported"): Google xet vi tri trung tam du lieu Cloudflare
+// dang chay code (vd. Hong Kong), khong phai vi tri nguoi dung. Chi anh huong nguoi dung vao qua khu vuc do.
+export class RegionBlocked extends LLMError {}
 
 // Bao cho trinh duyet: "hay cho `wait` giay roi goi lai buoc nay"
 // reason: cau hien cho nguoi dung khi khong phai cho gioi han toc do (vd. "Gemini đang quá tải, thử lại lần 2/5")
@@ -126,6 +129,7 @@ async function httpJson(url, { body, headers = {}, name, timeoutMs = 120000 } = 
     if (res.status === 429) throw new RateLimited(name, detail, retryAfter(res.headers, raw));
     if (res.status === 413) throw new TooLarge(`Dữ liệu gửi cho AI quá lớn so với giới hạn của gói AI miễn phí (${name} báo lỗi 413).`);
     if ([498, 500, 502, 503, 504].includes(res.status)) throw new Unavailable(`${name} đang quá tải hoặc gặp sự cố (lỗi ${res.status}).`);
+    if (/user location is not supported/i.test(raw)) throw new RegionBlocked(`${name} không hỗ trợ khu vực máy chủ đang gọi (lỗi ${res.status}): ${detail.slice(0, 200)}`);
     if ([401, 403, 404].includes(res.status) || (res.status === 400 && /api[ _-]?key/i.test(raw))) {
       throw new Misconfigured(`${name} từ chối (lỗi ${res.status}: ${res.status === 404 ? "model không còn" : "khóa API / quyền truy cập"}): ${detail.slice(0, 200)}`);
     }
@@ -208,7 +212,7 @@ async function geminiCall(cfg, model, system, user, schema, temperature, effort,
     r = await call();
   } catch (e) {
     // Model khong nhan tham so "suy nghi" -> goi lai khong co tham so nay
-    if (!body.generationConfig.thinkingConfig || e instanceof Misconfigured || !String(e.message).includes("lỗi 400")) throw e;
+    if (!body.generationConfig.thinkingConfig || e instanceof Misconfigured || e instanceof RegionBlocked || !String(e.message).includes("lỗi 400")) throw e;
     delete body.generationConfig.thinkingConfig;
     r = await call();
   }
@@ -312,20 +316,47 @@ export function chainOf(cfg, llm) {
 const downKey = (m) => `down:${m.provider}:${m.model}`, failKey = (m) => `fail:${m.provider}:${m.model}`;
 const nowS = () => Date.now() / 1000;
 
-// Model dang dung duoc: model dau tien trong chuoi chua bi tam bo (qua tai 5 lan / het han muc ngay)
+// Gemini bi chan theo vi tri o mot khu vuc may chu Cloudflare (cfg.rq.colo, vd. "HKG"): luu theo khu vuc, bo qua Gemini
+// o khu vuc do GEO_MINUTES phut (nguoi dung vao qua khu vuc khac van dung Gemini). Gia tri giu lai de trang quan tri thong ke.
+const GEO_MINUTES = 60;
+export const geoKey = (cfg) => `geo:${cfg.rq?.colo || "?"}`;
+async function geoBlocked(db, cfg) {
+  const g = await getRate(db, geoKey(cfg));
+  return !!(g && g.until > nowS());
+}
+
+// Ly do phai dung model du phong -> cau bao cho nguoi dung (cfg.rq.note -> header X-AI-Note -> trinh duyet hien thong bao)
+const WHY_TEXT = {
+  vi_tri: (colo) => `không hỗ trợ khu vực máy chủ đang phục vụ bạn${colo ? ` (${colo})` : ""}`,
+  het_han_muc: () => "đã hết hạn mức miễn phí hôm nay",
+  qua_tai: () => "đang quá tải",
+  loi_cau_hinh: () => "đang lỗi khóa API / quyền truy cập",
+};
+function noteFallback(cfg, from, to, why) {
+  if (!cfg.rq) return;
+  const r = (WHY_TEXT[why] || (() => "tạm thời không dùng được"))(cfg.rq.colo);
+  cfg.rq.note = `Lần này AI chạy bằng ${PROVIDERS[to.provider]} (dự phòng) vì ${PROVIDERS[from.provider]} ${r}.` +
+    (to.provider === "groq" ? " Groq chậm hơn nên có thể phải chờ lâu hơn bình thường (phân tích file lớn có thể mất vài phút)." : "");
+}
+
+// Model dang dung duoc: model dau tien trong chuoi chua bi tam bo (qua tai 5 lan / het han muc ngay / bi chan theo vi tri)
 export async function activeLlm(ctx, llm) {
   const chain = chainOf(ctx.cfg, llm);
   if (chain.length === 1) return chain[0];
   if (ctx.active && ctx.active.of === llm) return ctx.active.llm;
-  let pick = null;
+  const geo = await geoBlocked(ctx.db, ctx.cfg);
+  let pick = null, why = null;
   for (const m of chain) {
+    if (geo && m.provider === "gemini") { why = why || "vi_tri"; continue; }
     const down = await getRate(ctx.db, downKey(m));
-    if (down && down.until > nowS()) continue;
+    if (down && down.until > nowS()) { why = why || down.why; continue; }
     const left = await dailyLeft(ctx.db, ctx.cfg, m);
-    if (left.calls === 0 || left.tokens === 0) continue;
+    if (left.calls === 0 || left.tokens === 0) { why = why || "het_han_muc"; continue; }
     pick = m; break;
   }
   if (!pick) throw new LLMError("Hiện cả Gemini và Groq đều đang quá tải hoặc đã hết hạn mức AI trong ngày. Hãy thử lại sau ít phút.");
+  // Chi bao khi phai doi nha cung cap (vd. Groq thay Gemini); Gemini du phong cung toc do nen khong can bao
+  if (pick.provider !== chain[0].provider) noteFallback(ctx.cfg, chain[0], pick, why);
   ctx.active = { of: llm, llm: pick };
   return pick;
 }
@@ -333,7 +364,9 @@ export async function activeLlm(ctx, llm) {
 // Con lai trong ngay cua ca chuoi model (cong cac model chua bi tam bo); null = khong gioi han
 export async function chainLeft(db, cfg, llm) {
   let calls = 0, tokens = 0, any = false;
+  const geo = await geoBlocked(db, cfg);
   for (const m of chainOf(cfg, llm)) {
+    if (geo && m.provider === "gemini") continue;
     const down = await getRate(db, downKey(m));
     if (down && down.until > nowS()) continue;
     const left = await dailyLeft(db, cfg, m);
@@ -372,6 +405,20 @@ async function onMisconfigured(ctx, llm, m, e) {
   await setRate(ctx.db, downKey(m), { until: nowS() + 3600, why: "loi_cau_hinh", msg: String(e.message).slice(0, 200) });
   ctx.active = null;
   throw new WaitSignal(1, llmLabel(m), `${llmLabel(m)} bị từ chối (khóa API / quyền / model), chuyển sang ${llmLabel(next)}`);
+}
+
+// Gemini chan theo vi tri: moi model Gemini deu bi (cung mot khoa, cung khu vuc) -> chuyen ngay sang nha cung cap khac (Groq)
+// cho khu vuc may chu nay; KHONG tam bo Gemini cho ca web. Dem so lan + thoi diem de trang quan tri thay.
+async function onRegionBlocked(ctx, llm, m, e) {
+  const colo = ctx.cfg.rq?.colo || "", key = geoKey(ctx.cfg);
+  const prev = await getRate(ctx.db, key);
+  await setRate(ctx.db, key, { until: nowS() + GEO_MINUTES * 60, n: (prev?.n || 0) + 1, first: prev?.first || nowS(), last: nowS(),
+    msg: String(e.message).slice(0, 200) });
+  const where = `khu vực máy chủ đang phục vụ bạn${colo ? ` (${colo})` : ""}`;
+  const next = chainOf(ctx.cfg, llm).find(x => x.provider !== m.provider);
+  if (!next) throw new LLMError(`${PROVIDERS[m.provider]} không hỗ trợ ${where} và chưa có AI dự phòng (Groq). Hãy thử lại sau ít phút hoặc đổi mạng (Wi-Fi / 4G).`);
+  ctx.active = null;
+  throw new WaitSignal(1, llmLabel(m), `${PROVIDERS[m.provider]} không hỗ trợ ${where}, chuyển sang ${llmLabel(next)} (chậm hơn)`);
 }
 
 // Het han muc trong ngay cua mot model trong chuoi -> tam bo toi khi duoc cap lai, chuyen sang model tiep theo
@@ -434,6 +481,7 @@ export async function llmJson(ctx, llm0, system, user, schema, { temperature = 0
       if (e instanceof RateLimited && e.daily) await onDaily(ctx, llm0, llm, e);
       if (e instanceof Unavailable) await onUnavailable(ctx, llm0, llm, e);
       if (e instanceof Misconfigured) await onMisconfigured(ctx, llm0, llm, e);
+      if (e instanceof RegionBlocked) await onRegionBlocked(ctx, llm0, llm, e);
       throw e;
     }
     if (ctx.usage) { ctx.usage.provider = llm.provider; ctx.usage.model = llm.model; }

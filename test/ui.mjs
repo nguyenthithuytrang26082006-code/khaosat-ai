@@ -75,6 +75,8 @@ class Browser {
     const cookie = Object.entries(this.jar).map(([k, v]) => `${k}=${v}`).join("; ");
     if (cookie) headers.set("cookie", cookie);
     const res = await handle(new Request(new URL(url, BASE), { ...init, headers }), env);
+    // aiNote: gia lap may chu bao AI chay bang model du phong (logic phia may chu kiem o test/local.mjs)
+    if (this.aiNote && /^\/api\/ai\//.test(new URL(url, BASE).pathname)) res.headers.set("X-AI-Note", encodeURIComponent(this.aiNote));
     for (const c of res.headers.getSetCookie()) {
       const [kv] = c.split(";"); const i = kv.indexOf("=");
       if (/Max-Age=0/.test(c)) delete this.jar[kv.slice(0, i)]; else this.jar[kv.slice(0, i)] = kv.slice(i + 1);
@@ -227,9 +229,16 @@ await alice.open(`/edit?id=${sid}`);
 await alice.waitFor(() => alice.$("#topic option"), "trình soạn tải xong");
 assert.equal(alice.text(".st4 .on"), "1. Thiết kế"); assert.ok(alice.$(".st4 span"), "chưa đăng: bước Kết quả bị khóa");
 alice.type("#purpose", "Đánh giá căng tin trường");
+alice.aiNote = "Lần này AI chạy bằng Groq (dự phòng) vì Gemini không hỗ trợ khu vực máy chủ đang phục vụ bạn (HKG). Groq chậm hơn.";
 alice.click("#btnSuggest");
 await alice.waitFor(() => !alice.$("#sugBox").classList.contains("hidden"), "hiện gợi ý AI");
 assert.equal(alice.d.querySelectorAll("#sugList .sug-item").length, 2);
+// AI chay bang Groq thay Gemini -> trang hien thong bao co dinh (ly do + cham hon), bam x thi dong va khong hien lai
+assert.match(alice.text("#aiNote"), /Groq \(dự phòng\) vì Gemini không hỗ trợ khu vực máy chủ đang phục vụ bạn \(HKG\)/);
+assert.equal(alice.$("#aiNote").getAttribute("role"), "status");
+alice.click("#aiNote .ai-note-x");
+assert.equal(alice.$("#aiNote"), null, "đóng thông báo");
+alice.aiNote = null;
 alice.click("#sugAppend");
 await alice.waitFor(() => alice.d.querySelectorAll(".qedit").length === 2, "thêm 2 câu gợi ý");
 assert.equal(alice.$("#title").value, "Khảo sát căng tin (AI)", "điền sẵn tiêu đề gợi ý khi đang trống");

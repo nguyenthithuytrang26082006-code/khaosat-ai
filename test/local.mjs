@@ -212,8 +212,10 @@ class Client {
     const cookie = Object.entries(this.jar).map(([k, v]) => `${k}=${v}`).join("; ");
     if (cookie) headers.cookie = cookie;
     if (body !== undefined) headers["content-type"] = contentType;
-    const res = await handle(new Request("https://khaosat.test" + path, {
-      method, headers, body: body === undefined ? undefined : JSON.stringify(body) }), env);
+    const req = new Request("https://khaosat.test" + path, { method, headers, body: body === undefined ? undefined : JSON.stringify(body) });
+    // this.colo: gia lap trung tam du lieu Cloudflare nhan request (request.cf.colo tren Cloudflare that)
+    if (this.colo) Object.defineProperty(req, "cf", { value: { colo: this.colo } });
+    const res = await handle(req, env);
     for (const c of res.headers.getSetCookie()) {
       const [kv] = c.split(";"); const i = kv.indexOf("=");
       if (/Max-Age=0/.test(c)) delete this.jar[kv.slice(0, i)]; else this.jar[kv.slice(0, i)] = kv.slice(i + 1);
@@ -1672,7 +1674,7 @@ async function geminiTests() {
   Object.assign(env, { LLM_PROVIDER: "gemini", GEMINI_API_KEY: "g_test", GEMINI_URL: GEM_URL, GEMINI_MODEL: "gemini-3.5-flash-lite",
     GEMINI_FALLBACK_MODEL: "gemini-3.1-flash-lite", LLM_RETRY_WAITS: "1,1,1,1" });
   const restore = () => { for (const k of Object.keys(env)) if (!(k in save)) delete env[k]; Object.assign(env, save); };
-  const clearKv = () => env.DB.db.prepare("DELETE FROM kv WHERE key LIKE 'down:%' OR key LIKE 'fail:%'").run();
+  const clearKv = () => env.DB.db.prepare("DELETE FROM kv WHERE key LIKE 'down:%' OR key LIKE 'fail:%' OR key LIKE 'geo:%'").run();
   try {
     env.DB.db.prepare("DELETE FROM kv WHERE key LIKE 'llmday:%' OR key LIKE 'rate:%'").run();   // cac test truoc da dung het luot Groq gia lap trong ngay
     const u = await register("Người Gemini", "gemini@test.vn", "10.0.9.1");
@@ -1685,7 +1687,7 @@ async function geminiTests() {
       const reasons = [];
       for (let k = 0; k < 20; k++) {
         const r = await c.post(path, body);
-        if (!r.data.wait) return { r, reasons };
+        if (!r.data.wait) return { r, reasons, note: r.headers?.get("x-ai-note") ? decodeURIComponent(r.headers.get("x-ai-note")) : null };
         reasons.push(r.data.reason || `chờ ${r.data.label}`);
         await new Promise(ok => setTimeout(ok, r.data.wait * 1000));
       }
@@ -1823,6 +1825,52 @@ async function geminiTests() {
     assert.equal(r7c.status, 502, JSON.stringify(r7c.data)); assert.ok(!r7c.data.wait);
     clearKv(); mock.gfail = {};
 
+    // 7d) Gemini chan theo vi tri ("User location is not supported"): Google xet vi tri trung tam du lieu Cloudflare chay code.
+    //     -> chuyen NGAY sang Groq cho khu vuc may chu do (khong thu Gemini 3.1, khong thu lai), khu vuc khac van dung Gemini;
+    //     nguoi dung duoc bao (header X-AI-Note); trang quan tri thong ke khu vuc bi chan
+    const LOC = "User location is not supported for the API use.";
+    mock.gfail = { "gemini-3.5-flash-lite": { status: 400, times: 1, message: LOC } };
+    adm.colo = "HKG";
+    g0 = mock.gem.length; b0 = mock.bodies.length;
+    const r7d = await aiR(adm, "/api/ai/suggest", { purpose: "Thử Gemini chặn theo vị trí", count: 6 });
+    assert.equal(r7d.r.status, 200, JSON.stringify(r7d.r.data));
+    assert.equal(r7d.reasons.length, 1, r7d.reasons.join(" | "));
+    assert.ok(/Gemini không hỗ trợ khu vực máy chủ đang phục vụ bạn \(HKG\), chuyển sang Groq \(chậm hơn\)/.test(r7d.reasons[0]), r7d.reasons[0]);
+    assert.deepEqual(mock.gem.slice(g0).map(x => x[0]), ["gemini-3.5-flash-lite"], "chỉ 1 lần gọi Gemini: không thử 3.1 Lite, không gọi lại");
+    assert.ok(mock.bodies.length > b0, "dùng Groq");
+    assert.ok(/Groq \(dự phòng\) vì Gemini không hỗ trợ khu vực máy chủ đang phục vụ bạn \(HKG\)/.test(r7d.note || ""), "báo cho người dùng: " + r7d.note);
+    assert.ok(/chậm hơn/.test(r7d.note), r7d.note);
+    // lan sau cung khu vuc: di thang Groq, van bao
+    g0 = mock.gem.length;
+    const r7e = await aiR(adm, "/api/ai/suggest", { purpose: "Thử lần hai cùng khu vực", count: 6 });
+    assert.equal(r7e.reasons.length, 0); assert.equal(mock.gem.length, g0, "không gọi lại Gemini ở khu vực bị chặn");
+    assert.ok(/HKG/.test(r7e.note || ""), "vẫn báo dùng Groq");
+    // khu vuc khac (Singapore): van dung Gemini, khong bao gi
+    adm.colo = "SIN";
+    g0 = mock.gem.length; b0 = mock.bodies.length;
+    const r7f = await aiR(adm, "/api/ai/suggest", { purpose: "Thử khu vực khác", count: 6 });
+    assert.equal(r7f.r.status, 200); assert.deepEqual(mock.gem.slice(g0).map(x => x[0]), ["gemini-3.5-flash-lite"], "Singapore vẫn dùng Gemini");
+    assert.equal(mock.bodies.length, b0); assert.equal(r7f.note, null, "dùng Gemini thì không báo");
+    // trang quan tri: thay khu vuc bi chan
+    const ai7d = (await adm.get("/api/admin/ai")).data;
+    assert.equal(ai7d.geo.length, 1); assert.equal(ai7d.geo[0].colo, "HKG"); assert.equal(ai7d.geo[0].n, 1);
+    assert.ok(ai7d.geo[0].until - Date.now() / 1000 > 3500 && /location is not supported/.test(ai7d.geo[0].msg), JSON.stringify(ai7d.geo[0]));
+    assert.ok(ai7d.chain.every(c => !c.down_until), "không tạm bỏ Gemini cho cả web");
+    // khong co Groq du phong -> bao loi tieng Viet ro rang
+    adm.colo = "HKG";
+    const saveGroq = env.GROQ_API_KEY; delete env.GROQ_API_KEY; clearKv();
+    mock.gfail = { "gemini-3.5-flash-lite": { status: 400, times: 1, message: LOC } };
+    const r7g = await adm.post("/api/ai/suggest", { purpose: "Thử không có Groq", count: 6 });
+    assert.equal(r7g.status, 502, JSON.stringify(r7g.data));
+    assert.ok(/không hỗ trợ khu vực máy chủ đang phục vụ bạn \(HKG\) và chưa có AI dự phòng/.test(r7g.data.error), r7g.data.error);
+    env.GROQ_API_KEY = saveGroq; delete adm.colo;
+    // Groq dung thay Gemini vi qua tai -> cung bao (ly do: qua tai)
+    clearKv(); mock.gfail = {};
+    for (const m of ["gemini-3.5-flash-lite", "gemini-3.1-flash-lite"]) env.DB.db.prepare("INSERT INTO kv (key, value) VALUES (?, ?)").run(`down:gemini:${m}`, JSON.stringify({ until: Date.now() / 1000 + 600, why: "qua_tai" }));
+    const r7h = await aiR(adm, "/api/ai/suggest", { purpose: "Thử Gemini quá tải", count: 6 });
+    assert.ok(/Groq \(dự phòng\) vì Gemini đang quá tải/.test(r7h.note || ""), "báo lý do quá tải: " + r7h.note);
+    clearKv(); mock.gfail = {};
+
     // 8) Kiem tra han muc ngay TRUOC khi phan tich file (ca chuoi): khong du -> bao ngay
     Object.assign(env, { GEMINI_DAILY_CALLS: "3", GROQ_DAILY_CALLS: "2" });
     env.DB.db.prepare("DELETE FROM kv WHERE key LIKE 'llmday:%'").run();
@@ -1831,7 +1879,7 @@ async function geminiTests() {
     assert.ok(/Hôm nay không đủ hạn mức AI/.test(noBudget.data.error) && /còn 8 lần/.test(noBudget.data.error), noBudget.data.error);
     await expect(u.post("/api/file/analyze/start", { open: 0 }), 200, "file không có câu mở: đủ hạn mức");
     delete env.GEMINI_DAILY_CALLS; delete env.GROQ_DAILY_CALLS;
-    ok("Gemini: 3.5 Lite trước; quá tải 5 lần (chờ rồi thử lại) / mất kết nối / hết hạn mức ngày / lỗi khóa, quyền, model (chuyển ngay) → 3.1 Lite → Groq, tạm bỏ 15 phút, dữ liệu chia lại theo trần của model mới, kiểm tra hạn mức cả chuỗi trước khi phân tích, trang quản trị thấy trạng thái");
+    ok("Gemini: 3.5 Lite trước; quá tải 5 lần (chờ rồi thử lại) / mất kết nối / hết hạn mức ngày / lỗi khóa, quyền, model (chuyển ngay) → 3.1 Lite → Groq; Gemini chặn theo vị trí → Groq ngay cho đúng khu vực máy chủ đó (khu vực khác vẫn Gemini), người dùng được báo khi chạy bằng Groq; tạm bỏ 15 phút, dữ liệu chia lại theo trần của model mới, kiểm tra hạn mức cả chuỗi trước khi phân tích, trang quản trị thấy trạng thái");
   } finally { restore(); mock.gfail = {}; mock.fail = null; clearKv(); }
 }
 

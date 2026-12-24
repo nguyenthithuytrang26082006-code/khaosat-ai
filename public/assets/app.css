@@ -875,3 +875,12 @@ dialog::backdrop { background: rgba(10, 42, 87, .45); }
 .pk-it small { margin-left: auto; white-space: nowrap; }
 @media print { .lc-tip, .pk, .lc-leg button.off { display: none !important; } }
 @media print { .ix-lcw .row, .ix-lcw .pk { display: none !important; } }
+/* Thong bao AI chay bang model du phong (vd. Groq thay Gemini) */
+.ai-note { position: fixed; left: 50%; bottom: 16px; transform: translateX(-50%); z-index: 1000; width: max-content; max-width: min(680px, calc(100vw - 24px));
+  display: flex; gap: .55rem; align-items: flex-start; padding: .7rem .8rem .7rem 1rem; border-radius: 12px; font-size: .92rem; line-height: 1.45;
+  background: var(--warn-soft); color: var(--warn); border: 1px solid #f3c98b; box-shadow: 0 6px 24px rgba(28, 42, 58, .16); }
+.ai-note-ic { flex: none; }
+.ai-note-tx { flex: 1; }
+.ai-note-x { flex: none; background: transparent; border: 0; color: inherit; font-size: 1.2rem; line-height: 1; padding: 0 .2rem; cursor: pointer; }
+.ai-note-x:hover { opacity: .7; }
+@media print { .ai-note { display: none !important; } }

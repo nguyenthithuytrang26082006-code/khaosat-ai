@@ -224,7 +224,7 @@ function likeTerms(q) {
 }
 
 // -------------------------------------------------------------- routes ----
-async function route(request, env) {
+async function route(request, env, rq) {
   const url = new URL(request.url);
   const path = url.pathname.replace(/\/+$/, "") || "/";
   const method = request.method;
@@ -234,6 +234,7 @@ async function route(request, env) {
   await loadTaxonomy(db);
   if (/^\/api\/(search|public\/|my\/|surveys|admin\/)/.test(path)) await closeExpired(db);
   const cfg = config(env);
+  cfg.rq = rq;   // theo tung request: khu vuc may chu Cloudflare (colo) + loi bao khi AI phai chay bang model du phong
   const llm = { provider: cfg.defaultProvider, model: cfg.models[cfg.defaultProvider] };
   let m;
 
@@ -1199,8 +1200,12 @@ async function route(request, env) {
           msg: d && d.until > now() ? d.msg || null : null, left: await dailyLeft(db, cfg, m) });
       }
       const first = chain[0] || {};
+      // Khu vuc may chu Cloudflare bi Gemini chan theo vi tri (nguoi dung vao qua khu vuc do duoc chuyen sang Groq)
+      const { results: geoRows } = await db.prepare("SELECT key, value FROM kv WHERE key LIKE 'geo:%'").all();
+      const geo = geoRows.map(r => { const v = JSON.parse(r.value); return { colo: r.key.slice(4), n: v.n || 0, first: Math.round(v.first || 0), last: Math.round(v.last || 0),
+        until: v.until > now() ? Math.round(v.until) : null, msg: v.msg || null }; }).sort((a, b) => b.last - a.last);
       return json({ provider: llm.provider, model: llm.model, ok: chain.some(c => c.ok), error: chain.find(c => !c.ok)?.error || null,
-        models: conn[first.provider]?.models || [], chain,
+        models: conn[first.provider]?.models || [], chain, geo,
         defaults: { gen: defaultQuota(env, "gen"), ana: defaultQuota(env, "ana", true), ana_user: defaultQuota(env, "ana", false) } });
     }
 
@@ -1322,9 +1327,20 @@ async function route(request, env) {
   throw new HttpError(404, "Không tìm thấy.");
 }
 
+// rq.colo: trung tam du lieu Cloudflare nhan request (vd. "SIN", "HKG"). Gemini xet vi tri may chu nay -> luu de chuyen Groq dung khu vuc.
+// rq.note: AI phai chay bang nha cung cap du phong (vd. Groq thay Gemini) -> gui kem header X-AI-Note, trinh duyet hien thong bao.
 export async function handle(request, env) {
+  const rq = { colo: String(request.cf?.colo || "").replace(/[^A-Z0-9]/gi, "").slice(0, 8), note: null };
+  const res = await handleRoute(request, env, rq);
+  if (rq.note) {
+    try { res.headers.set("X-AI-Note", encodeURIComponent(rq.note)); } catch { /* phan hoi co header bat bien (vd. chuyen huong) */ }
+  }
+  return res;
+}
+
+async function handleRoute(request, env, rq) {
   try {
-    return await route(request, env);
+    return await route(request, env, rq);
   } catch (e) {
     if (e instanceof WaitSignal) return json({ wait: Math.ceil(e.wait), label: e.label, ...(e.reason ? { reason: e.reason } : {}) });
     if (e instanceof HttpError) return json({ error: e.message, ...(e.code ? { code: e.code } : {}) }, e.status);

@@ -23,8 +23,26 @@ async function api(path, body, method) {
   let res;
   try { res = await fetch(path, opts); } catch { throw new ApiError("Không kết nối được máy chủ. Kiểm tra mạng rồi thử lại.", 0); }
   const data = await res.json().catch(() => ({ error: "Phản hồi không hợp lệ từ máy chủ." }));
+  const note = res.headers.get("x-ai-note");
+  if (note) { try { aiNotice(decodeURIComponent(note)); } catch { /* bo qua header hong */ } }
   if (!res.ok || data.error) throw new ApiError(data.error || res.statusText, res.status, data.code);
   return data;
+}
+
+// Thong bao co dinh khi AI phai chay bang nha cung cap du phong (vd. Groq thay Gemini): ly do + co the cham hon.
+// Nguoi dung dong thi khong hien lai cung noi dung do tren trang nay.
+function aiNotice(text) {
+  if (!text || aiNotice.closed === text) return;
+  let el = $("aiNote");
+  if (!el) {
+    el = document.createElement("div");
+    el.id = "aiNote"; el.className = "ai-note"; el.setAttribute("role", "status");
+    document.body.appendChild(el);
+  }
+  if (el.dataset.text === text) return;
+  el.dataset.text = text;
+  el.innerHTML = `<span class="ai-note-ic" aria-hidden="true">⚠</span><span class="ai-note-tx">${esc(text)}</span><button type="button" class="ai-note-x" aria-label="Đóng thông báo">×</button>`;
+  el.querySelector("button").onclick = () => { aiNotice.closed = text; el.remove(); };
 }
 
 // Goi mot buoc dung AI; neu server bao "cho" (gioi han toc do cua Groq) thi dem nguoc roi goi lai.

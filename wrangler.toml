@@ -3,6 +3,12 @@ name = "khaosat-ai"
 pages_build_output_dir = "public"
 compatibility_date = "2026-11-01"
 
+# Chay phan may chu (/api/*) gan vung Google Cloud Singapore. Gemini xet vi tri may chu goi toi va chan mot so khu vuc
+# (vd. Hong Kong, noi mot so nha mang Viet Nam di qua) -> "User location is not supported".
+# Kiem tra: header "cf-placement" cua /api/me = "remote-SIN" (da chuyen sang Singapore). Cloudflare bo qua thi code tu chuyen Groq.
+[placement]
+region = "gcp:asia-southeast1"
+
 [vars]
 # AI: Gemini Flash Lite (nhanh, it qua tai) -> Gemini 3.1 Flash Lite (du phong, han muc rieng) -> Groq.
 # Moi model: qua tai / loi 5 lan lien tiep (cho 5, 10, 15, 20 giay) hoac het han muc ngay thi chuyen sang model sau (tam bo 15 phut).
