@@ -1763,6 +1763,33 @@ async function geminiTests() {
     assert.equal(mock.gem.length, g0); assert.ok(mock.bodies.length > b0);
     env.GEMINI_API_KEY = "g_test";
 
+    // 7b) Loi cau hinh: project bi chan goi mien phi (403) / model khong con (404) / khoa sai (400 "API key not valid")
+    //     -> chuyen NGAY (khong thu lai 5 lan), tam bo 60 phut, trang quan tri thay ly do
+    clearKv();
+    mock.gfail = { "gemini-3.5-flash-lite": { status: 403, times: 99, message: "The Gemini API free tier is not available for this project. Please set up billing to upgrade to the paid tier at https://aistudio.google.com/billing." },
+      "gemini-3.1-flash-lite": { status: 404, times: 99, message: "This model models/gemini-3.1-flash-lite is no longer available to new users." } };
+    g0 = mock.gem.length; b0 = mock.bodies.length;
+    const r7 = await aiR(u, "/api/ai/suggest", { purpose: "Thử lỗi khóa và model", count: 6 });
+    assert.equal(r7.r.status, 200, JSON.stringify(r7.r.data));
+    assert.equal(r7.reasons.length, 2, r7.reasons.join(" | "));
+    assert.ok(/3\.5-flash-lite\) bị từ chối \(khóa API \/ quyền \/ model\), chuyển sang Gemini \(3\.1-flash-lite\)/.test(r7.reasons[0]), r7.reasons[0]);
+    assert.ok(/3\.1-flash-lite\) bị từ chối.*chuyển sang Groq/.test(r7.reasons[1]), r7.reasons[1]);
+    assert.deepEqual(mock.gem.slice(g0).map(x => x[0]), ["gemini-3.5-flash-lite", "gemini-3.1-flash-lite"], "mỗi model chỉ thử 1 lần");
+    assert.ok(mock.bodies.length > b0, "dùng Groq");
+    const ai7 = (await adm.get("/api/admin/ai")).data;
+    assert.ok(ai7.chain[0].why === "loi_cau_hinh" && /free tier is not available/.test(ai7.chain[0].msg) && ai7.chain[0].down_until - Date.now() / 1000 > 3500, "tạm bỏ 60 phút, có lý do");
+    clearKv();
+    mock.gfail = { "gemini-3.5-flash-lite": { status: 400, times: 1, message: "API key not valid. Please pass a valid API key." } };
+    g0 = mock.gem.length;
+    const r7b = await aiR(u, "/api/ai/suggest", { purpose: "Thử khóa sai", count: 6 });
+    assert.equal(r7b.r.status, 200); assert.ok(/bị từ chối/.test(r7b.reasons[0]));
+    assert.deepEqual(mock.gem.slice(g0).map(x => x[0]), ["gemini-3.5-flash-lite", "gemini-3.1-flash-lite"], "khóa sai -> sang 3.1 Lite");
+    // 400 khac (khong phai loi khoa) KHONG lam chuyen model
+    clearKv(); mock.gfail = { "gemini-3.5-flash-lite": { status: 400, times: 1, message: "Invalid JSON payload received." } };
+    const r7c = await u.post("/api/ai/suggest", { purpose: "Thử lỗi 400 khác", count: 6 });
+    assert.equal(r7c.status, 502, JSON.stringify(r7c.data)); assert.ok(!r7c.data.wait);
+    clearKv(); mock.gfail = {};
+
     // 8) Kiem tra han muc ngay TRUOC khi phan tich file (ca chuoi): khong du -> bao ngay
     Object.assign(env, { GEMINI_DAILY_CALLS: "3", GROQ_DAILY_CALLS: "2" });
     env.DB.db.prepare("DELETE FROM kv WHERE key LIKE 'llmday:%'").run();
@@ -1771,7 +1798,7 @@ async function geminiTests() {
     assert.ok(/Hôm nay không đủ hạn mức AI/.test(noBudget.data.error) && /còn 8 lần/.test(noBudget.data.error), noBudget.data.error);
     await expect(u.post("/api/file/analyze/start", { open: 0 }), 200, "file không có câu mở: đủ hạn mức");
     delete env.GEMINI_DAILY_CALLS; delete env.GROQ_DAILY_CALLS;
-    ok("Gemini: 3.5 Lite trước; quá tải 5 lần (chờ rồi thử lại) / mất kết nối / hết hạn mức ngày → 3.1 Lite → Groq, tạm bỏ 15 phút, dữ liệu chia lại theo trần của model mới, kiểm tra hạn mức cả chuỗi trước khi phân tích, trang quản trị thấy trạng thái");
+    ok("Gemini: 3.5 Lite trước; quá tải 5 lần (chờ rồi thử lại) / mất kết nối / hết hạn mức ngày / lỗi khóa, quyền, model (chuyển ngay) → 3.1 Lite → Groq, tạm bỏ 15 phút, dữ liệu chia lại theo trần của model mới, kiểm tra hạn mức cả chuỗi trước khi phân tích, trang quản trị thấy trạng thái");
   } finally { restore(); mock.gfail = {}; mock.fail = null; clearKv(); }
 }
 

@@ -113,7 +113,7 @@ async function loadOverview() {
   // Chuoi model AI: dung model dau tien chua bi tam bo; qua tai 5 lan / het han muc ngay thi chuyen sang model tiep theo
   const name = (c) => (c.provider === "gemini" ? `Gemini ${c.model.replace(/^gemini-/, "")}` : `Groq ${c.model.replace(/^openai\//, "")}`);
   const state = (c) => !c.ok ? `<span style="color:var(--bad)">lỗi kết nối${c.error ? ": " + esc(c.error) : ""}</span>`
-    : c.down_until ? `<span style="color:var(--warn,#b45309)">tạm bỏ tới ${new Date(c.down_until * 1000).toLocaleTimeString("vi-VN", { hour: "2-digit", minute: "2-digit" })} (${c.why === "het_han_muc" ? "hết hạn mức ngày" : "quá tải"})</span>`
+    : c.down_until ? `<span style="color:var(--warn,#b45309)">tạm bỏ tới ${new Date(c.down_until * 1000).toLocaleTimeString("vi-VN", { hour: "2-digit", minute: "2-digit" })} (${c.why === "het_han_muc" ? "hết hạn mức ngày" : c.why === "loi_cau_hinh" ? "lỗi khóa API / quyền / model" : "quá tải"})</span>${c.msg ? `<div class="muted">${esc(c.msg)}</div>` : ""}`
     : `kết nối tốt${c.left?.calls != null ? ` · còn ${fmtInt(c.left.calls)} lần gọi hôm nay` : ""}`;
   const active = (ai.chain || []).find(c => c.ok && !c.down_until);
   $("ai").innerHTML = (ai.chain || []).length ? `Thứ tự dùng AI (lỗi / quá tải / hết hạn mức thì tự chuyển sang model sau):<ol style="margin:6px 0 0 18px">` +

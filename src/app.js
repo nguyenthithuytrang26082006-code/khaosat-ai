@@ -1195,7 +1195,8 @@ async function route(request, env) {
         const down = await db.prepare("SELECT value FROM kv WHERE key = ?").bind(`down:${m.provider}:${m.model}`).first();
         const d = down ? JSON.parse(down.value) : null;
         chain.push({ ...m, ok: conn[m.provider].ok && (m.provider !== "gemini" || conn.gemini.models.includes(m.model)), error: conn[m.provider].error,
-          down_until: d && d.until > now() ? Math.round(d.until) : null, why: d && d.until > now() ? d.why : null, left: await dailyLeft(db, cfg, m) });
+          down_until: d && d.until > now() ? Math.round(d.until) : null, why: d && d.until > now() ? d.why : null,
+          msg: d && d.until > now() ? d.msg || null : null, left: await dailyLeft(db, cfg, m) });
       }
       const first = chain[0] || {};
       return json({ provider: llm.provider, model: llm.model, ok: chain.some(c => c.ok), error: chain.find(c => !c.ok)?.error || null,

@@ -24,6 +24,9 @@ export class TooLarge extends LLMError {}
 export class Truncated extends LLMError {}
 // Nha cung cap tam thoi khong phuc vu duoc: qua tai (503), loi may chu (500/502/504), treo / mat ket noi
 export class Unavailable extends LLMError {}
+// Loi cau hinh cua mot model: khoa sai / bi thu hoi (401, 400 "API key not valid"), project khong duoc dung (403),
+// model khong con (404). Thu lai khong co ich -> chuyen ngay sang model sau.
+export class Misconfigured extends LLMError {}
 
 // Bao cho trinh duyet: "hay cho `wait` giay roi goi lai buoc nay"
 // reason: cau hien cho nguoi dung khi khong phai cho gioi han toc do (vd. "Gemini đang quá tải, thử lại lần 2/5")
@@ -123,6 +126,9 @@ async function httpJson(url, { body, headers = {}, name, timeoutMs = 120000 } = 
     if (res.status === 429) throw new RateLimited(name, detail, retryAfter(res.headers, raw));
     if (res.status === 413) throw new TooLarge(`Dữ liệu gửi cho AI quá lớn so với giới hạn của gói AI miễn phí (${name} báo lỗi 413).`);
     if ([498, 500, 502, 503, 504].includes(res.status)) throw new Unavailable(`${name} đang quá tải hoặc gặp sự cố (lỗi ${res.status}).`);
+    if ([401, 403, 404].includes(res.status) || (res.status === 400 && /api[ _-]?key/i.test(raw))) {
+      throw new Misconfigured(`${name} từ chối (lỗi ${res.status}: ${res.status === 404 ? "model không còn" : "khóa API / quyền truy cập"}): ${detail.slice(0, 200)}`);
+    }
     throw new LLMError(`${name} lỗi ${res.status}: ${detail.slice(0, 300)}`);
   }
   if (data === null) throw new LLMError(`${name} trả về dữ liệu không hợp lệ.`);
@@ -195,7 +201,7 @@ async function geminiCall(cfg, model, system, user, schema, temperature, effort,
     r = await call();
   } catch (e) {
     // Model khong nhan tham so "suy nghi" -> goi lai khong co tham so nay
-    if (!body.generationConfig.thinkingConfig || !String(e.message).includes("lỗi 400")) throw e;
+    if (!body.generationConfig.thinkingConfig || e instanceof Misconfigured || !String(e.message).includes("lỗi 400")) throw e;
     delete body.generationConfig.thinkingConfig;
     r = await call();
   }
@@ -351,6 +357,16 @@ async function onUnavailable(ctx, llm, m, e) {
   throw new WaitSignal(1, label, `${label} quá tải ${max} lần liên tiếp, chuyển sang ${llmLabel(next)}`);
 }
 
+// Loi cau hinh (khoa sai, project bi chan, model khong con) -> tam bo 60 phut, chuyen ngay sang model tiep theo
+async function onMisconfigured(ctx, llm, m, e) {
+  const chain = chainOf(ctx.cfg, llm), i = chain.findIndex(x => x.provider === m.provider && x.model === m.model);
+  const next = chain[i + 1];
+  if (!next) throw e;
+  await setRate(ctx.db, downKey(m), { until: nowS() + 3600, why: "loi_cau_hinh", msg: String(e.message).slice(0, 200) });
+  ctx.active = null;
+  throw new WaitSignal(1, llmLabel(m), `${llmLabel(m)} bị từ chối (khóa API / quyền / model), chuyển sang ${llmLabel(next)}`);
+}
+
 // Het han muc trong ngay cua mot model trong chuoi -> tam bo toi khi duoc cap lai, chuyen sang model tiep theo
 async function onDaily(ctx, llm, m, e) {
   const chain = chainOf(ctx.cfg, llm), i = chain.findIndex(x => x.provider === m.provider && x.model === m.model);
@@ -410,6 +426,7 @@ export async function llmJson(ctx, llm0, system, user, schema, { temperature = 0
       }
       if (e instanceof RateLimited && e.daily) await onDaily(ctx, llm0, llm, e);
       if (e instanceof Unavailable) await onUnavailable(ctx, llm0, llm, e);
+      if (e instanceof Misconfigured) await onMisconfigured(ctx, llm0, llm, e);
       throw e;
     }
     if (ctx.usage) { ctx.usage.provider = llm.provider; ctx.usage.model = llm.model; }
