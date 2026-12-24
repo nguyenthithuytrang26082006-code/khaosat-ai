@@ -2,7 +2,7 @@
 
 Nền tảng tạo khảo sát trực tuyến có trợ lý AI, tập trung vào **khảo sát nhân sự và giữ chân nhân viên**. Đây là dự án học tập (bài tập cuối kỳ).
 
-🔗 Bản chạy thật: **https://khaosat-ai-490.pages.dev**
+🔗 Bản chạy thật: **https://fptsurvey.pages.dev**. Địa chỉ cũ https://khaosat-ai-490.pages.dev tự chuyển sang địa chỉ mới, giữ nguyên đường dẫn.
 
 ## Tính năng
 
@@ -74,11 +74,11 @@ npm test
 ```bash
 npx wrangler login
 npx wrangler d1 create khaosat-db          # rồi cập nhật database_id trong wrangler.toml
-npx wrangler pages secret put GROQ_API_KEY --project-name khaosat-ai
-npx wrangler pages secret put APP_SECRET   --project-name khaosat-ai
+npx wrangler pages secret put GROQ_API_KEY --project-name fptsurvey
+npx wrangler pages secret put APP_SECRET   --project-name fptsurvey
 # Tùy chọn, để bật đăng nhập Google:
-npx wrangler pages secret put GOOGLE_CLIENT_ID     --project-name khaosat-ai
-npx wrangler pages secret put GOOGLE_CLIENT_SECRET --project-name khaosat-ai
+npx wrangler pages secret put GOOGLE_CLIENT_ID     --project-name fptsurvey
+npx wrangler pages secret put GOOGLE_CLIENT_SECRET --project-name fptsurvey
 npm run deploy
 ```
 
@@ -91,6 +91,12 @@ npx wrangler d1 execute khaosat-db --remote --command "$SQL"
 
 Với đăng nhập Google, tạo OAuth client loại *Web application* trên Google Cloud và thêm Authorized redirect URI:
 `https://<ten-mien-cua-ban>/api/auth/google/callback`
+
+### Địa chỉ cũ khaosat-ai-490.pages.dev
+
+Từ 24/12/2026 web chạy trên dự án Pages `fptsurvey` (https://fptsurvey.pages.dev) ở **tài khoản Cloudflare mới**, với CSDL D1 riêng (dữ liệu chép từ CSDL cũ lúc chuyển). GitHub Actions deploy bằng 2 secret `CLOUDFLARE_API_TOKEN` / `CLOUDFLARE_ACCOUNT_ID` của tài khoản mới.
+
+Dự án cũ `khaosat-ai` (tài khoản cũ) chỉ còn bản chuyển hướng `scripts/chuyen-huong/`: mọi đường dẫn được chuyển sang địa chỉ mới (GET 301, POST 308, giữ nguyên tham số), nên link khảo sát và mã QR đã gửi vẫn dùng được. Deploy lại bản này (đăng nhập tài khoản cũ): `sh scripts/chuyen-huong/deploy.sh`. CSDL D1 cũ giữ nguyên làm bản sao lưu, không còn được ghi.
 
 
 ## Lưu ý

@@ -1,5 +1,5 @@
 # Cau hinh Cloudflare Pages cho ung dung khao sat
-name = "khaosat-ai"
+name = "fptsurvey"
 pages_build_output_dir = "public"
 compatibility_date = "2026-11-01"
 
@@ -24,15 +24,16 @@ GROQ_DAILY_CALLS = "100"
 GEMINI_TOKEN_CAP = "30000"
 GEMINI_DAILY_CALLS = "500"
 
-# Database D1 da tao bang: npx wrangler d1 create khaosat-db
+# Database D1 (tai khoan Cloudflare moi, tu 24/12/2026) tao bang: npx wrangler d1 create khaosat-db --location apac
+# Du lieu chep tu D1 cu (tai khoan cu, id 01dc2251-...) luc chuyen sang fptsurvey.pages.dev; D1 cu giu lai lam ban sao luu.
 [[d1_databases]]
 binding = "DB"
 database_name = "khaosat-db"
-database_id = "01dc2251-be45-4581-bafe-0c49bff215d9"
+database_id = "156b6ee2-49b9-4f85-b9e7-0bedc1c73854"
 
-# Secrets (KHONG ghi vao file nay), dat bang lenh: npx wrangler pages secret put <TEN> --project-name khaosat-ai
+# Secrets (KHONG ghi vao file nay), dat bang lenh: npx wrangler pages secret put <TEN> --project-name fptsurvey
 #   GROQ_API_KEY  : key Groq
 #   GOOGLE_CLIENT_ID / GOOGLE_CLIENT_SECRET : OAuth client (Web application) tren Google Cloud.
-#                   Authorized redirect URI: https://khaosat-ai-490.pages.dev/api/auth/google/callback
+#                   Authorized redirect URI: https://fptsurvey.pages.dev/api/auth/google/callback
 #   APP_SECRET    : chuoi ngau nhien, dung de bam IP khi gioi han so lan dang nhap/dang ky
 # Tai khoan admin (dang nhap bang ten dang nhap) tao bang: PASSWORD='...' node scripts/create-account.mjs <ten> "<Ten hien thi>" admin

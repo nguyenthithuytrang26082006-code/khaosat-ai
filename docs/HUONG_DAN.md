@@ -44,14 +44,14 @@ git init && git add . && git commit -m "Hợp nhất chức năng 3, 4, 5, 6"
 
 ## 3. Triển khai lên Cloudflare
 
-**Cảnh báo:** `.github/workflows/deploy.yml` tự động deploy lên production (https://khaosat-ai-490.pages.dev) mỗi khi có code mới trên nhánh `main`. Vì vậy:
+**Cảnh báo:** `.github/workflows/deploy.yml` tự động deploy lên production (https://fptsurvey.pages.dev) mỗi khi có code mới trên nhánh `main`. Vì vậy:
 
 - Đẩy code lên một **nhánh riêng** (ví dụ `tich-hop-3-6`) và mở Pull Request. Pull Request chỉ chạy kiểm thử, không deploy.
 - Chỉ merge vào `main` sau khi đã sao lưu D1 (mục 2).
 
 Triển khai tay (nếu không dùng GitHub Actions): `npm test` rồi `npm run deploy`.
 
-Không đổi `database_id` trong `wrangler.toml` và không chạy `reset.sql` trên production, vì sẽ xóa dữ liệu. Các secret (`GROQ_API_KEY`, `APP_SECRET`, `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET`, `BREVO_API_KEY`, `MAIL_FROM`) đặt bằng `npx wrangler pages secret put <TÊN> --project-name khaosat-ai`, không ghi vào file code.
+Không đổi `database_id` trong `wrangler.toml` và không chạy `reset.sql` trên production, vì sẽ xóa dữ liệu. Các secret (`GROQ_API_KEY`, `APP_SECRET`, `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET`, `BREVO_API_KEY`, `MAIL_FROM`) đặt bằng `npx wrangler pages secret put <TÊN> --project-name fptsurvey`, không ghi vào file code.
 
 **Để tính năng gửi link qua email hoạt động trên web thật** cần đặt `BREVO_API_KEY` (khóa dạng `xkeysib-...`) và `MAIL_FROM` (địa chỉ người gửi đã xác minh trên Brevo). Thiếu hai biến này, lời mời không gửi được: API trả `ok: false` và mỗi địa chỉ kèm lỗi "Hệ thống chưa cấu hình gửi email".
 
