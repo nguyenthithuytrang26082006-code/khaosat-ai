@@ -18,12 +18,12 @@ export class RateLimited extends LLMError {
   }
 }
 
-// Bao cho trinh duyet: "hay cho `wait` giay roi goi lai buoc nay"
-// Yeu cau qua lon so voi tran token cua mot lan goi (khong goi API)
+// Yeu cau qua lon so voi tran token cua mot lan goi (khong goi API, hoac Groq bao 413)
 export class TooLarge extends LLMError {}
 // Model viet cham tran token nen bi cat ngang (JSON dang do)
 export class Truncated extends LLMError {}
 
+// Bao cho trinh duyet: "hay cho `wait` giay roi goi lai buoc nay"
 export class WaitSignal extends Error {
   constructor(wait, label) {
     super("wait");
@@ -79,6 +79,13 @@ function retryAfter(headers, detail) {
   return d ?? 20;
 }
 
+// Bo thong tin tai khoan (ma to chuc Groq...) va loi quang cao khoi loi tra ve truoc khi hien cho nguoi dung
+export function cleanDetail(text) {
+  return String(text || "").replace(/\s*in organization `?org_[\w-]+`?/gi, "").replace(/`?org_[\w-]{6,}`?/g, "")
+    .replace(/\s*service tier `?[\w-]+`?/gi, "").replace(/\s*Need more tokens\?.*$/is, "").replace(/\s*Upgrade to [^.]*\.?/gi, "")
+    .replace(/https?:\/\/console\.\S+/g, "").trim();
+}
+
 async function httpJson(url, { body, headers = {}, name, timeoutMs = 120000 } = {}) {
   let res;
   try {
@@ -95,8 +102,9 @@ async function httpJson(url, { body, headers = {}, name, timeoutMs = 120000 } = 
   let data = null;
   try { data = JSON.parse(text); } catch { /* xu ly ben duoi */ }
   if (!res.ok) {
-    const detail = String(data?.error?.message || text).slice(0, 400);
-    if (res.status === 429) throw new RateLimited(name, detail, retryAfter(res.headers, detail));
+    const raw = String(data?.error?.message || text).slice(0, 600), detail = cleanDetail(raw).slice(0, 400);
+    if (res.status === 429) throw new RateLimited(name, detail, retryAfter(res.headers, raw));
+    if (res.status === 413) throw new TooLarge(`Dữ liệu gửi cho AI quá lớn so với giới hạn của gói AI miễn phí (${name} báo lỗi 413).`);
     throw new LLMError(`${name} lỗi ${res.status}: ${detail.slice(0, 300)}`);
   }
   if (data === null) throw new LLMError(`${name} trả về dữ liệu không hợp lệ.`);
@@ -242,21 +250,38 @@ export async function tokenCap(db, cfg, llm) {
   return Math.min(cfg.tokenCap || 8000, st?.limit || Infinity);
 }
 
-// ctx = { db, cfg, usage: {tokens, calls} }
-// maxOut: bat che do tran token: phan gui di (uoc luong) + phan model viet ra <= tran (cfg.tokenCap).
+// So ky tu toi da cho phan noi dung (user prompt) de: system + schema + noi dung + out <= tran
+export async function promptRoom(ctx, llm, system, schema, out) {
+  const cap = await tokenCap(ctx.db, ctx.cfg, llm);
+  return Math.floor((cap - out - estTokens(system) - estTokens(JSON.stringify(strictSchema(schema))) - 40) * CHARS_PER_TOKEN);
+}
+
+// ---------------------------------------------- luu tam ket qua tung lan goi ----
+// Mot buoc co the goi AI nhieu lan (nhieu lo y kien, nhieu phan file). Khi phai cho gioi han toc do, trinh duyet goi lai
+// ca buoc: cac lan goi da xong lay lai tu day (khong goi AI lai, khong ton luot). ctx.cache = tien to (vd. ma phien).
+const CACHE_TTL = 3600;
+async function cacheKey(ctx, llm, parts) {
+  const buf = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(JSON.stringify([llm.provider, llm.model, ...parts])));
+  return `aic:${ctx.cache}:` + [...new Uint8Array(buf)].slice(0, 16).map(b => b.toString(16).padStart(2, "0")).join("");
+}
+
+// ctx = { db, cfg, usage: {tokens, calls}, cache? }
+// Moi lan goi deu co tran token: phan gui di (uoc luong) + phan model viet ra <= tran (cfg.tokenCap, mac dinh 8.000).
 //   Model duoc viet toi da min(maxOut, tran - phan gui di); con it hon minOut thi bao TooLarge (khong goi API).
-export async function llmJson(ctx, llm, system, user, schema, { temperature = 0.3, effort, maxOut, minOut = 600 } = {}) {
+export const DEFAULT_OUT = 3000;
+export async function llmJson(ctx, llm, system, user, schema, { temperature = 0.3, effort, maxOut = DEFAULT_OUT, minOut = 1000 } = {}) {
   const label = PROVIDERS[llm.provider];
   const key = `rate:${llm.provider}:${llm.model}`;
-  let need = Math.round((system.length + user.length) / 2.5) + 1500; // uoc luong token cua request
-  let out = null;
-  if (maxOut) {
-    const cap = await tokenCap(ctx.db, ctx.cfg, llm), est = estRequest(system, user, schema);
-    out = Math.min(maxOut, cap - est);
-    if (out < minOut) throw new TooLarge(`Yêu cầu quá lớn: khoảng ${est} token, vượt trần ${cap} token mỗi lần gọi AI.`);
-    need = est + out;
-    if (ctx.usage) ctx.usage.max_request = Math.max(ctx.usage.max_request || 0, need);
+  const ck = ctx.cache ? await cacheKey(ctx, llm, [system, user, schema, temperature, effort || ""]) : null;
+  if (ck) {
+    const hit = await getRate(ctx.db, ck);
+    if (hit && hit.at > Date.now() / 1000 - CACHE_TTL) return hit.v;
   }
+  const cap = await tokenCap(ctx.db, ctx.cfg, llm), est = estRequest(system, user, schema);
+  const out = Math.min(maxOut, cap - est);
+  if (out < minOut) throw new TooLarge(`Dữ liệu gửi cho AI quá lớn: khoảng ${est} token, vượt trần ${cap} token mỗi lần gọi AI (gói miễn phí).`);
+  const need = est + out;
+  if (ctx.usage) ctx.usage.max_request = Math.max(ctx.usage.max_request || 0, need);
   const st = await getRate(ctx.db, key);
   const wait = neededWait(st, need);
   if (wait > 0) throw new WaitSignal(wait, label);
@@ -279,19 +304,23 @@ export async function llmJson(ctx, llm, system, user, schema, { temperature = 0.
     ctx.usage.calls += 1;
     if (ctx.usage.log) ctx.usage.log.push({ tokens: r.tokens, prompt: r.prompt_tokens, limit: need });
     await addDayUsage(ctx.db, llm, r.tokens);
-    // Che do tran token: viet cham tran thi ket qua co the thieu (vd. bo sot thu cuoi lo) -> bao de goi lai voi yeu cau nho hon
-    if (maxOut && r.truncated) throw new Truncated(`${label} viết chạm trần token nên bị cắt ngang.`);
+    // Viet cham tran thi ket qua co the thieu (vd. bo sot thu cuoi lo) -> bao de goi lai voi yeu cau nho hon
+    if (r.truncated) throw new Truncated(`${label} viết chạm trần token nên bị cắt ngang.`);
+    let v;
     try {
-      return JSON.parse(r.content);
+      v = JSON.parse(r.content);
     } catch (e) {
-      if (r.truncated) throw new Truncated(`${label} viết chạm trần token nên bị cắt ngang.`);
       if (attempt >= 2) throw new LLMError(`Model trả về JSON không hợp lệ, hãy thử lại: ${e.message}`);
-      if (maxOut) {
-        // goi lai: cho them thoi gian hoi token
-        const w = neededWait(rateFromHeaders(r.headers), need);
-        if (w > 0) throw new WaitSignal(w, label);
-      }
+      // goi lai: cho them thoi gian hoi token
+      const w = neededWait(rateFromHeaders(r.headers), need);
+      if (w > 0) throw new WaitSignal(w, label);
+      continue;
     }
+    if (ck) {
+      await setRate(ctx.db, ck, { at: Date.now() / 1000, v });
+      if (Math.random() < 0.05) await ctx.db.prepare("DELETE FROM kv WHERE key LIKE 'aic:%' AND json_extract(value, '$.at') < ?").bind(Date.now() / 1000 - CACHE_TTL).run();
+    }
+    return v;
   }
 }
 

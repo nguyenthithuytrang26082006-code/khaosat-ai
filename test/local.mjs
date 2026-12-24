@@ -6,7 +6,8 @@ import { readFileSync } from "node:fs";
 import assert from "node:assert/strict";
 import { handle } from "../src/app.js";
 import { hashPassword } from "../src/auth.js";
-import { estRequest } from "../src/llm.js";
+import { estRequest, config } from "../src/llm.js";
+import { summarize } from "../src/survey.js";
 
 const REAL = process.argv.includes("--real");
 const ADMIN_EMAIL = "admin@test.vn"; // email cu cua admin: nay chi la nguoi dung thuong
@@ -32,7 +33,7 @@ class D1 {
 
 // ------------------------------------------------------------ Groq gia lap ----
 const MOCK_URL = "https://mock.groq.test/openai/v1";
-const mock = { suggestCalls: 0, prompts: [], bodies: [], google: {} };
+const mock = { suggestCalls: 0, prompts: [], bodies: [], google: {}, over: [], fail: null, failAt: null };
 const GOOGLE_CID = "cid-test.apps.googleusercontent.com";
 const fakeJwt = (payload) => ["e30", Buffer.from(JSON.stringify(payload)).toString("base64url"), "sig"].join(".");
 const realFetch = globalThis.fetch;
@@ -112,6 +113,24 @@ function mockFetch(url, init = {}) {
   const schema = body.response_format.json_schema.schema;
   mock.prompts.push(body.messages.map(m => m.content).join("\n"));
   mock.bodies.push(body);
+  // Bat bien: MOI lan goi AI deu co tran phan viet ra va (uoc luong phan gui di + phan viet ra) <= 8.000 token
+  const need = estRequest(body.messages[0].content, body.messages[1].content, schema) + (body.max_completion_tokens || Infinity);
+  if (!(need <= 8000)) mock.over.push({ need, max: body.max_completion_tokens, head: body.messages[1].content.slice(0, 80) });
+  // Groq strict json_schema: moi object phai liet ke DU cac khoa trong required (thieu -> Groq that bao loi 400)
+  (function strict(sc, path) {
+    if (!sc || typeof sc !== "object") return;
+    if (sc.type === "object" && sc.properties) {
+      const miss = Object.keys(sc.properties).filter(k => !(sc.required || []).includes(k));
+      if (miss.length || sc.additionalProperties !== false) mock.over.push({ schema: path, miss });
+      for (const [k, v] of Object.entries(sc.properties)) strict(v, `${path}.${k}`);
+    }
+    if (sc.items) strict(sc.items, `${path}[]`);
+  })(schema, "schema");
+  // Gia lap loi cua Groq: mock.fail = { status, message } (mot lan, hoac tai lan goi thu mock.failAt)
+  if (mock.fail && (mock.failAt === null || mock.bodies.length === mock.failAt)) {
+    const f = mock.fail; mock.fail = null; mock.failAt = null;
+    return reply({ error: { message: f.message } }, f.status);
+  }
   if (schema.properties.questions && ++mock.suggestCalls === 1) {
     return reply({ error: { message: "Rate limit reached (TPM). Please try again in 1.1s." } }, 429);
   }
@@ -1483,6 +1502,115 @@ async function fileTests() {
   ok("file: tạo khảo sát từ file, phân tích file (run riêng, làm sạch dữ liệu, bỏ mã sai, nhóm <8 người), hạn mức, giới hạn bước & dung lượng");
 }
 
+async function tokenTests() {
+  console.log("== Trần 8.000 token cho mọi lần gọi AI: file kết quả rất lớn, văn bản dài, lỗi 413, lưu tạm khi phải chờ");
+  const u = await register("Người Token", "token@test.vn", "10.0.8.1");
+  const since = (k) => mock.bodies.slice(k);
+  const userOf = (b) => b.messages[1].content;
+  const fits = (bodies) => bodies.every(b => b.max_completion_tokens > 0 &&
+    estRequest(b.messages[0].content, b.messages[1].content, b.response_format.json_schema.schema) + b.max_completion_tokens <= 8000);
+
+  // ---- file ket qua co kich thuoc toi da: 200 cot, cau hoi dai, 31 lua chon, 12 nhom so sanh, 5 cau mo x 20 chu de
+  const long = (t, n) => (t + " ").repeat(Math.ceil(n / (t.length + 1))).slice(0, n);
+  const stats = [];
+  for (let i = 1; i <= 200; i++) {
+    const q = long(`Câu hỏi số ${i} về môi trường làm việc và chính sách nhân sự`, 300);
+    if (i % 40 === 0) stats.push({ id: `c${i}`, question: q, group: long("Nhóm câu hỏi", 120), kind: "text", answered: 900 });
+    else if (i % 3 === 0) stats.push({ id: `c${i}`, question: q, group: long("Nhóm", 120), kind: "choice", answered: 900,
+      dist: Array.from({ length: 31 }, (_, k) => [long(`Lựa chọn ${k + 1} rất dài`, 100), 29, null]) });
+    else stats.push({ id: `c${i}`, question: q, group: long("Nhóm", 120), kind: "likert", answered: 900, mean: 3.4, mean5: 3.4, median: 3, sd: 1.1,
+      scale: [1, 5], high_pct: 48, low_pct: 21, dist: [["Rất không đồng ý", 90, 1], ["Không đồng ý", 99, 2], ["Phân vân", 270, 3], ["Đồng ý", 300, 4], ["Rất đồng ý", 141, 5]] });
+  }
+  const groups = Array.from({ length: 12 }, (_, g) => ({ group: `Phòng ban số ${g + 1}`, n: 75, index: 3 + g / 20,
+    values: Object.fromEntries(stats.filter(s => s.kind === "likert").slice(0, 30).map((s, k) => [s.id, 3 + ((g + k) % 9) / 10])) }));
+  const analysis = { n: 900, overall: { mean: 3.4, items: 120 },
+    sections: Array.from({ length: 30 }, (_, k) => ({ id: `s${k}`, name: long(`Nhóm tiêu chí ${k + 1}`, 120), items: 5, mean: 3.3, alpha: 0.81 })),
+    segments: { question: long("Bạn thuộc phòng ban nào", 300), cols: stats.filter(s => s.kind === "likert").slice(0, 30).map(s => ({ id: s.id, name: s.question })), groups },
+    stats };
+  const theme = (k) => ({ name: `Chủ đề ${k}`, description: long("Mô tả chủ đề góp ý của nhân viên", 200), sentiment: k % 2 ? "tieu_cuc" : "tich_cuc", count: 40 + k,
+    examples: [long("Ví dụ trích dẫn ý kiến nhân viên số một", 300), long("Ví dụ hai", 300), long("Ví dụ ba", 300)] });
+  const themes = Object.fromEntries(stats.filter(s => s.kind === "text").map(s => [s.id, { themes: Array.from({ length: 20 }, (_, k) => theme(k + 1)), no_content: 5,
+    serious: { count: 3, quotes: [long("bị quấy rối và xúc phạm", 300), long("ép làm thêm giờ", 300), long("không an toàn", 300)] } }]));
+  const st = (await expect(u.post("/api/file/analyze/start"), 200, "bắt đầu")).data;
+  let k0 = mock.bodies.length;
+  const a = (await expect(u.ai("/api/file/analyze/summary", { run: st.run, analysis, themes, purpose: "Đo gắn kết", filename: "lon.xlsx" }), 200, "tóm tắt file rất lớn")).data;
+  const sumBodies = since(k0);
+  assert.ok(fits(sumBodies), "mọi lần gọi khi tóm tắt file lớn đều ≤ 8.000 token");
+  assert.ok(sumBodies.length >= 3, `file quá lớn → AI nhận xét theo từng phần rồi gộp (${sumBodies.length} lần gọi)`);
+  assert.ok(/PHẦN 1\/\d+/.test(userOf(sumBodies[0])) && /NHẬN XÉT TỪNG PHẦN/.test(userOf(sumBodies.at(-1))), "tầng 1: từng phần; tầng 2: gộp");
+  // moi cau hoi deu duoc dua vao mot phan nao do (khong bo du lieu)
+  const partText = sumBodies.slice(0, -1).map(userOf).join("\n");
+  for (const q of a.stats) assert.ok(partText.includes(`[${q.id}] `), `câu ${q.id} có trong một phần`);
+  assert.ok(a.summary && a.summary.issues.some(i => /^K\d/.test(i.evidence[0] || "") || i.evidence.some(e => /^K/.test(e))), "ý kiến nghiêm trọng vẫn được đưa vào vấn đề");
+  assert.equal(a.stats.length, 200);
+
+  // ---- khao sat tren web (nhan su) lon: 50 cau, danh sach chon dai, 12 nhom so sanh -> tom tat vua tran, co muc nghi viec
+  const qs = [{ id: "q1", question: "Bạn thuộc phòng ban nào?", type: "single_choice", options: Array.from({ length: 12 }, (_, g) => `Phòng ban số ${g + 1}`) }];
+  for (let i = 2; i <= 50; i++) {
+    const question = long(`Câu ${i}: anh chị đánh giá thế nào về chính sách và môi trường làm việc`, 400);
+    if (i % 12 === 0) qs.push({ id: `q${i}`, question, type: "open_text", options: [] });
+    else if (i % 2) qs.push({ id: `q${i}`, question, type: "dropdown", options: Array.from({ length: 40 }, (_, k) => long(`Lựa chọn ${k + 1} của câu ${i}`, 120)) });
+    else qs.push({ id: `q${i}`, question, type: "scale", options: [], scale: ["Rất không đồng ý", "Rất đồng ý"] });
+  }
+  const resp = Array.from({ length: 120 }, (_, r) => Object.fromEntries(qs.map((q, j) => [q.id,
+    q.type === "scale" ? 1 + ((r + j) % 5) : q.type === "open_text" ? long(`Ý kiến ${r} câu ${q.id}`, 200) : q.options[(r + j) % q.options.length]])));
+  const tq = Object.fromEntries(qs.filter(q => q.type === "open_text").map(q => [q.id, { themes: Array.from({ length: 20 }, (_, k) => ({ ...theme(k + 1), idx: [k, k + 20] })), no_content: 0 }]));
+  const usage = { tokens: 0, calls: 0 };
+  k0 = mock.bodies.length;
+  const sres = await summarize({ db: env.DB, cfg: config(env), usage, cache: "test-sv" }, { provider: "groq", model: "openai/gpt-oss-120b" },
+    { title: "Khảo sát gắn kết", description: "", purpose: "Đo gắn kết", topic: "gan_ket", questions: qs }, resp, tq, "Ưu tiên ngân sách", "q1");
+  const svBodies = since(k0);
+  assert.ok(fits(svBodies) && svBodies.length >= 2, `khảo sát lớn: ${svBodies.length} lần gọi, đều ≤ 8.000 token`);
+  assert.ok(svBodies.at(-1).response_format.json_schema.schema.properties.retention_risk, "lần gộp cuối vẫn viết mục nguy cơ nghỉ việc");
+  assert.ok(sres.hr && sres.summary.retention_risk, "có nguy cơ nghỉ việc");
+  // goi lai (vd. sau khi phai cho): lay tu bo nho tam, khong goi AI lan nao
+  k0 = mock.bodies.length;
+  await summarize({ db: env.DB, cfg: config(env), usage, cache: "test-sv" }, { provider: "groq", model: "openai/gpt-oss-120b" },
+    { title: "Khảo sát gắn kết", description: "", purpose: "Đo gắn kết", topic: "gan_ket", questions: qs }, resp, tq, "Ưu tiên ngân sách", "q1");
+  assert.equal(mock.bodies.length, k0, "gọi lại cùng phiên không tốn thêm lượt AI");
+
+  // ---- y kien mo: 1.500 y kien dai 300 ky tu -> nhieu lo vua tran, khong bo y kien nao, gop chu de nhieu vong
+  const texts = Array.from({ length: 1500 }, (_, i) => long(`Ý kiến thứ ${i} của nhân viên về chế độ đãi ngộ và áp lực công việc`, 300));
+  k0 = mock.bodies.length;
+  const th = (await expect(u.ai("/api/file/analyze/themes", { run: st.run, question: "Góp ý?", purpose: "Đo gắn kết", texts }), 200, "nhóm chủ đề 1.500 ý kiến dài")).data;
+  const thBodies = since(k0);
+  assert.ok(fits(thBodies), "mọi lô ý kiến đều ≤ 8.000 token");
+  const listed = new Set(thBodies.flatMap(b => [...userOf(b).matchAll(/^\[(\d+)\] Ý kiến/gm)].map(m => +m[1])));
+  assert.equal(listed.size, 1500, "đủ 1.500 ý kiến được gửi cho AI");
+  assert.ok(thBodies.some(b => b.response_format.json_schema.schema.properties.themes.items.properties.sources), "có bước gộp chủ đề");
+  assert.ok(th.themes.length >= 1);
+
+  // ---- tao khao sat tu file Word dai (15.000 ky tu) -> chia nhieu phan, ghep cau hoi, bo cau trung
+  const doc = ["Tên file: dai.docx", "Đây là văn bản của một bản khảo sát/bảng câu hỏi (Word/PDF).", ""];
+  for (let i = 1; doc.join("\n").length < 15000; i++) doc.push(`Câu ${i}. ${long("Anh chị đánh giá thế nào về chính sách phúc lợi của công ty", 150)}?`, "A. Rất tốt", "B. Tốt", "C. Bình thường", "D. Chưa tốt");
+  k0 = mock.bodies.length;
+  const ff = (await expect(u.ai("/api/ai/from-file", { digest: doc.join("\n").slice(0, 15000) }), 200, "tạo khảo sát từ file dài")).data;
+  const ffBodies = since(k0);
+  assert.ok(fits(ffBodies), "mọi phần của file đều ≤ 8.000 token");
+  assert.ok(ffBodies.length >= 2 && ffBodies.every(b => userOf(b).includes("Tên file: dai.docx")), "file dài được chia nhiều phần, phần nào cũng có tên file");
+  assert.ok(ffBodies.every(b => !/^[A-D]\. /.test(userOf(b).split("<<<\n")[1] || "")), "không cắt giữa câu hỏi và các lựa chọn");
+  assert.equal(ff.questions.length, 4, "câu trùng ở các phần được gộp lại");
+
+  // ---- phai cho giua chung: goi lai khong lam lai phan da xong (lay tu bo nho tam)
+  const doc2 = doc.join("\n").replace(/phúc lợi/g, "đào tạo").slice(0, 15000);
+  k0 = mock.bodies.length;
+  mock.fail = { status: 429, message: "Rate limit reached for model `openai/gpt-oss-120b` in organization `org_01abcdefghijk` service tier `on_demand` on tokens per minute (TPM): Limit 8000. Please try again in 1.1s." };
+  mock.failAt = k0 + 2;
+  await expect(u.ai("/api/ai/from-file", { digest: doc2 }), 200, "chờ giới hạn rồi làm tiếp");
+  const parts2 = since(k0).map(userOf);
+  assert.equal(parts2.filter(p => /PHẦN 1\//.test(p)).length, 1, "phần 1 không bị gọi lại sau khi chờ");
+  assert.equal(parts2.filter(p => /PHẦN 2\//.test(p)).length, 2, "phần 2 được gọi lại sau khi chờ");
+
+  // ---- Groq bao 413 / het han muc ngay: thong bao tieng Viet, khong lo ma to chuc
+  mock.fail = { status: 413, message: "Request too large for model `openai/gpt-oss-120b` in organization `org_01m868ya38e7` service tier `on_demand` on tokens per minute (TPM): Limit 8000, Requested 8852, please reduce your message size and try again. Need more tokens? Upgrade to Dev Tier today at https://console.groq.com/settings/billing" };
+  const e413 = await expect(u.post("/api/ai/suggest", { purpose: "Đo mức hài lòng của nhân viên" }), 502, "413 → báo lỗi");
+  assert.ok(/quá lớn/.test(e413.data.error) && !/org_|console\.groq|Upgrade/i.test(e413.data.error), e413.data.error);
+  mock.fail = { status: 429, message: "Rate limit reached for model `openai/gpt-oss-120b` in organization `org_01m868ya38e7` service tier `on_demand` on requests per day (RPD): Limit 100, Used 100. Please try again in 7m12s. Need more tokens? Upgrade to Dev Tier today at https://console.groq.com/settings/billing" };
+  const eDay = await expect(u.post("/api/ai/suggest", { purpose: "Đo mức hài lòng của nhân viên" }), 502, "hết hạn mức ngày");
+  assert.ok(/hạn mức trong ngày/.test(eDay.data.error) && !/org_|console\.groq|Upgrade/i.test(eDay.data.error), eDay.data.error);
+  ok("trần token: file 200 cột chia phần rồi gộp, 1.500 ý kiến dài chia lô đủ, file Word dài chia phần không cắt giữa câu, chờ giới hạn không làm lại, lỗi 413 dễ hiểu và không lộ mã tổ chức");
+}
+
 async function insightTests() {
   console.log("== Lọc theo thời gian, so sánh các kỳ, chỉnh sửa kết quả AI");
   const own = await register("Chủ Chỉ số", "chiso@test.vn", "10.0.7.1"), other = await register("Người Lạ", "la@test.vn", "10.0.7.2");
@@ -1592,5 +1720,11 @@ async function realRun() {
   assert.equal(a.hr, sug.topic !== "khac");
 }
 
-if (REAL) await realRun(); else { await mainTests(); await feedbackTests(); await accountTests(); await emailAuthTests(); await noMailTests(); await deadlineTests(); await guestTests(); await taxonomyTests(); await metricTests(); await fileTests(); await insightTests(); }
+if (REAL) await realRun(); else {
+  await mainTests(); await feedbackTests(); await accountTests(); await emailAuthTests(); await noMailTests(); await deadlineTests(); await guestTests();
+  await taxonomyTests(); await metricTests(); await fileTests(); await insightTests(); await tokenTests();
+  assert.ok(mock.bodies.length > 50);
+  assert.deepEqual(mock.over, [], "mọi lần gọi AI trong toàn bộ kiểm thử đều ≤ 8.000 token và có trần phần AI viết ra");
+  ok(`trần token: cả ${mock.bodies.length} lần gọi AI trong kiểm thử đều ≤ 8.000 token`);
+}
 console.log("\nTất cả kiểm thử đều đạt.");

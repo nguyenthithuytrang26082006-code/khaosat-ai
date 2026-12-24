@@ -1,11 +1,12 @@
 // AI goi y cau hoi, thong ke (tinh bang code, khong giao cho LLM), nhom chu de, tom tat.
-import { llmJson, LLMError } from "./llm.js";
+import { llmJson, LLMError, TooLarge, Truncated, promptRoom } from "./llm.js";
+import { fitSummary, spreadCols } from "./fit.js";
 import { QTYPES, CHOICE_TYPES, NUMERIC_TYPES, activeTopics, isActiveTopic, isHrTopic, identityRisks } from "./questions.js";
 import { findSerious, sanitizeSerious, sanitizeByGroup, countByGroup, describeByGroup, enforceSerious, softenSmallSample,
   smallSampleHint, smallSampleNote, newFacts, addFacts, distFacts, verifyNumbers, concentrationOf, describeConcentration, enforceConcentration } from "./guard.js";
 
 const SENTIMENTS = ["tich_cuc", "tieu_cuc", "trung_lap"];
-const BATCH = 50;             // so y kien (da gop trung) moi lan gui LLM
+const BATCH = 50;             // toi da so y kien (da gop trung) moi lan gui LLM; y kien dai thi lo nho hon de vua tran token
 const MAX_ANSWER_CHARS = 300; // cat y kien qua dai truoc khi gui LLM
 export const MIN_GROUP = 8;   // nhom < 8 nguoi: chi hien so lieu, khong ket luan
 
@@ -62,7 +63,7 @@ Hãy tạo đúng ${count} câu hỏi theo các quy tắc:
 - Ưu tiên các câu giúp đưa ra quyết định nêu trên và giúp phát hiện nguy cơ nghỉ việc.
 "title": tiêu đề ngắn. "description": 1-2 câu giới thiệu khảo sát cho người trả lời (nêu rõ khảo sát ẩn danh nếu phù hợp).
 "topic": chủ đề phù hợp nhất, một trong: ${topics}.`;
-  const out = await llmJson(ctx, llm, system, user, SUGGEST_SCHEMA, { temperature: 0.7 });
+  const out = await llmJson(ctx, llm, system, user, SUGGEST_SCHEMA, { temperature: 0.7, maxOut: 5500, minOut: 2500 });
 
   const questions = [];
   for (const q of out.questions || []) {
@@ -150,11 +151,14 @@ const MERGE_SCHEMA = { type: "object", properties: { themes: { type: "array", it
 const themeRange = (n) => (n <= 3 ? [1, Math.max(1, n)] : [3, Math.min(7, Math.max(3, Math.floor((n + 1) / 2)))]);
 const sentimentOf = (s) => (SENTIMENTS.includes(s) ? s : "trung_lap");
 
-async function themesForBatch(ctx, llm, purpose, question, entries, offset) {
-  const listing = entries.map((e, i) => `[${offset + i}] ${e.text}` + (e.idx.length > 1 ? ` (x${e.idx.length} người)` : "")).join("\n");
-  const [lo, hi] = themeRange(entries.length);
-  const system = "Bạn là nhà phân tích dữ liệu khảo sát, chuyên mã hóa ý kiến mở thành chủ đề. Viết tiếng Việt có dấu.";
-  const user = `Mục đích khảo sát: ${purpose}
+const THEME_SYSTEM = "Bạn là nhà phân tích dữ liệu khảo sát, chuyên mã hóa ý kiến mở thành chủ đề. Viết tiếng Việt có dấu.";
+const THEME_OUT = 3000, THEME_MIN_OUT = 1500;   // phan model viet ra moi lo (chu de + danh sach ma)
+const MERGE_OUT = 2500, MERGE_MIN_OUT = 1200;
+const themeLine = (e, i) => `[${i}] ${e.text}` + (e.idx.length > 1 ? ` (x${e.idx.length} người)` : "");
+
+function themesPrompt(purpose, question, listing, n) {
+  const [lo, hi] = themeRange(n);
+  return `Mục đích khảo sát: ${purpose}
 Câu hỏi: ${question}
 Các ý kiến (số trong ngoặc vuông là mã; "(x3 người)" nghĩa là 3 người trả lời giống nhau):
 ${listing}
@@ -164,7 +168,12 @@ Yêu cầu:
 - "name": 2-6 từ. "description": 1 câu ngắn (tối đa 15 từ) mô tả chủ đề.
 - Ý kiến lẻ không hợp chủ đề nào: đưa vào chủ đề tên "Khác". Riêng ý kiến lẻ nhưng NGHIÊM TRỌNG (ảnh hưởng sức khỏe, an toàn, quyền lợi) thì giữ thành chủ đề riêng.
 - "ids": mã các ý kiến thuộc chủ đề. Một ý kiến nói nhiều ý có thể thuộc nhiều chủ đề. Không bỏ sót ý kiến nào.`;
-  const out = await llmJson(ctx, llm, system, user, THEMES_SCHEMA, { temperature: 0.2, effort: "low" });
+}
+
+async function themesForBatch(ctx, llm, purpose, question, entries, offset) {
+  const listing = entries.map((e, i) => themeLine(e, offset + i)).join("\n");
+  const out = await llmJson(ctx, llm, THEME_SYSTEM, themesPrompt(purpose, question, listing, entries.length), THEMES_SCHEMA,
+    { temperature: 0.2, effort: "low", maxOut: THEME_OUT, minOut: THEME_MIN_OUT });
   const valid = new Set(entries.map((_, i) => offset + i));
   const themes = [];
   for (const t of out.themes || []) {
@@ -176,16 +185,42 @@ Yêu cầu:
   return themes;
 }
 
-async function mergeThemes(ctx, llm, question, themes) {
-  const listing = themes.map((t, i) => `[${i}] ${t.name}: ${t.description} (${t.ids.length} ý kiến)`).join("\n");
-  const user = `Câu hỏi: ${question}
+// Chia y kien thanh cac lo vua tran token (toi da BATCH y kien moi lo); tra ve [[vi tri bat dau, so y kien], ...]
+export function packBatches(lengths, room, max = BATCH) {
+  const out = [];
+  let start = 0, used = 0;
+  lengths.forEach((len, i) => {
+    if (i > start && (i - start >= max || used + len + 1 > room)) { out.push([start, i - start]); start = i; used = 0; }
+    used += len + 1;
+  });
+  if (lengths.length > start) out.push([start, lengths.length - start]);
+  return out;
+}
+
+// Lo bi cat ngang (AI viet cham tran) hoac qua lon -> chia doi va goi lai, khong bo y kien nao
+async function themesSafe(ctx, llm, purpose, question, uniq, offset, count) {
+  try {
+    return await themesForBatch(ctx, llm, purpose, question, uniq.slice(offset, offset + count), offset);
+  } catch (e) {
+    if (!(e instanceof Truncated || e instanceof TooLarge) || count < 2) throw e;
+    const half = Math.ceil(count / 2);
+    return [...await themesSafe(ctx, llm, purpose, question, uniq, offset, half),
+      ...await themesSafe(ctx, llm, purpose, question, uniq, offset + half, count - half)];
+  }
+}
+
+const MERGE_SYSTEM = "Bạn là nhà phân tích dữ liệu khảo sát. Viết tiếng Việt có dấu.";
+const mergeLine = (t, i) => `[${i}] ${t.name}: ${t.description} (${t.ids.length} ý kiến)`;
+const mergePrompt = (question, listing) => `Câu hỏi: ${question}
 Các chủ đề được trích từ nhiều lô (có thể trùng ý nhau):
 ${listing}
 
 Gộp các chủ đề trùng hoặc gần nghĩa thành tối đa 7 chủ đề. Mỗi chủ đề mới liệt kê mã ("sources") của các chủ đề cũ được gộp vào.
 Mỗi chủ đề cũ phải nằm trong đúng một chủ đề mới.`;
-  const out = await llmJson(ctx, llm, "Bạn là nhà phân tích dữ liệu khảo sát. Viết tiếng Việt có dấu.", user, MERGE_SCHEMA,
-    { temperature: 0.1, effort: "low" });
+
+async function mergeThemes(ctx, llm, question, themes) {
+  const out = await llmJson(ctx, llm, MERGE_SYSTEM, mergePrompt(question, themes.map(mergeLine).join("\n")), MERGE_SCHEMA,
+    { temperature: 0.1, effort: "low", maxOut: MERGE_OUT, minOut: MERGE_MIN_OUT });
   const merged = [], used = new Set();
   for (const t of out.themes || []) {
     const src = (t.sources || []).filter(i => Number.isInteger(i) && i >= 0 && i < themes.length && !used.has(i));
@@ -198,14 +233,34 @@ Mỗi chủ đề cũ phải nằm trong đúng một chủ đề mới.`;
   return merged;
 }
 
+// Gop bi cat ngang -> giu nguyen cac chu de (khong mat y kien nao), khong bao loi
+async function mergeSafe(ctx, llm, question, themes) {
+  try { return await mergeThemes(ctx, llm, question, themes); } catch (e) { if (e instanceof Truncated || e instanceof TooLarge) return themes; throw e; }
+}
+
+// Nhieu chu de qua (nhieu lo) -> gop theo tung nhom vua tran, lap lai den khi con mot nhom
+async function mergeAll(ctx, llm, question, themes) {
+  const room = await promptRoom(ctx, llm, MERGE_SYSTEM, MERGE_SCHEMA, MERGE_OUT) - mergePrompt(question, "").length - 100;
+  for (let round = 0; round < 4; round++) {
+    const groups = packBatches(themes.map((t, i) => mergeLine(t, i).length), room, 60);
+    if (groups.length === 1) return mergeSafe(ctx, llm, question, themes);
+    const next = [];
+    for (const [start, count] of groups) next.push(...(count > 1 ? await mergeSafe(ctx, llm, question, themes.slice(start, start + count)) : themes.slice(start, start + count)));
+    if (next.length >= themes.length) return next; // khong gop them duoc
+    themes = next;
+  }
+  return themes;
+}
+
 // Mot buoc phan tich: nhom chu de cho 1 cau hoi mo
 export async function analyzeOpenText(ctx, llm, purpose, question, texts) {
   const { uniq, skipped } = prepareTexts(texts);
+  // Cho trong cho danh sach y kien = tran token - phan viet ra - loi dan (tinh voi so chu de lon nhat cho an toan)
+  const room = await promptRoom(ctx, llm, THEME_SYSTEM, THEMES_SCHEMA, THEME_OUT) - themesPrompt(purpose, question, "", BATCH).length - 100;
+  const batches = packBatches(uniq.map((e, i) => themeLine(e, i).length), room);
   let themes = [];
-  for (let off = 0; off < uniq.length; off += BATCH) {
-    themes.push(...await themesForBatch(ctx, llm, purpose, question, uniq.slice(off, off + BATCH), off));
-  }
-  if (uniq.length > BATCH && themes.length > 1) themes = await mergeThemes(ctx, llm, question, themes);
+  for (const [off, count] of batches) themes.push(...await themesSafe(ctx, llm, purpose, question, uniq, off, count));
+  if (batches.length > 1 && themes.length > 1) themes = await mergeAll(ctx, llm, question, themes);
   // Dem nguoi va lay trich dan nguyen van bang code -> khong the bi "bia"
   // idx = vi tri cac y kien (trong mang texts) thuoc chu de -> dung de dem theo nhom (phong ban...)
   const result = themes.map(t => {
@@ -295,43 +350,57 @@ const LABELS = { single_choice: "chọn 1", multiple_choice: "chọn nhiều", d
   rating: "đánh giá 1-5 sao", nps: "NPS 0-10", open_text: "câu hỏi mở" };
 const SENT = { tich_cuc: "tích cực", tieu_cuc: "tiêu cực", trung_lap: "trung lập" };
 
-export function describeStats(stats, n, segments) {
-  const lines = [`Tổng số người trả lời: ${n} (mỗi người ≈ ${(100 / n).toFixed(1)}%).`,
+export function describeStats(stats, n, segments, lvl = 0) {
+  const r = describeStatsParts(stats, n, segments, lvl);
+  return [r.head, ...r.items, r.tail].filter(Boolean).join("\n");
+}
+
+const clipT = (t, k) => (t.length > k ? t.slice(0, k - 1).trimEnd() + "…" : t);
+
+// lvl: 0 = day du; 1 = gon (bo phan bo diem cau da co diem TB, 1 trich dan ngan); 2 = rat gon (cat cau hoi, it lua chon, khong trich dan)
+export function describeStatsParts(stats, n, segments, lvl = 0) {
+  const head = [`Tổng số người trả lời: ${n} (mỗi người ≈ ${(100 / n).toFixed(1)}%).`,
     `Ngưỡng "nổi bật": chủ đề/lựa chọn có từ ${notableThreshold(n)} người trở lên.`];
   const sizes = Object.fromEntries((segments?.groups || []).map(g => [g.group, g.n]));
+  const qLen = [1e9, 110, 60][lvl], items = [];
   for (const st of stats) {
-    const a = st.answered;
-    const head = `\n[${st.id}] ${st.question} (${LABELS[st.type]}, ${a} người trả lời`;
+    const a = st.answered, lines = [];
+    const head1 = `[${st.id}] ${clipT(st.question, qLen)} (${LABELS[st.type]}, ${a} người trả lời`;
     if (st.counts) {
-      lines.push(head + ")");
-      for (const [o, c] of Object.entries(st.counts).sort((x, y) => y[1] - x[1])) lines.push(`   - ${o}: ${c} (${a ? Math.round(100 * c / a) : 0}%)`);
+      lines.push(head1 + ")");
+      const all = Object.entries(st.counts).sort((x, y) => y[1] - x[1]), keep = lvl ? all.slice(0, [99, 8, 5][lvl]) : all;
+      for (const [o, c] of keep) lines.push(`   - ${lvl ? clipT(o, 60) : o}: ${c} (${a ? Math.round(100 * c / a) : 0}%)`);
+      if (all.length > keep.length) lines.push(`   - (+${all.length - keep.length} lựa chọn ít người hơn)`);
     } else if (st.type === "nps") {
-      lines.push(head + "; 0 = chắc chắn không, 10 = chắc chắn có)");
+      lines.push(head1 + "; 0 = chắc chắn không, 10 = chắc chắn có)");
       lines.push(`   Điểm NPS ${st.nps} (ủng hộ 9-10: ${st.groups.promoters}, trung lập 7-8: ${st.groups.passives}, phản đối 0-6: ${st.groups.detractors}); TB ${st.mean}/10`);
     } else if (st.distribution) {
-      lines.push(head + `; 1 = ${st.scale[0]}, 5 = ${st.scale[1]})`);
-      lines.push(`   Trung bình ${st.mean}/5; phân bố: ` + Object.entries(st.distribution).map(([k, v]) => `${k}đ: ${v}`).join(", "));
+      lines.push(head1 + `; 1 = ${st.scale[0]}, 5 = ${st.scale[1]})`);
+      lines.push(`   Trung bình ${st.mean}/5` + (lvl ? "" : "; phân bố: " + Object.entries(st.distribution).map(([k, v]) => `${k}đ: ${v}`).join(", ")));
     } else {
-      lines.push(head + (st.no_content ? `; ${st.no_content} người không góp ý cụ thể)` : ")"));
+      lines.push(head1 + (st.no_content ? `; ${st.no_content} người không góp ý cụ thể)` : ")"));
       for (const t of st.themes || []) {
-        const ex = t.examples[0] ? ` VD: "${t.examples[0].slice(0, 120)}"` : "";
-        lines.push(`   - [${t.code}] ${t.name} (${SENT[t.sentiment]}): ${t.count} người (${Math.round(100 * t.count / n)}%) — ${t.description}.${ex}` +
+        const ex = t.examples[0] && lvl < 2 ? ` VD: "${t.examples[0].slice(0, lvl ? 80 : 120)}"` : "";
+        lines.push(`   - [${t.code}] ${t.name} (${SENT[t.sentiment]}): ${t.count} người (${Math.round(100 * t.count / n)}%)${lvl < 2 ? ` — ${t.description}.` : ""}${ex}` +
           describeByGroup(t.by_group, sizes, MIN_GROUP) + describeConcentration(concentrationOf(t, n, sizes, MIN_GROUP)));
       }
       if (st.serious) lines.push(`   - [${st.serious.code}] Ý KIẾN NGHIÊM TRỌNG (code tự phát hiện theo từ khóa): ${st.serious.count} người` +
-        describeByGroup(st.serious.by_group, sizes, MIN_GROUP) + ` — trích: ${st.serious.quotes.slice(0, 3).map(q => `"${q.slice(0, 150)}"`).join("; ")}`);
+        describeByGroup(st.serious.by_group, sizes, MIN_GROUP) + ` — trích: ${st.serious.quotes.slice(0, [3, 2, 1][lvl]).map(q => `"${q.slice(0, [150, 120, 100][lvl])}"`).join("; ")}`);
     }
+    items.push("\n" + lines.join("\n"));
   }
+  const tail = [];
   if (segments) {
     const ok = segments.groups.filter(g => g.enough);
-    lines.push(`\nSO SÁNH THEO NHÓM (theo [${segments.qid}]), chỉ tính nhóm có từ ${MIN_GROUP} người:`);
+    tail.push(`\nSO SÁNH THEO NHÓM (theo [${segments.qid}]), chỉ tính nhóm có từ ${MIN_GROUP} người${lvl < 2 ? "" : "; chỉ liệt kê các câu chênh lệch rõ nhất giữa các nhóm"}:`);
     if (ok.length >= 2 && segments.scale_questions.length) {
-      for (const g of ok) lines.push(`   - ${g.group} (n=${g.n}): ` + Object.entries(g.means).filter(([, v]) => v !== null).map(([k, v]) => `[${k}] TB ${v}`).join("; "));
+      const cols = lvl < 2 ? segments.scale_questions : spreadCols(segments.scale_questions, ok);
+      for (const g of ok) tail.push(`   - ${g.group} (n=${g.n}): ` + cols.map(c => [c.id, g.means[c.id]]).filter(([, v]) => v !== null && v !== undefined).map(([k, v]) => `[${k}] TB ${v}`).join("; "));
     } else {
-      lines.push(`   Không đủ nhóm có từ ${MIN_GROUP} người để so sánh → KHÔNG kết luận về khác biệt giữa các nhóm.`);
+      tail.push(`   Không đủ nhóm có từ ${MIN_GROUP} người để so sánh → KHÔNG kết luận về khác biệt giữa các nhóm.`);
     }
   }
-  return lines.join("\n");
+  return { head: head.join("\n"), items, tail: tail.join("\n") };
 }
 
 // Chi giu ma bang chung hop le; bo nhan dinh khong co bang chung
@@ -406,11 +475,12 @@ export async function summarize(ctx, llm, survey, responses, themesByQ, decision
 
   const system = "Bạn là nhà phân tích khảo sát cẩn thận. Chỉ dựa vào dữ liệu được cung cấp, không bịa thêm. " +
     "Không tự tính lại hay làm tròn khác các con số đã cho. Viết tiếng Việt có dấu, súc tích.";
-  const user = `Mục đích khảo sát: ${purpose}
-Quyết định cần đưa ra từ kết quả: ${decision || "không nêu"}
+  const context = `Mục đích khảo sát: ${purpose}
+Quyết định cần đưa ra từ kết quả: ${decision || "không nêu"}`;
+  const prompt = (data) => `${context}
 
 KẾT QUẢ (đã tính chính xác):
-${describeStats(stats, n, segments)}
+${data}
 
 Hãy viết:
 - summary: 3-5 câu tóm tắt kết quả chung${decision ? ", hướng vào quyết định cần đưa ra" : ""}.
@@ -426,7 +496,8 @@ ${hr ? `\nĐây là khảo sát NHÂN SỰ, mục tiêu cuối cùng là giữ c
 ` : ""}Mỗi mục trong highlights/issues/positives/notable/recommendations${hr ? "/quick_actions và retention_risk" : ""} có "evidence": danh sách mã làm bằng chứng — mã câu hỏi (vd. "q3"), mã chủ đề (vd. "C1") hoặc mã ý kiến nghiêm trọng (vd. "K1"). Không có bằng chứng thì không viết mục đó.
 ${SERIOUS_RULE}${SEGMENT_RULE}Mọi con số phải lấy đúng từ KẾT QUẢ ở trên và kèm mã của chính câu/chủ đề chứa con số đó.${smallSampleHint(n)}
 Nếu dữ liệu không đủ để kết luận điều gì, hãy nói rõ "không đủ dữ liệu".`;
-  let summary = await llmJson(ctx, llm, system, user, hr ? HR_SUMMARY_SCHEMA : SUMMARY_SCHEMA, { temperature: 0.2 });
+  let summary = await fitSummary(ctx, llm, { system, schema: hr ? HR_SUMMARY_SCHEMA : SUMMARY_SCHEMA,
+    render: (lvl) => describeStatsParts(stats, n, segments, lvl), prompt, context, rules: SERIOUS_RULE + SEGMENT_RULE });
   const valid = [...stats.map(st => st.id), ...stats.flatMap(st => (st.themes || []).map(t => t.code)), ...serious.map(s => s.code)];
   summary = cleanSummary(summary, valid, hr);
   guardSummary(summary, { n, serious, facts: surveyFacts(stats, n, segments), hr, conc: concList(stats, n, segments) });

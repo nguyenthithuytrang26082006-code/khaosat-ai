@@ -688,7 +688,7 @@ async function route(request, env) {
     await assertQuota(db, env, user, "gen");
     const b = await readJson(request);
     const usage = { tokens: 0, calls: 0 };
-    const out = await surveyFromFile({ db, cfg, usage }, llm, String(b.digest || ""));
+    const out = await surveyFromFile({ db, cfg, usage, cache: `ff${user.id}` }, llm, String(b.digest || ""));
     await addUsage(db, user.id, "gen", 1, usage.tokens);
     return json({ ...out, quota: await quotaInfo(db, env, user) });
   }
@@ -714,11 +714,11 @@ async function route(request, env) {
       const texts = cleanTexts(b.texts);
       if (!texts.length) return json({ themes: [], no_content: 0, usage: { tokens: 0, calls: 0 } });
       const question = String(b.question || "Câu hỏi mở").trim().slice(0, 300);
-      const { result, usage } = await runStep(db, run, user, (usage) => analyzeOpenText({ db, cfg, usage }, llm, purpose || question, question, texts));
+      const { result, usage } = await runStep(db, run, user, (usage) => analyzeOpenText({ db, cfg, usage, cache: run.id }, llm, purpose || question, question, texts));
       return json({ ...result, usage });
     }
     if (action === "summary") {
-      const { result, usage } = await runStep(db, run, user, (usage) => analyzeFile({ db, cfg, usage }, llm, b));
+      const { result, usage } = await runStep(db, run, user, (usage) => analyzeFile({ db, cfg, usage, cache: run.id }, llm, b));
       const prev = b.usage || {};
       result.usage = {
         tokens: usage.tokens + (parseInt(prev.tokens, 10) || 0), calls: usage.calls + (parseInt(prev.calls, 10) || 0),
@@ -977,7 +977,7 @@ async function route(request, env) {
       const qs = validateQuestions(Array.isArray(b.questions) ? b.questions : s.questions).filter(q => q.question);
       if (!qs.length) throw new HttpError(400, "Chưa có câu hỏi nào để gắn nhãn.");
       const usage = { tokens: 0, calls: 0 };
-      const labels = await suggestLabels({ db, cfg, usage }, llm, qs);
+      const labels = await suggestLabels({ db, cfg, usage, cache: `lb${user.id}` }, llm, qs);
       await addUsage(db, user.id, "gen", 1, usage.tokens);
       return json({ labels, quota: await quotaInfo(db, env, user) });
     }
@@ -1119,7 +1119,7 @@ async function route(request, env) {
         if (!q) throw new HttpError(400, "Câu hỏi mở không hợp lệ.");
         const texts = computeStats([q], responses)[0].texts;
         if (!texts.length) return json({ themes: [], no_content: 0, usage: { tokens: 0, calls: 0 } });
-        const { result, usage } = await runStep(db, run, user, (usage) => analyzeOpenText({ db, cfg, usage }, llm, purpose, q.question, texts));
+        const { result, usage } = await runStep(db, run, user, (usage) => analyzeOpenText({ db, cfg, usage, cache: run.id }, llm, purpose, q.question, texts));
         return json({ ...result, usage });
       }
 
@@ -1130,7 +1130,7 @@ async function route(request, env) {
         }
         const decision = String(b.decision ?? s.decision ?? "").trim().slice(0, 500);
         const { result: analysis, usage } = await runStep(db, run, user,
-          (usage) => summarize({ db, cfg, usage }, llm, s, responses, b.themes || {}, decision, seg));
+          (usage) => summarize({ db, cfg, usage, cache: run.id }, llm, s, responses, b.themes || {}, decision, seg));
         const prev = b.usage || {};
         analysis.usage = {
           tokens: usage.tokens + (parseInt(prev.tokens, 10) || 0), calls: usage.calls + (parseInt(prev.calls, 10) || 0),

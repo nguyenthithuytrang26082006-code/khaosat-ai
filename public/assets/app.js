@@ -27,14 +27,16 @@ async function api(path, body, method) {
   return data;
 }
 
-// Goi mot buoc dung AI; neu server bao "cho" (gioi han toc do cua Groq) thi dem nguoc roi goi lai
+// Goi mot buoc dung AI; neu server bao "cho" (gioi han toc do cua Groq) thi dem nguoc roi goi lai.
+// Buoc lon (nhieu lo y kien, file dai) goi AI nhieu lan, moi lan phai cho ~1 phut (goi mien phi 8.000 token/phut);
+// cac lan da xong duoc may chu luu tam nen goi lai khong lam lai tu dau.
 async function aiStep(path, body, onStatus) {
   let waited = 0;
   for (;;) {
     const r = await api(path, body);
     if (!r.wait) return { r, waited };
-    if (waited + r.wait > 300) throw new Error(`${r.label}: phải chờ giới hạn quá lâu, hãy thử lại sau ít phút.`);
-    for (let left = r.wait; left > 0; left--) { onStatus?.(`Đang chờ giới hạn tốc độ của ${r.label}… còn ${left} giây`); await sleep(1000); }
+    if (r.wait > 300 || waited + r.wait > 1800) throw new Error(`${r.label}: phải chờ giới hạn quá lâu, hãy thử lại sau ít phút.`);
+    for (let left = r.wait; left > 0; left--) { onStatus?.(`Đang chờ giới hạn tốc độ của ${r.label}… còn ${left} giây (dữ liệu lớn nên AI xử lý theo từng phần)`); await sleep(1000); }
     waited += r.wait;
   }
 }

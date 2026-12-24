@@ -113,6 +113,16 @@ Xem `docs/TICH_HOP.md` (nguồn gốc từng chức năng, lỗi đã sửa, k�
 - Số liệu (tỷ lệ % từng mức, theo phòng ban / chủ đề / tuần) do code tính từ mức của từng thư. Điểm 5 mức cũ được đổi tự động một lần: 1–2 → Không hài lòng, 3 → Bình thường, 4–5 → Hài lòng.
 - Mỗi lần gọi AI: phần gửi đi (ước lượng 2,5 ký tự/token, phía an toàn) + phần AI viết ra (`max_completion_tokens`) ≤ `LLM_TOKEN_CAP` (8.000). Lô thư tự thu nhỏ theo độ dài thư. Trước khi chạy, hệ thống kiểm tra hạn mức trong ngày (`GROQ_DAILY_TOKENS`, `GROQ_DAILY_CALLS`, số lần gọi còn lại Groq báo về) và báo ngay nếu không đủ.
 
+### Trần 8.000 token cho MỌI lần gọi AI (gói Groq miễn phí)
+
+- Mọi lần gọi AI (gợi ý câu hỏi, tạo khảo sát từ file, nhóm chủ đề câu mở, tóm tắt kết quả, phân tích file, so sánh, gợi ý nhãn, hộp thư) đều có `max_completion_tokens` và được kiểm tra trước khi gửi: phần gửi đi (ước lượng) + phần AI viết ra ≤ `LLM_TOKEN_CAP`. Không bao giờ gửi yêu cầu mà Groq sẽ từ chối (lỗi 413).
+- Dữ liệu lớn không bị bỏ, chỉ xử lý thành nhiều lần gọi (`src/fit.js`):
+  - Ý kiến câu mở: chia lô theo độ dài ý kiến (tối đa 50 ý kiến/lô); lô bị cắt ngang thì chia đôi gọi lại; nhiều chủ đề thì gộp theo nhiều vòng.
+  - Tóm tắt kết quả (khảo sát trên web và file tải lên): thử bản mô tả đầy đủ → bản gọn → bản rất gọn; vẫn không vừa thì AI nhận xét từng phần câu hỏi rồi viết nhận xét tổng từ các nhận xét đó. Con số vẫn do code tính và được đối chiếu như cũ.
+  - Tạo khảo sát từ file Word/PDF dài: chia văn bản thành nhiều phần (cắt trước câu hỏi mới, không tách câu hỏi khỏi các lựa chọn), ghép câu hỏi và bỏ câu trùng.
+- Một bước gọi AI nhiều lần thì mỗi lần thường phải chờ ~1 phút (8.000 token/phút). Kết quả từng lần được lưu tạm 1 giờ (bảng `kv`, khóa `aic:`), nên khi trình duyệt chờ xong và gọi lại, các lần đã xong không bị gọi lại.
+- Lỗi từ Groq hiển thị bằng tiếng Việt, đã bỏ mã tổ chức (`org_…`) và lời quảng cáo nâng cấp.
+
 ### Biểu đồ đường
 
 - **So sánh khảo sát**: chỉ số chung và điểm từng câu hỏi theo các khảo sát (trục ngang theo thời gian). Chỉ ghép câu có nội dung giống nhau (bỏ qua hoa/thường, dấu câu, khoảng trắng) và cùng loại câu; câu không có ở khảo sát nào được báo rõ, đường bị ngắt, không tự tạo số liệu.
