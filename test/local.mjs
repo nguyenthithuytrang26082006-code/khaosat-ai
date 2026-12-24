@@ -144,6 +144,20 @@ function mockFetch(url, init = {}) {
       "x-ratelimit-remaining-requests": "90", "x-ratelimit-limit-requests": "100", "x-ratelimit-reset-requests": "2h" });
 }
 
+// Cac truong ma responseSchema cua Gemini nhan (truong khac -> Gemini that tra loi 400 "Unknown name ...")
+const GEM_SCHEMA_KEYS = new Set(["type", "format", "title", "description", "nullable", "enum", "maxItems", "minItems", "properties", "required",
+  "minProperties", "maxProperties", "minLength", "maxLength", "pattern", "example", "anyOf", "propertyOrdering", "default", "items", "minimum", "maximum"]);
+function badGeminiKey(s, at) {
+  if (!s || typeof s !== "object" || Array.isArray(s)) return null;
+  for (const [k, v] of Object.entries(s)) {
+    if (!GEM_SCHEMA_KEYS.has(k)) return { k, at };
+    const subs = k === "properties" ? Object.entries(v || {}).map(([n, x]) => [x, `${at}.properties.${n}`])
+      : k === "items" ? [[v, `${at}.items`]] : k === "anyOf" ? (v || []).map((x, i) => [x, `${at}.anyOf[${i}]`]) : [];
+    for (const [x, p] of subs) { const bad = badGeminiKey(x, p); if (bad) return bad; }
+  }
+  return null;
+}
+
 // Gemini gia lap: tra loi theo responseSchema; gfail[model] gia lap qua tai (503), het han muc ngay (429), mat ket noi ("net")
 function mockGemini(url, init) {
   const reply = (obj, status = 200) => Promise.resolve(new Response(JSON.stringify(obj), { status }));
@@ -156,6 +170,12 @@ function mockGemini(url, init) {
   // Bat bien: moi lan goi Gemini co tran phan viet ra va (uoc luong phan gui di + phan viet ra) <= 30.000 token
   const need = estRequest(sys, user, schema) + (gc.maxOutputTokens || Infinity);
   if (!(need <= 30000)) mock.over.push({ gemini: model, need });
+  // Bat bien: khuon JSON gui Gemini chi gom cac truong Gemini nhan (vd. khong co additionalProperties)
+  const bad = badGeminiKey(gc.responseSchema, "generation_config.response_schema");
+  if (bad) {
+    mock.over.push({ geminiSchema: bad.k, at: bad.at });
+    return reply({ error: { code: 400, message: `Invalid JSON payload received. Unknown name "${bad.k}" at '${bad.at}': Cannot find field.`, status: "INVALID_ARGUMENT" } }, 400);
+  }
   const f = mock.gfail[model];
   if (f && f.times > 0) {
     f.times--;
@@ -1728,6 +1748,19 @@ async function geminiTests() {
     g0 = mock.gem.length;
     await expect(u.ai("/api/file/analyze/themes", { run: st2.run, question: "Góp ý?", texts: ["Lương thấp quá", "Sếp hay la mắng", "Đồng nghiệp tốt"] }), 200, "nhóm chủ đề");
     assert.deepEqual(mock.gem[g0][1].generationConfig.thinkingConfig, { thinkingLevel: "low" });
+    // khuon JSON co san additionalProperties (AI tom tat so sanh, AI goi y nhan): gui Gemini phai bo truong nay
+    const QL = [{ question: "Bạn hài lòng với công việc?", type: "scale" }, { question: "Tôi sẽ còn làm ở đây sang năm", type: "scale" },
+      { question: "Bạn có ý định nghỉ việc không?", type: "single_choice", options: ["Có", "Không"] }];
+    const mkg = async () => (await expect(adm.post("/api/surveys", { title: "KS Gemini " + Math.random(), topic: "gan_ket", questions: QL, anonymous: false }), 200, "tạo")).data;
+    const ga = await mkg(), gb = await mkg();
+    g0 = mock.gem.length; b0 = mock.bodies.length;
+    await expect(adm.post(`/api/surveys/${ga.id}/suggest-labels`, { questions: QL.map((q, i) => ({ ...q, id: "q" + (i + 1) })) }), 200, "AI gợi ý nhãn bằng Gemini");
+    for (const x of [ga, gb]) await expect(adm.post(`/api/surveys/${x.id}/publish`), 200, "đăng");
+    const gs = (await expect(adm.post("/api/compare/summary", { ids: [ga.id, gb.id] }), 200, "AI tóm tắt so sánh bằng Gemini")).data;
+    assert.ok(gs.summary, "có tóm tắt");
+    assert.equal(mock.bodies.length, b0, "không phải chuyển sang Groq");
+    assert.ok(mock.gem.length - g0 >= 2 && mock.gem.slice(g0).every(x => !JSON.stringify(x[1].generationConfig.responseSchema).includes("additionalProperties")),
+      "khuôn gửi Gemini không có additionalProperties");
 
     // 5) 3.5 Lite het han muc ngay -> chuyen ngay (khong thu lai 5 lan), tam bo toi khi duoc cap lai
     mock.gfail["gemini-3.5-flash-lite"] = { status: 429, times: 99, message: "You exceeded your current quota... * Quota exceeded for metric: generativelanguage.googleapis.com/generate_content_free_tier_requests, limit: 500, model: gemini-3.5-flash-lite, description: Generate content requests per day limit exceeded on Free Tier.\nPlease retry in 4h30m37.1s." };

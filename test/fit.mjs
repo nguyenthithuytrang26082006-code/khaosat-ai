@@ -4,7 +4,7 @@ import { splitText, packParts, spreadCols } from "../src/fit.js";
 import { packBatches, describeStatsParts, unionByName } from "../src/survey.js";
 import "../public/assets/fileimport.js";
 import { describeFileParts, describeFileStats, sanitizeFileStats } from "../src/fileanalysis.js";
-import { cleanDetail } from "../src/llm.js";
+import { cleanDetail, toGeminiSchema } from "../src/llm.js";
 
 const ok = (m) => console.log("  ✓", m);
 console.log("== Chia phần vừa trần token");
@@ -97,4 +97,9 @@ const t6 = FI.parseTable([["Điều gì khiến bạn gắn kết nhất?", "Gó
 const c6 = FI.infer(t6);
 assert.deepEqual(c6.map(c => c.kind), ["choice", "text"]);
 ok("câu chọn có tiêu đề giống câu mở (vài đáp án lặp lại) vẫn là câu chọn; câu mở thật vẫn là câu mở");
+const gsch = toGeminiSchema({ type: "object", additionalProperties: false, required: ["type", "changes"],
+  properties: { type: { type: "string", enum: ["a", "b"] }, changes: { type: "array", items: { type: "object", additionalProperties: false, required: ["text"], properties: { text: { type: "string" } } } } } });
+assert.deepEqual(gsch, { type: "OBJECT", required: ["type", "changes"],
+  properties: { type: { type: "STRING", enum: ["a", "b"] }, changes: { type: "ARRAY", items: { type: "OBJECT", required: ["text"], properties: { text: { type: "STRING" } } } } } });
+ok("khuôn JSON gửi Gemini: bỏ additionalProperties ở mọi cấp, kiểu viết hoa, giữ nguyên tên trường (kể cả trường tên \"type\") và giá trị enum");
 console.log("Kiểm thử chia phần vừa trần token đều đạt.");

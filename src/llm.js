@@ -146,14 +146,21 @@ export function strictSchema(schema) {
   return schema;
 }
 
-// Gemini responseSchema dung kieu viet hoa (STRING, OBJECT, ...)
+// Gemini responseSchema dung kieu viet hoa (STRING, OBJECT, ...) va KHONG nhan "additionalProperties"
+// (chi Groq can; gui kem thi Gemini tu choi ca yeu cau: loi 400 "Unknown name additionalProperties") -> bo di.
+// Ten cac truong trong "properties" giu nguyen (ke ca truong ten "type").
 export function toGeminiSchema(schema) {
   if (Array.isArray(schema)) return schema.map(toGeminiSchema);
-  if (schema && typeof schema === "object") {
-    return Object.fromEntries(Object.entries(schema).map(([k, v]) =>
-      [k, k === "type" && typeof v === "string" ? v.toUpperCase() : toGeminiSchema(v)]));
+  if (!schema || typeof schema !== "object") return schema;
+  const out = {};
+  for (const [k, v] of Object.entries(schema)) {
+    if (k === "additionalProperties") continue;
+    if (k === "type" && typeof v === "string") out[k] = v.toUpperCase();
+    else if (k === "properties" && v && typeof v === "object") out[k] = Object.fromEntries(Object.entries(v).map(([name, s]) => [name, toGeminiSchema(s)]));
+    else if (k === "enum" || k === "required") out[k] = v;
+    else out[k] = toGeminiSchema(v);
   }
-  return schema;
+  return out;
 }
 
 async function groqCall(cfg, model, system, user, schema, temperature, effort, maxOut) {
