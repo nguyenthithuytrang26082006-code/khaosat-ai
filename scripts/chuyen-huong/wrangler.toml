@@ -1,0 +1,8 @@
+# Ban CHUYEN HUONG cho dia chi cu https://khaosat-ai-490.pages.dev (du an Pages "khaosat-ai", tai khoan Cloudflare CU).
+# Web da chuyen sang https://fptsurvey.pages.dev (tai khoan Cloudflare moi); dia chi cu chi con chuyen nguoi dung sang dia chi moi,
+# giu nguyen duong dan + tham so (link khao sat /s/<ma>, ma QR da gui van dung duoc).
+# Deploy 1 lan, dang nhap tai khoan Cloudflare CU:  sh scripts/chuyen-huong/deploy.sh
+# (script chep thu muc nay ra ngoai repo truoc: deploy ngay trong repo thi wrangler tron ca cau hinh + .dev.vars o thu muc goc.)
+name = "khaosat-ai"
+pages_build_output_dir = "dist"
+compatibility_date = "2026-11-01"
