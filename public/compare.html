@@ -92,24 +92,29 @@ function render() {
   $("rTitle").textContent = `${d.field_label ? d.field_label + " › " : ""}${d.topic_label}`;
   $("warns").innerHTML = d.warnings.map(w => `<div class="cp-warn">⚠ ${esc(w)}</div>`).join("");
   $("tHead").innerHTML = `<tr><th>Chỉ số</th>${d.surveys.map(s => `<th class="n" title="${esc(s.title)}">${esc(s.code || s.title)}</th>`).join("")}<th class="n">Thay đổi (đầu → cuối)</th></tr>`;
-  $("tBody").innerHTML = `<tr><td><span class="muted">Khảo sát</span></td>${d.surveys.map(s => `<td class="n"><a href="/results?id=${s.id}">${esc(s.title.slice(0, 22))}${s.title.length > 22 ? "…" : ""}</a><div class="muted">${fmtDate(s.at)}</div></td>`).join("")}<td></td></tr>` +
-    d.metrics.map(m => `<tr><td><b>${esc(m.label)}</b>${m.comparable ? "" : ' <span title="Chưa đủ điều kiện so sánh" style="color:#b7791f">⚠</span>'}</td>
-      ${m.values.map(v => `<td class="n">${fx(v.v, m.unit)}</td>`).join("")}<td class="n">${m.comparable && m.overall ? deltaChip(m.overall, m.unit) : '<span class="cp-na">không kết luận</span>'}</td></tr>`).join("");
-  // Bieu do duong: truc X = cac khao sat theo thoi gian
-  const X = d.surveys.map(s => s.code || s.title.slice(0, 18));
+  // Chi so khong co du lieu o khao sat nao: an dong, ghi ly do o cuoi bang (khong hien ca hang "—")
+  const shown = d.metrics.filter(m => !m.empty), hidden = d.metrics.filter(m => m.empty);
+  // Ky khao sat (nhap khi luu tu file / nam trong ten): hien thay cho ngay luu, ngay luu de trong chu thich
+  const when = (s) => s.period_label ? `<div title="Lưu lúc ${esc(fmtDate(s.at))}${s.period_src === "ten" ? " · kỳ lấy từ năm trong tên khảo sát" : ""}"><b>Kỳ ${esc(s.period_label)}</b></div>` : `<div class="muted">${fmtDate(s.at)}</div>`;
+  $("tBody").innerHTML = `<tr><td><span class="muted">Khảo sát</span></td>${d.surveys.map(s => `<td class="n"><a href="/results?id=${s.id}">${esc(s.title.slice(0, 22))}${s.title.length > 22 ? "…" : ""}</a>${when(s)}</td>`).join("")}<td></td></tr>` +
+    shown.map(m => `<tr><td><b>${esc(m.label)}</b>${m.comparable ? "" : ' <span title="Chưa đủ điều kiện so sánh" style="color:#b7791f">⚠</span>'}${m.hint ? `<div class="muted" style="font-size:.8rem;font-weight:400">${esc(m.hint)}</div>` : ""}</td>
+      ${m.values.map(v => `<td class="n">${fx(v.v, m.unit)}</td>`).join("")}<td class="n">${m.comparable && m.overall ? deltaChip(m.overall, m.unit) : '<span class="cp-na">không kết luận</span>'}</td></tr>`).join("") +
+    (hidden.length ? `<tr><td colspan="${d.surveys.length + 2}" class="muted" id="cpHidden" style="font-size:.85rem">Không hiển thị vì chưa có dữ liệu: ${hidden.map(m => `<b>${esc(m.label)}</b>${m.empty_why ? ` (${esc(m.empty_why)})` : ""}`).join("; ")}.</td></tr>` : "");
+  // Bieu do duong: truc X = cac khao sat theo thoi gian (ky khao sat neu co)
+  const X = d.surveys.map(s => (s.code || s.title.slice(0, 18)) + (s.period_label ? ` · ${s.period_label}` : ""));
   const notes = (m) => m.values.map((v, i) => `${d.surveys[i].title} · ${fmtInt(d.surveys[i].n)} người trả lời`);
   // Chi ve chi so co du lieu; chi so khong co du lieu o khao sat nao thi ghi ro ten (khong ve duong rong)
+  // Chi ve chi so co du lieu; nhom khong co chi so nao co du lieu thi an ca nhom (da ghi ly do o cuoi bang)
   const line = (keys, unit, max, title) => {
-    const ms = d.metrics.filter(m => keys.includes(m.key)), has = ms.filter(m => m.values.some(v => v.v !== null)), none = ms.filter(m => !has.includes(m));
-    const note = none.length ? `<p class="muted" style="margin:.2rem 0 0">Chưa có dữ liệu: ${none.map(m => esc(m.label)).join(", ")}.</p>` : "";
-    if (!has.length) return `<h3>${title}</h3>${note}`;
+    const has = shown.filter(m => keys.includes(m.key));
+    if (!has.length) return "";
     return `<h3>${title}</h3>` + lineChartHtml({ x: X, unit, min: unit === "%" ? 0 : 1, max, title, yTitle: unit === "%" ? "%" : "Điểm /5",
-      series: has.map(m => ({ name: m.label + (m.comparable ? "" : " ⚠ (thang đo khác nhau)"), values: m.values.map(v => v.v), notes: notes(m) })) }) + note;
+      series: has.map(m => ({ name: m.label + (m.comparable ? "" : " ⚠ (thang đo khác nhau)"), values: m.values.map(v => v.v), notes: notes(m) })) });
   };
-  $("lineScore").innerHTML = line(["sat", "eng"], "/5", 5, "Điểm (thang 5, cao = tốt)");
+  $("lineScore").innerHTML = line(["topic", "sat", "eng"], "/5", 5, "Điểm (thang 5, cao = tốt)");
   $("lineRate").innerHTML = line(["turnover", "rate"], "%", 100, "Tỷ lệ (%)");
   // Chi tiet tang/giam va canh bao cua tung chi so (giu nguyen cach tinh)
-  $("charts").innerHTML = d.metrics.map(m => `<div class="cp-metric"><div class="row"><b style="flex:1">${esc(m.label)}</b>${m.comparable && m.overall ? deltaChip(m.overall, m.unit) : '<span class="cp-na">không kết luận</span>'}</div>
+  $("charts").innerHTML = shown.map(m => `<div class="cp-metric"><div class="row"><b style="flex:1">${esc(m.label)}</b>${m.comparable && m.overall ? deltaChip(m.overall, m.unit) : '<span class="cp-na">không kết luận</span>'}</div>
       ${m.warnings.map(w => `<div class="cp-warn">⚠ ${esc(w)}</div>`).join("")}
       ${m.comparable ? `<div class="muted">${m.steps.map((c, i) => c ? `${esc(c.from)} → ${esc(c.to)}: ${deltaChip(c, m.unit)}` : "").filter(Boolean).join(" &nbsp; ")}</div>` : ""}</div>`).join("");
   renderQuestions();
@@ -135,7 +140,7 @@ function renderQuestions() {
 }
 function drawQuestions() {
   const d = DATA, qs = (d.questions || []).filter(q => QSEL.includes(q.key));
-  const X = d.surveys.map(s => s.code || s.title.slice(0, 18));
+  const X = d.surveys.map(s => (s.code || s.title.slice(0, 18)) + (s.period_label ? ` · ${s.period_label}` : ""));
   const RAW = { scale: "/5", rating: "/5", nps: "/10" };
   $("qChart").innerHTML = qs.length ? lineChartHtml({ x: X, unit: "/5", min: 1, max: 5, title: "Điểm từng câu hỏi", yTitle: "Điểm /5",
     series: qs.map(q => ({ name: q.label.length > 60 ? q.label.slice(0, 59) + "…" : q.label, code: `C${q.values.find(Boolean).pos}`,

@@ -152,6 +152,26 @@ export function assertNotPastDay(v, label = "Ngày") {
     throw new HttpError(400, `${label} không được nằm trong quá khứ (theo giờ Việt Nam).`);
 }
 
+// Ky khao sat (nam hoac thang/nam): "2024" | "6/2024" | "06/2024" | "2024-06" -> "2024" | "2024-06"; rong -> null
+export function normPeriod(v) {
+  const t = String(v ?? "").trim();
+  if (!t) return null;
+  let m, y, mo = null;
+  if ((m = /^(\d{4})$/.exec(t))) y = +m[1];
+  else if ((m = /^(?:T|th[aá]ng\s*)?(\d{1,2})\s*[/.-]\s*(\d{4})$/i.exec(t))) { mo = +m[1]; y = +m[2]; }
+  else if ((m = /^(\d{4})\s*[/.-]\s*(\d{1,2})$/.exec(t))) { y = +m[1]; mo = +m[2]; }
+  if (!y || y < 1990 || y > 2100 || (mo !== null && (mo < 1 || mo > 12)))
+    throw new HttpError(400, "Kỳ khảo sát phải có dạng năm (VD: 2024) hoặc tháng/năm (VD: 06/2024).");
+  return mo === null ? String(y) : `${y}-${String(mo).padStart(2, "0")}`;
+}
+// Nam ghi trong ten khao sat (vd. "HR-WEN_2024") khi chua nhap ky; nhieu nam khac nhau (vd. "2024-2025") -> null
+export function periodFromTitle(title) {
+  const ys = [...new Set([...String(title || "").matchAll(/(?<!\d)(19\d{2}|20\d{2})(?!\d)/g)].map(m => m[1]))];
+  return ys.length === 1 ? ys[0] : null;
+}
+export const periodLabel = (p) => (!p ? null : p.length === 4 ? p : `${p.slice(5)}/${p.slice(0, 4)}`);
+export const periodTs = (p) => (!p ? null : Date.UTC(+p.slice(0, 4), p.length > 4 ? +p.slice(5) - 1 : 0, 1) / 1000);
+
 // opts.currentStartsAt: ngay bat dau dang luu cua ban nhap. Giu nguyen gia tri cu thi khong bi chan
 // (ban nhap cu co ngay bat dau da troi qua van luu duoc khi sua noi dung khac).
 export function validateMeta(b, opts = {}) {
@@ -176,6 +196,7 @@ export function validateMeta(b, opts = {}) {
     if (n !== null && (!Number.isInteger(n) || n < 1 || n > 1000000)) throw new HttpError(400, "Số người được mời phải là số nguyên từ 1 đến 1.000.000.");
     out.invited = n;
   }
+  if ("period" in b) out.period = normPeriod(b.period);
   if ("questions" in b) out.questions = validateQuestions(b.questions);
   return out;
 }

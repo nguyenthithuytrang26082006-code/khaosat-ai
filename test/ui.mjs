@@ -775,6 +775,15 @@ const y2 = await mkC("Cân bằng 2026", [{ question: "Khối lượng công vi�
 await alice.open(`/compare?ids=${y1.id},${y2.id}`);
 await alice.waitFor(() => !alice.$("#result").classList.contains("hidden") && alice.$("#qChart .lnc svg"), "so sánh: biểu đồ theo câu hỏi");
 assert.ok(alice.$("#lineScore .lnc svg") || alice.text("#lineScore").includes("chưa có dữ liệu"), "biểu đồ đường chỉ số chung");
+// Chi so chinh cua chu de o dong dau (kem cach tinh); chi so khong co du lieu khong hien thanh dong "—" ma ghi ly do; ky lay tu nam trong ten
+const cpRows = [...alice.d.querySelectorAll("#tBody tr")];
+assert.match(cpRows[1].textContent, /Điểm cân bằng công việc – cuộc sống/);
+assert.match(cpRows[1].textContent.replace(/\s+/g, " "), /Trung bình 2 câu cho điểm có ở cả 2 khảo sát/);
+assert.match(alice.text("#cpHidden"), /Tỷ lệ phản hồi \(chưa nhập “Số người được mời”\)/);
+assert.match(alice.text("#cpHidden"), /Điểm gắn kết/);
+assert.ok(!cpRows.slice(1, -1).some(r => /Điểm gắn kết|Tỷ lệ phản hồi/.test(r.textContent)), "chỉ số trống không hiện thành dòng");
+assert.match(alice.text("#tBody"), /Kỳ 2025.*Kỳ 2026/, "kỳ lấy từ năm trong tên");
+assert.ok(alice.$("#lineScore .lnc svg") && !alice.$("#lineRate").textContent.trim(), "nhóm tỷ lệ không có dữ liệu thì ẩn cả nhóm");
 const pickItems = [...alice.d.querySelectorAll("#qPick .pk-it")];
 assert.equal(pickItems.length, 3, "3 câu cho điểm (ghép câu giống nội dung dù khác vị trí, dấu câu)");
 assert.equal(alice.d.querySelectorAll("#qChart .lc-key").length, 2, "mặc định: các câu có ở cả 2 khảo sát");
@@ -795,7 +804,7 @@ assert.match(alice.text("#qChart .lc-tip"), /\(C\d\)/, "tooltip có mã câu"); 
 alice.click("#qPick .pk-clear");
 assert.match(alice.text("#qChart"), /Chọn ít nhất một câu hỏi/);
 assert.ok(!alice.text("#result").includes("undefined") && !alice.text("#result").includes("NaN"));
-ok("so sánh khảo sát: biểu đồ đường theo từng câu hỏi (ghép đúng nội dung, chọn/tìm câu, câu thiếu được báo rõ, tooltip có mã câu)");
+ok("so sánh khảo sát: chỉ số chính của chủ đề ở dòng đầu, ẩn chỉ số trống (ghi lý do), kỳ theo năm trong tên; biểu đồ đường theo từng câu hỏi (ghép đúng nội dung, chọn/tìm câu, câu thiếu được báo rõ, tooltip có mã câu)");
 
 const errs = [alice, bob, admin, guest, dung, hrB].flatMap(b => b.errors);
 assert.deepEqual(errs, [], "không có lỗi JavaScript trên trang");

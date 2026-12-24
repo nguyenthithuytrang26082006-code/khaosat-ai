@@ -135,7 +135,8 @@ const COLUMNS = {
     ["audience", "TEXT"], ["department", "TEXT"],
     ["starts_at", "INTEGER"],             // ngay bat dau nhan tra loi (NULL = ngay dang)
     ["invited", "INTEGER"],               // so nguoi duoc moi -> ty le phan hoi
-    ["require_login", "INTEGER"]],        // 1 = phai dang nhap (Google / email da xac minh) moi tra loi duoc; NULL/0 = khach tra loi duoc
+    ["require_login", "INTEGER"],         // 1 = phai dang nhap (Google / email da xac minh) moi tra loi duoc; NULL/0 = khach tra loi duoc
+    ["period", "TEXT"]],                  // ky khao sat "YYYY" | "YYYY-MM" (khao sat nhap tu file): xep dung thu tu khi so sanh cac ky
   sessions: [["via", "TEXT"]],           // cach dang nhap: password | google
   fb_letters: [["ai_analysis", "TEXT"]], // ket qua phan tich chi tiet tung thu
 };

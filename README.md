@@ -145,6 +145,10 @@ Xem `docs/TICH_HOP.md` (nguồn gốc từng chức năng, lỗi đã sửa, k�
 
 ### Biểu đồ đường
 
-- **So sánh khảo sát**: chỉ số chung và điểm từng câu hỏi theo các khảo sát (trục ngang theo thời gian). Chỉ ghép câu có nội dung giống nhau (bỏ qua hoa/thường, dấu câu, khoảng trắng) và cùng loại câu; câu không có ở khảo sát nào được báo rõ, đường bị ngắt, không tự tạo số liệu.
+- **So sánh khảo sát**: chỉ số chung và điểm từng câu hỏi theo các khảo sát (trục ngang theo thời gian).
+  - **Chỉ số chính của chủ đề** ở dòng đầu (vd. chủ đề WEN: *Điểm môi trường làm việc*): trung bình các câu cho điểm **có ở mọi khảo sát đang so sánh** (câu chỉ có ở một số kỳ không được tính và được báo). Không cần từ khóa hay nhãn.
+  - **Thứ tự các kỳ** theo *Kỳ khảo sát* (năm hoặc tháng/năm, nhập ở form “Lưu thành khảo sát có mã”, điền sẵn năm trong tên file); chưa nhập thì lấy năm ghi trong tên khảo sát (vd. `HR-WEN_2024`); không có thì theo lúc đăng/lưu (có cảnh báo).
+  - Chỉ số không có dữ liệu ở khảo sát nào (vd. hài lòng/gắn kết/nghỉ việc khi không có câu tương ứng, tỷ lệ phản hồi khi chưa nhập số người được mời) không hiện thành dòng “—” mà ghi lý do ở cuối bảng, và không gửi cho AI tóm tắt.
+  - Chỉ ghép câu có nội dung giống nhau (bỏ qua hoa/thường, dấu câu, khoảng trắng) và cùng loại câu; câu không có ở khảo sát nào được báo rõ, đường bị ngắt, không tự tạo số liệu.
 - **Phân tích kết quả / Dashboard phân tích**: điểm trung bình hoặc % đồng thuận theo nhóm tiêu chí hay từng câu hỏi (1 kỳ), và theo các kỳ (khi có file kỳ trước / phiên bản trước).
 - Có chú giải (bấm để ẩn/hiện đường), tooltip khi rê chuột, ô chọn câu hỏi có tìm kiếm, tối đa 8 đường. Vẽ bằng SVG (`lineChartHtml` trong `public/assets/app.js`), không dùng thư viện ngoài.

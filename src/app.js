@@ -750,7 +750,7 @@ async function route(request, env) {
     const meta = validateMeta({ title: b.title || fname || "Khảo sát nhập từ file", topic: isActiveTopic(b.topic) ? b.topic : "khac",
       description: `Nhập từ file ${fname || "kết quả"}. Điểm các câu thang đo đã quy về thang 5.`, purpose: b.purpose || "",
       questions: b.questions, anonymous: true, visibility: "link",
-      ...["audience", "department", "invited"].filter(k => k in b).reduce((o, k) => ({ ...o, [k]: b[k] }), {}) });
+      ...["audience", "department", "invited", "period"].filter(k => k in b).reduce((o, k) => ({ ...o, [k]: b[k] }), {}) });
     if (!meta.questions.length) throw new HttpError(400, "Không có câu hỏi nào để lưu.");
     // Cau dao chieu do nguoi dung danh dau o trang phan tich file (validateQuestions chi giu "reverse" khi da co nhan chi so)
     const revIds = new Set((Array.isArray(b.questions) ? b.questions : []).filter(q => q && q.reverse === true).map(q => String(q.id)));
@@ -775,10 +775,10 @@ async function route(request, env) {
     const id = randomHex(5), t = now();
     const code = await nextCode(db, meta.topic);
     const stmts = [db.prepare(`INSERT INTO surveys (id, owner_id, status, title, description, topic, visibility, anonymous, purpose, questions, search_text, root_id,
-                                 created, updated, published_at, closed_at, code, audience, department, invited)
-                      VALUES (?, ?, 'closed', ?, ?, ?, 'link', 1, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`)
+                                 created, updated, published_at, closed_at, code, audience, department, invited, period)
+                      VALUES (?, ?, 'closed', ?, ?, ?, 'link', 1, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`)
       .bind(id, user.id, meta.title, meta.description, meta.topic, meta.purpose, JSON.stringify(meta.questions), searchText({ ...meta, code }), id,
-        t, t, t, t, code, meta.audience ?? "", meta.department ?? "", meta.invited ?? null)];
+        t, t, t, t, code, meta.audience ?? "", meta.department ?? "", meta.invited ?? null, meta.period ?? null)];
     clean.forEach((a, i) => stmts.push(db.prepare("INSERT INTO responses (survey_id, user_id, answers, created, duration) VALUES (?, ?, ?, ?, NULL)")
       .bind(id, -(i + 1), JSON.stringify(a), t)));
     if (b.analysis && typeof b.analysis === "object" && b.analysis.summary) {
