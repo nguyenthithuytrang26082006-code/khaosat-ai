@@ -26,8 +26,10 @@ const EMPTY_WHY = {
 };
 const DEFS = [
   { key: "topic", label: "Điểm chung của chủ đề", unit: "/5", better: 1, eps: 0.05, get: r => r.topic_index ?? null, needs: null },
-  { key: "sat", label: "Điểm hài lòng", unit: "/5", better: 1, eps: 0.05, get: r => r.sat?.mean5 ?? null, needs: "sat" },
-  { key: "eng", label: "Điểm gắn kết", unit: "/5", better: 1, eps: 0.05, get: r => r.eng?.mean5 ?? null, needs: "eng" },
+  { key: "sat", label: "Điểm hài lòng (theo từ khóa)", unit: "/5", better: 1, eps: 0.05, get: r => r.sat?.mean5 ?? null, needs: "sat",
+    hint: "Chỉ tính câu có nhãn chỉ số hoặc từ khóa “hài lòng”" },
+  { key: "eng", label: "Điểm gắn kết (theo từ khóa)", unit: "/5", better: 1, eps: 0.05, get: r => r.eng?.mean5 ?? null, needs: "eng",
+    hint: "Chỉ tính câu có nhãn chỉ số hoặc từ khóa “gắn kết”" },
   { key: "turnover", label: "Ý định nghỉ việc", unit: "%", better: -1, eps: 2, get: r => r.turnover?.rate ?? null, needs: "turnover" },
   { key: "rate", label: "Tỷ lệ phản hồi", unit: "%", better: 1, eps: 2, get: r => r.rate, needs: null },
   { key: "n", label: "Số người tham gia", unit: "", better: 1, eps: 0, get: r => r.n, needs: null },
@@ -160,7 +162,7 @@ export async function buildCompare(db, user, idsRaw) {
     const overall = present.length >= 2 ? { from: first.code, to: last.code, ...change(first.v, last.v, def) } : null;
     const label = def.key === "topic" ? (TOPIC_MAIN[topic] || def.label) : def.label;
     const hint = def.key === "topic" && topicKeys.length ? `Trung bình ${topicKeys.length} câu cho điểm có ở cả ${rows.length} khảo sát (câu đảo chiều đã đảo điểm)`
-      : def.group === "crit" && def.nkeys ? `${def.nkeys} câu` : null;
+      : def.group === "crit" && def.nkeys ? `${def.nkeys} câu` : def.hint || null;
     return { key: def.key, label, hint, unit: def.unit, higher_better: def.better > 0, values, steps, overall, comparable, warnings: w, group: def.group || null,
       empty: !present.length, empty_why: !present.length ? EMPTY_WHY[def.group || def.key] || null : null };
   });

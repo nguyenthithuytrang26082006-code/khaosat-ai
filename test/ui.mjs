@@ -835,7 +835,23 @@ assert.match(alice.text("#qChart"), /Chọn ít nhất một câu hỏi/);
 assert.ok(!alice.text("#result").includes("undefined") && !alice.text("#result").includes("NaN"));
 ok("so sánh khảo sát: chỉ số chính của chủ đề ở dòng đầu, ẩn chỉ số trống (ghi lý do), kỳ theo năm trong tên; AI xếp câu vào tiêu chí con + sửa tay; sửa kỳ / số người mời bằng nút ✎; biểu đồ đường theo từng câu hỏi (ghép đúng nội dung, chọn/tìm câu, câu thiếu được báo rõ, tooltip có mã câu)");
 
-const errs = [alice, bob, admin, guest, dung, hrB].flatMap(b => b.errors);
+// Loi giao dien nho (12/2026): trang 404, thanh tren cung cua khach, anh dai dien, ten dich vu AI
+const khach = new Browser("10.0.0.77");
+await khach.open("/404");
+assert.match(khach.text("main"), /Không tìm thấy trang/);
+assert.equal(khach.$('main a[href="/"]').textContent, "Về trang chủ");
+assert.ok([...khach.d.querySelectorAll('link[rel="stylesheet"], script[src]')].every(e => /^(\/|https:)/.test(e.getAttribute("href") || e.getAttribute("src"))), "trang 404 hiện ở mọi đường dẫn nên phải dùng địa chỉ tuyệt đối");
+assert.ok(khach.$("header.ab.guest"), "khách: thanh trên cùng có kiểu riêng cho điện thoại");
+assert.equal(khach.text('.ar a[href^="/register"]'), "Đăng ký miễn phí");
+const ini = (n) => khach.w.eval(`initials(${JSON.stringify(n)})`);
+assert.deepEqual(["Nguyễn Văn An", "Claude kiểm thử (tự xóa)", "Hr_demo", "lan.anh@x.vn", "Đỗ Ơn", "(HR)", "", "!!!"].map(ini), ["VA", "KT", "HD", "XV", "ĐƠ", "H", "?", "?"]);
+await admin.open("/admin");
+await admin.waitFor(() => admin.$("#ai ol") && admin.$("#kpis .stat"), "quản trị: số liệu và trạng thái AI");
+assert.equal(admin.text("#tab-overview h2"), "Trạng thái AI");
+assert.ok(!readFileSync(new URL("answer.html", PUBLIC), "utf8").includes("AI (Groq)"), "trang trả lời ghi đúng dịch vụ AI");
+ok("trang 404; thanh trên cùng của khách; ảnh đại diện không lấy dấu câu; tên dịch vụ AI đúng ở trang trả lời và quản trị");
+
+const errs = [alice, bob, admin, guest, dung, hrB, khach].flatMap(b => b.errors);
 assert.deepEqual(errs, [], "không có lỗi JavaScript trên trang");
 console.log("\nKhông có lỗi JavaScript nào trên các trang. Tất cả kiểm thử giao diện đều đạt.");
 process.exit(0);

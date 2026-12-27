@@ -1430,6 +1430,8 @@ async function metricTests() {
   // Chi so chinh cua chu de (TB cac cau cho diem co o moi khao sat): gan_ket -> "Điểm gắn kết với tổ chức" = TB(q1, q2)
   const TM = cmp.metrics[0];
   assert.equal(TM.key, "topic"); assert.equal(TM.label, "Điểm gắn kết với tổ chức");
+  const engM = cmp.metrics.find(m => m.key === "eng"); // khong duoc gan trung ten voi chi so chinh cua chu de
+  assert.equal(engM.label, "Điểm gắn kết (theo từ khóa)"); assert.match(engM.hint, /nhãn chỉ số hoặc từ khóa/);
   assert.deepEqual(TM.values.map(v => v.v), [3.25, 4.25], "TB 2 câu cho điểm: (3,5+3)/2 và (4,5+4)/2");
   assert.equal(TM.overall.delta, 1); assert.equal(TM.overall.good, true); assert.ok(TM.comparable && /2 câu cho điểm có ở cả 2 khảo sát/.test(TM.hint), TM.hint);
   assert.ok(cmp.metrics.every(m => m.empty === false), "c1, c2 có đủ dữ liệu mọi chỉ số");
