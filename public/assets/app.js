@@ -67,7 +67,12 @@ const ICON = {
   book: '<path d="M4 5.5A2.5 2.5 0 016.5 3H20v16H6.5A2.5 2.5 0 014 16.5z"/><path d="M4 16.5A2.5 2.5 0 016.5 14H20M8 7h8M8 10h6"/>',
 };
 const svgI = (k, size = 20) => `<svg width="${size}" height="${size}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${ICON[k]}</svg>`;
-const initials = (name) => String(name || "?").trim().split(/[\s@.]+/).filter(Boolean).slice(-2).map(w => w[0]).join("").toUpperCase();
+// Chu viet tat cho anh dai dien: chi lay chu cai / chu so, bo phan ghi chu trong ngoac ("Lan (HR)" -> "L")
+const initials = (name) => {
+  const words = (s) => s.normalize("NFC").split(/[^\p{L}\p{N}]+/u).filter(Boolean);
+  const s = String(name || ""), main = words(s.replace(/\([^)]*\)/g, " "));
+  return (main.length ? main : words(s)).slice(-2).map(w => [...w][0]).join("").toUpperCase() || "?";
+};
 const avatar = (u) => u.avatar ? `<img src="${esc(u.avatar)}" alt="" referrerpolicy="no-referrer">` : esc(initials(u.name));
 
 // ---------------------------------------------------- nut hien/an mat khau ----
@@ -130,7 +135,7 @@ async function initPage({ active = "", requireLogin = false, requireAdmin = fals
       ? tab("/hr-surveys", "Quản lý khảo sát", "hrSurveys") + tab("/analyze", "Phân tích", "analyze") + tab("/feedback", "Hộp thư góp ý", "feedback")
       : tab("/dashboard", "Khảo sát của tôi", "dashboard") + tab("/answered", "Khảo sát đã trả lời", "answered");
   const bar = document.createElement("header");
-  bar.className = "ab";
+  bar.className = ME ? "ab" : "ab guest";
   bar.innerHTML = `<a class="logo" href="/"><img src="/assets/fpt-telecom.png" alt="FPT Telecom" class="logoimg"><span class="brand-wordmark">FPT Survey</span></a>
     ${tab("/", "Trang chủ", "search")}
     ${roleTabs}
@@ -143,7 +148,7 @@ async function initPage({ active = "", requireLogin = false, requireAdmin = fals
           <div class="dm2"><div class="who"><b>${esc(ME.name)}</b><span>${esc(ME.email)}</span></div>
             <a href="/dashboard">Khảo sát của tôi</a><a href="/overview">Dashboard tổng quan</a><a href="/compare">So sánh khảo sát</a><a href="/create">Tạo khảo sát</a><a href="/create?mode=tpl">Thư viện mẫu</a><a href="/analyze">Phân tích kết quả</a><a href="/answered">Khảo sát đã trả lời</a>${ME.can_feedback ? '<a href="/feedback">Hộp thư góp ý</a>' : ""}<a href="/my-feedback">Thư góp ý tôi đã gửi</a><a href="/account">Tài khoản, đổi mật khẩu</a>${ME.is_admin ? '<a href="/admin?view=users">Quản lý người dùng</a><a href="/admin?view=surveys">Quản lý khảo sát</a><a href="/admin">Quản trị hệ thống</a>' : ME.is_hr ? '<a href="/hr-surveys">Quản lý khảo sát</a>' : ""}
             <button class="navLogout">Đăng xuất</button></div></div>`
-        : `<a class="lk" href="/login?next=${here}">Đăng nhập</a><a class="btn small" href="/register?next=${here}">Đăng ký miễn phí</a>`}
+        : `<a class="lk" href="/login?next=${here}">Đăng nhập</a><a class="btn small" href="/register?next=${here}">Đăng ký<span class="more"> miễn phí</span></a>`}
       ${ME || active === "search" ? `<button class="navtog" id="navTog" aria-label="Mở menu">☰</button>` : ""}
     </div>`;
   document.body.prepend(bar);

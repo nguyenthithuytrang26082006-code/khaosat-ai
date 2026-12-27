@@ -78,8 +78,8 @@ function renderSurvey() {
     $("owner").insertAdjacentHTML("afterend", `<div class="notice warn" id="deadline">⏰ Hạn chót: <b>${fmtDate(S.closes_at)}</b> (${fmtLeft(S.closes_at)})</div>`);
   }
   $("privacy").textContent = S.anonymous
-    ? "Khảo sát ẩn danh: người tạo KHÔNG thấy tên hay email của bạn. Hệ thống chỉ ghi nhận để mỗi người trả lời một lần. Câu trả lời có thể được AI (Groq) hỗ trợ tổng hợp, không kèm danh tính."
-    : `Người tạo khảo sát sẽ thấy họ tên và email của bạn (${ME?.email || "tài khoản của bạn"}) cùng câu trả lời. Câu trả lời có thể được AI (Groq) hỗ trợ tổng hợp, không kèm danh tính.`;
+    ? "Khảo sát ẩn danh: người tạo KHÔNG thấy tên hay email của bạn. Hệ thống chỉ ghi nhận để mỗi người trả lời một lần. Câu trả lời có thể được AI (Google Gemini, dự phòng Groq) hỗ trợ tổng hợp, không kèm danh tính."
+    : `Người tạo khảo sát sẽ thấy họ tên và email của bạn (${ME?.email || "tài khoản của bạn"}) cùng câu trả lời. Câu trả lời có thể được AI (Google Gemini, dự phòng Groq) hỗ trợ tổng hợp, không kèm danh tính.`;
   renderQuestionInputs($("questions"), S.questions);
   startedAt = Date.now();
   $("loading").classList.add("hidden");

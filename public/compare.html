@@ -8,6 +8,7 @@
 <link href="https://fonts.googleapis.com/css2?family=Be+Vietnam+Pro:wght@400;500;600;700;800&display=swap" rel="stylesheet">
 <link rel="stylesheet" href="/assets/app.css">
 <style>
+  #tBody td:first-child { min-width: 170px; } /* dien thoai: khong be ten chi so thanh tung tu (bang van cuon ngang duoc) */
   .cp-crit td:first-child { padding-left: 1.4rem; }
   .cp-sub { color: var(--mut); }
   .cp-edit { background: none; border: 0; padding: 0 .2rem; color: var(--mut); cursor: pointer; font-size: .9rem; }
@@ -39,7 +40,7 @@
 
   <div class="card">
     <div class="row"><label for="topic" style="margin:0">Chủ đề</label>
-      <select id="topic" style="width:auto;max-width:360px"><option value="">— Chọn chủ đề —</option></select>
+      <select id="topic" style="width:auto;max-width:min(360px,100%)"><option value="">— Chọn chủ đề —</option></select>
       <span class="muted" id="pickHint"></span><span class="spacer" style="flex:1"></span>
       <button id="btnGo" disabled>So sánh</button></div>
     <div class="cp-pick" id="pick"></div>

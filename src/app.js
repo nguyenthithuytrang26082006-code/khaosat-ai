@@ -1212,15 +1212,15 @@ async function route(request, env) {
     if (path === "/api/admin/ai" && method === "GET") {
       // Chuoi model: Gemini chinh -> Gemini du phong -> Groq; trang thai tung model (co khoa, ket noi, tam bo, con lai trong ngay)
       const conn = {};
-      for (const p of new Set(chainOf(cfg, llm).map(m => m.provider))) conn[p] = await listModels(cfg, p);
-      const chain = [];
-      for (const m of chainOf(cfg, llm)) {
+      // Hoi cac nha cung cap va doc trang thai tung model cung luc (lan luot thi khung nay mat ~3 giay)
+      await Promise.all([...new Set(chainOf(cfg, llm).map(m => m.provider))].map(async p => { conn[p] = await listModels(cfg, p); }));
+      const chain = await Promise.all(chainOf(cfg, llm).map(async m => {
         const down = await db.prepare("SELECT value FROM kv WHERE key = ?").bind(`down:${m.provider}:${m.model}`).first();
         const d = down ? JSON.parse(down.value) : null;
-        chain.push({ ...m, ok: conn[m.provider].ok && (m.provider !== "gemini" || conn.gemini.models.includes(m.model)), error: conn[m.provider].error,
+        return { ...m, ok: conn[m.provider].ok && (m.provider !== "gemini" || conn.gemini.models.includes(m.model)), error: conn[m.provider].error,
           down_until: d && d.until > now() ? Math.round(d.until) : null, why: d && d.until > now() ? d.why : null,
-          msg: d && d.until > now() ? d.msg || null : null, left: await dailyLeft(db, cfg, m) });
-      }
+          msg: d && d.until > now() ? d.msg || null : null, left: await dailyLeft(db, cfg, m) };
+      }));
       const first = chain[0] || {};
       return json({ provider: llm.provider, model: llm.model, ok: chain.some(c => c.ok), error: chain.find(c => !c.ok)?.error || null,
         models: conn[first.provider]?.models || [], chain,

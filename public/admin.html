@@ -22,7 +22,7 @@
 
   <section id="tab-overview">
     <div class="stat-grid" id="kpis" style="margin-bottom:1.2rem"></div>
-    <div class="card"><h2>AI (Groq)</h2><div id="ai" class="muted">Đang kiểm tra…</div></div>
+    <div class="card"><h2>Trạng thái AI</h2><div id="ai" class="muted">Đang kiểm tra…</div></div>
   </section>
 
   <section id="tab-users" class="hidden">
@@ -99,7 +99,10 @@
 <script>
 const fail = (e) => { $("err").textContent = e.message; };
 
-async function loadOverview() {
+// Hai khung tai cung luc: khung AI phai hoi Gemini / Groq nen cham hon, khong bat no cho so lieu tong quan (va nguoc lai)
+const loadOverview = () => Promise.all([loadStats(), loadAi()]);
+
+async function loadStats() {
   const s = await api("/api/admin/stats");
   const k = (label, v, sub = "") => `<div class="stat"><div class="label">${label}</div><div class="kpi">${fmtInt(v)}</div><div class="muted">${sub}</div></div>`;
   $("kpis").innerHTML = k("Người dùng", s.users, s.locked_users ? `${s.locked_users} bị khóa` : "") +
@@ -108,6 +111,9 @@ async function loadOverview() {
     k("AI gợi ý hôm nay", s.ai_today.gen?.count || 0, `${fmtInt(s.ai_today.gen?.tokens)} token`) +
     k("AI phân tích hôm nay", s.ai_today.ana?.count || 0, `${fmtInt(s.ai_today.ana?.tokens)} token`);
   $("repCount").innerHTML = s.open_reports ? `<span class="badge closed">${s.open_reports}</span>` : "";
+}
+
+async function loadAi() {
   const ai = await api("/api/admin/ai");
   $("defQuota").textContent = `${ai.defaults.gen} gợi ý; phân tích: HR ${ai.defaults.ana}, người dùng ${ai.defaults.ana_user}`;
   // Chuoi model AI: dung model dau tien chua bi tam bo; qua tai 5 lan / het han muc ngay thi chuyen sang model tiep theo
